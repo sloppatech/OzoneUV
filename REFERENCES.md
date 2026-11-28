@@ -6,12 +6,14 @@ was taken from any paper's reference implementation. Third-party code that is
 linked into the program (xatlas, ufbx, raylib) is listed in
 `THIRD_PARTY_NOTICES.md`.
 
-The file has three sections:
+The file has five sections:
 1. **Implemented:** the method runs in OzoneUV.
 2. **Ideas adopted:** a paper's idea was taken over, but not its method as
    published.
 3. **Studied, not implemented:** papers that were read and compared while
    designing OzoneUV, some of them candidates for later steps.
+4. **Packing:** a review of the state of the art.
+5. **Edge-guided seams:** research for the next step.
 
 ## 1. Implemented
 
@@ -70,6 +72,22 @@ The file has three sections:
 |---|---|
 | P. V. Sander, J. Snyder, S. J. Gortler, H. Hoppe. *Texture Mapping Progressive Meshes.* SIGGRAPH 2001. | L2 stretch metric and its normalisation; also the per-triangle stretch behind the "over 10%" and "worst" figures |
 
+### Packing (`packer.odin`)
+
+| Source | Used for |
+|---|---|
+| J. A. Bennell, J. F. Oliveira. *The Geometry of Nesting Problems: A Tutorial.* European Journal of Operational Research 184(2), 397–415, 2008. | The raster (pixel) representation of irregular shapes for overlap tests, one of the four geometric methods the tutorial covers. OzoneUV draws each chart into a texel grid, with the padding grown into the mask |
+| B. S. Baker, E. G. Coffman Jr., R. L. Rivest. *Orthogonal Packings in Two Dimensions.* SIAM Journal on Computing 9(4), 846–855, 1980. B. Chazelle. *The Bottom-Left Bin-Packing Heuristic: An Efficient Implementation.* IEEE Transactions on Computers C-32(8), 697–707, 1983. | The bottom-left rule: each chart goes to the lowest place it fits, then the leftmost. Baker et al. show that the result depends strongly on the order of the pieces, which is why OzoneUV tries several orders |
+| E. K. Burke, R. Hellier, G. Kendall, G. Whitwell. *A New Bottom-Left-Fill Heuristic Algorithm for the Two-Dimensional Irregular Packing Problem.* Operations Research 54(3), 587–601, 2006. | Bottom-left *fill* for irregular shapes: pieces may drop into holes left between earlier ones, not only onto the top of the stack, which OzoneUV's grid search also allows |
+| D. S. Johnson. *Near-Optimal Bin Packing Algorithms.* PhD thesis, MIT, 1973. | Largest pieces first (the "decreasing" orders) |
+| H. Freeman, R. Shapira. *Determining the Minimum-Area Encasing Rectangle for an Arbitrary Closed Curve.* Communications of the ACM 18(7), 409–413, 1975. A. M. Andrew. *Another Efficient Algorithm for Convex Hulls in Two Dimensions.* Information Processing Letters 9(5), 1979. | Each chart's smallest bounding box, found on its convex hull (monotone chain), gives the four orientations tried |
+| T. A. Feo, M. G. C. Resende. *Greedy Randomized Adaptive Search Procedures.* Journal of Global Optimization 6, 109–133, 1995. | Multi-start: several greedy packings with randomised choices; the best is kept. OzoneUV seeds them, so the result is the same on every run |
+
+OzoneUV's own engineering, not taken from a paper:
+- **Run-jumping search:** a mask is stored as runs, and the search jumps between free runs in the grid's bit rows.
+- **Search hints:** identical masks start their search where the last one was placed.
+- **Scale search:** the largest scale is found by bracketing and bisection on a coarse grid, then confirmed at full size.
+
 ## 2. Ideas adopted
 
 | Source | What was taken over |
@@ -90,19 +108,66 @@ These were compared in the research notes (`docs/speed-research.md`,
 `docs/solver-research.md`, and the design document). Some are candidates for
 later steps.
 
-| Source | Topic |
-|---|---|
-| Zarebavani et al. *Fast Sparse Matrix Permutation for Mesh-Based Direct Solvers.* arXiv 2602.00898, 2026. | Patch-level dissection for very large meshes |
-| M. O. Karsavuran, E. G. Ng, B. W. Peyton. Right-looking supernodal Cholesky variants, 2024. | Dense-block (supernodal) factorization: the next speed step |
-| A. Sheffer, B. Lévy, M. Mogilnitsky, A. Bogomyakov. *ABF++: Fast and Robust Angle Based Flattening.* ACM Transactions on Graphics 24(2), 2005. | Angle-based flattening (Blender's default) |
-| L. Liu, L. Zhang, Y. Xu, C. Gotsman, S. J. Gortler. *A Local/Global Approach to Mesh Parameterization* (ARAP). Computer Graphics Forum 27(5), SGP 2008. | As-rigid-as-possible flattening |
-| R. Sawhney, K. Crane. *Boundary First Flattening.* ACM Transactions on Graphics 37(1), 2017, arXiv 1704.06873. | Planned "Straighten" tool (chart outlines) |
-| L. Liu, C. Ye, R. Ni, X.-M. Fu. *Progressive Parameterizations.* ACM Transactions on Graphics 37(4), SIGGRAPH 2018. | Possibly faster alternative to SLIM |
-| N. Ray, B. Lévy. *Hierarchical Least Squares Conformal Map.* Pacific Graphics 2003. | Multigrid LSCM for very large charts |
-| D. Cohen-Steiner, P. Alliez, M. Desbrun. *Variational Shape Approximation.* SIGGRAPH 2004. D. Julius, V. Kraevoy, A. Sheffer. *D-Charts: Quasi-Developable Mesh Segmentation.* Computer Graphics Forum 24(3), Eurographics 2005. | Cluster-based chart segmentation |
-| Gu, Vining, Sheffer. *TABI.* arXiv 2602.07782, 2026. Vining et al. *FastAtlas.* Eurographics 2025. Learning-based irregular packing, arXiv 2309.10329. | Packing: the planned own packer (packing is still xatlas's) |
-| FlexPara, arXiv 2504.19210. *Flatten Anything*, arXiv 2405.14633. | Neural parameterization, rejected so the program stays a single executable |
-| D. Bommes, H. Zimmer, L. Kobbelt. *Mixed-Integer Quadrangulation.* SIGGRAPH 2009. M. Campen, H. Shen, J. Zhou, D. Zorin. *Seamless Parametrization with Arbitrary Cones for Arbitrary Genus.* ACM Transactions on Graphics 39(1), 2019. | Seamless and quad-aligned maps |
+| Source                                                                                                                                                                                                                                  | Topic                                                                      |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Zarebavani et al. *Fast Sparse Matrix Permutation for Mesh-Based Direct Solvers.* arXiv 2602.00898, 2026.                                                                                                                               | Patch-level dissection for very large meshes                               |
+| M. O. Karsavuran, E. G. Ng, B. W. Peyton. Right-looking supernodal Cholesky variants, 2024.                                                                                                                                             | Dense-block (supernodal) factorization: the next speed step                |
+| A. Sheffer, B. Lévy, M. Mogilnitsky, A. Bogomyakov. *ABF++: Fast and Robust Angle Based Flattening.* ACM Transactions on Graphics 24(2), 2005.                                                                                          | Angle-based flattening (Blender's default)                                 |
+| L. Liu, L. Zhang, Y. Xu, C. Gotsman, S. J. Gortler. *A Local/Global Approach to Mesh Parameterization* (ARAP). Computer Graphics Forum 27(5), SGP 2008.                                                                                 | As-rigid-as-possible flattening                                            |
+| R. Sawhney, K. Crane. *Boundary First Flattening.* ACM Transactions on Graphics 37(1), 2017, arXiv 1704.06873.                                                                                                                          | Planned "Straighten" tool (chart outlines)                                 |
+| L. Liu, C. Ye, R. Ni, X.-M. Fu. *Progressive Parameterizations.* ACM Transactions on Graphics 37(4), SIGGRAPH 2018.                                                                                                                     | Possibly faster alternative to SLIM                                        |
+| N. Ray, B. Lévy. *Hierarchical Least Squares Conformal Map.* Pacific Graphics 2003.                                                                                                                                                     | Multigrid LSCM for very large charts                                       |
+| D. Cohen-Steiner, P. Alliez, M. Desbrun. *Variational Shape Approximation.* SIGGRAPH 2004. D. Julius, V. Kraevoy, A. Sheffer. *D-Charts: Quasi-Developable Mesh Segmentation.* Computer Graphics Forum 24(3), Eurographics 2005.        | Cluster-based chart segmentation                                           |
+| Packing research: see section 4.                                                                                                                                                                                                        |                                                                            |
+| FlexPara, arXiv 2504.19210. *Flatten Anything*, arXiv 2405.14633.                                                                                                                                                                       | Neural parameterization, rejected so the program stays a single executable |
+| D. Bommes, H. Zimmer, L. Kobbelt. *Mixed-Integer Quadrangulation.* SIGGRAPH 2009. M. Campen, H. Shen, J. Zhou, D. Zorin. *Seamless Parametrization with Arbitrary Cones for Arbitrary Genus.* ACM Transactions on Graphics 39(1), 2019. | Seamless and quad-aligned maps                                             |
+|                                                                                                                                                                                                                                         |                                                                            |
+
+## 4. Packing: the state of the art (reviewed 2026-11-28)
+
+OzoneUV's packer is a raster bottom-left-fill packer with multi-start. The
+works below are the current research on packing irregular shapes, from texture
+atlases and from industrial nesting (cutting cloth, sheet metal and wood).
+
+| Source | Idea | What it offers OzoneUV |
+|---|---|---|
+| T. Nöll, D. Stricker. *Efficient Packing of Arbitrarily Shaped Charts for Automatic Texture Atlas Generation.* Computer Graphics Forum 30(4), 1309–1317, EGSR 2011. | "Modulo valid packings": charts may wrap around the atlas edges, because texture coordinates repeat | A few percent more fill, but only for textures sampled with wrap-around. An option at most |
+| M. Limper, N. Vining, A. Sheffer. *Box Cutter: Atlas Refinement for Efficient Packing via Void Elimination.* ACM Transactions on Graphics 37(4), SIGGRAPH 2018. | Cut charts further in UV space where they leave empty space, without changing distortion. On average 68% better packing efficiency, with seam length allowed to grow by at most 50% | **The answer to long thin charts** (Kompass band, Luger): cut them where they block the scale. Candidate for the next packer step |
+| H.-Y. Liu, X.-M. Fu, C. Ye, S. Chai, L. Liu. *Atlas Refinement with Bounded Packing Efficiency.* ACM Transactions on Graphics 38(4), SIGGRAPH 2019. | Make chart boundaries axis-aligned (motorcycle graphs), so packing becomes rectangle packing; a guaranteed efficiency bound (80% in their tests, with about 79% longer seams) | Goes with the planned straightening of hard-surface charts |
+| F. Gu, N. Vining, A. Sheffer. *TABI: Tight and Balanced Interactive Atlas Packing.* Computer Graphics Forum, 2026, arXiv 2602.07782. | GPU packing in rows: empty space between irregular charts is compacted horizontally and vertically, and row widths and orientations are balanced for varying chart heights. 464 times faster than the fastest offline packer, with 48% less of the downscaling other real-time packers cause | The compaction step (sliding charts together after the greedy pass) also works on the CPU, as a finishing pass |
+| N. Vining et al. *FastAtlas: Real-Time Compact Atlases for Texture Space Shading.* Computer Graphics Forum, Eurographics 2025. | Real-time atlasing on the GPU | Shows that live repacking while editing is feasible |
+| J. Gardeyn, T. Wauters. *An open-source heuristic to reboot 2D nesting research* ("sparrow"), arXiv 2509.13329, 2025. J. Gardeyn, T. Wauters. *Decoupling Geometry from Optimization in 2D Irregular Cutting and Packing Problems: an Open-Source Collision Detection Engine* ("jagua-rs"), INFORMS Journal on Computing, arXiv 2508.08341. | The current state of the art in industrial strip nesting. An exploration phase is followed by a compression phase: the strip is shrunk step by step and the resulting overlaps are resolved by local search. A separate collision engine answers all geometry questions | The compression phase is the strongest known way to squeeze out the last percent: shrink the square a little more and push charts apart until nothing overlaps. Interesting for models with few charts, where greedy packing leaves holes. Code is open source; licence to be checked before reading it |
+| Learning-based packing: Q. Yang et al. *Learning Based 2D Irregular Shape Packing*, arXiv 2309.10329, 2023. T. Xue et al. *Learning Gradient Fields for Scalable and Generalizable Irregular Packing*, SIGGRAPH Asia 2023, arXiv 2310.19814. | A network learns the order and placement | Not usable in a single executable without a trained model. The takeaway is that the order of the charts matters most, which OzoneUV's multi-start already explores |
+| B. Lévy et al. 2002 (section 1). | A "Tetris" packer that drops charts onto a horizon line | The classic texture-atlas packer, superseded by raster bottom-left-fill |
+
+**Conclusion:**
+- **Where OzoneUV stands:** its packer belongs to the established family, raster bottom-left-fill with multi-start.
+- **Box Cutter:** cutting charts that block the scale fixes OzoneUV's one clear weakness, long thin charts.
+- **Compression or compaction pass** (sparrow, TABI): this is the best known way to gain the last few percent of fill.
+
+## 5. Edge-guided seams (reviewed 2026-11-28)
+
+The question: can visible lines on the model guide where the seams go? Such
+lines are creases, the edges of clothing and hair, and colour edges in an
+existing texture.
+
+| Source | Idea | What it offers OzoneUV |
+|---|---|---|
+| A. Sheffer, J. C. Hart. *Seamster: Inconspicuous Low-Distortion Texture Seam Layout.* IEEE Visualization 2002. | Seams run through high-curvature regions and places that are hard to see, where they are least conspicuous | The classic paper behind OzoneUV's seam cost (crease weighting plus ambient occlusion). Supports making creases count more |
+| Y. Ohtake, A. Belyaev, H.-P. Seidel. *Ridge-Valley Lines on Meshes via Implicit Surface Fitting.* ACM Transactions on Graphics 23(3), 609–612, SIGGRAPH 2004. | Ridges and valleys (extrema of principal curvature along their direction), found with derivatives of a fitted implicit surface; independent of view and scale | Feature lines on organic models (folds in clothing, strands of hair), not only sharp edges |
+| K. Hildebrandt, K. Polthier, M. Wardetzky. *Smooth Feature Lines on Surface Meshes.* Symposium on Geometry Processing 2005, 85–90. | The same lines from discrete operators directly on the mesh, with filtering, so they come out smooth instead of squiggly | **The practical choice for OzoneUV:** it works on the triangle mesh itself, and smooth lines make clean seams |
+| A. Hubeli, M. Gross. *Multiresolution Feature Extraction for Unstructured Meshes.* IEEE Visualization 2001 (from memory, not checked). | Features found across scales, then thinned into lines | Sorts the large lines from noise on sculpted models |
+| J. Canny. *A Computational Approach to Edge Detection.* IEEE Transactions on Pattern Analysis and Machine Intelligence 8(6), 679–698, 1986. | The standard image edge detector | Colour edges in the model's existing texture (skin against cloth, hair against face), mapped onto the mesh through the file's own UVs. Seams placed there are hidden by the colour change itself |
+| N. Ray, V. Nivoliers, S. Lefebvre, B. Lévy. *Invisible Seams.* Computer Graphics Forum 29(4), 1489–1496, EGSR 2010. | Line texels up across a seam and constrain their colours, so filtering shows no break | The complement: makes the seams that are left invisible after baking |
+| A. Maggiordomo, P. Cignoni, M. Tarini. *Texture Defragmentation for Photo-Reconstructed 3D Models.* Computer Graphics Forum 40(2), 65–78, 2021. | Edit an existing textured atlas by merging charts, without resampling the texture from scratch | For models that arrive with a texture (photogrammetry, AI-generated models like waifu026): fewer, larger charts while the texture is kept |
+| Wang et al. *PartUV*, 2025 (section 2). | Seams on part boundaries fall where they are hard to see | Same conclusion from the learned side |
+| Learned artist seams: *SeamCrafter* (arXiv 2509.20725, 2025). *ArtUV* with SeamGPT (arXiv 2509.20710, 2025). *SeamGen* (arXiv 2607.12379, 2026). *DreamUV* (arXiv 2606.22445, 2026). *MeshQuery* (arXiv 2610.02507, 2026; a vision-language model plans the seams). | Networks trained on seams drawn by artists | Not usable in a single executable. They confirm that artists cut along semantic and feature boundaries. Only listings and abstracts were read |
+
+**Finding:** no paper was found that places seams along colour edges of a
+model's existing texture. The searches covered seam placement, texture-aware
+seams and re-unwrapping textured meshes. Feature lines (Hildebrandt et al.)
+plus texture colour edges (Canny) would both feed OzoneUV's existing seam
+cost, as ambient occlusion does today.
 
 ## File formats
 
@@ -117,7 +182,16 @@ These are specifications, not research:
 ## A note on the entries
 
 Titles, authors and venues were checked against the research notes in
-`docs/` where those notes give them. Some details (volume and issue numbers,
-and the classic papers in sections 1 and 3) were written from memory. They
-should be checked before the list is published, for example in a paper or on
-the OzoneUV website.
+`docs/` where those notes give them.
+
+Checked by web search on 2026-11-28 (publisher or library records):
+- the packing sources in section 1, except Johnson 1973, Andrew 1979 and Feo &
+  Resende 1995;
+- all of section 4;
+- in section 5: Seamster, Ohtake et al., Hildebrandt et al., Invisible Seams
+  and Texture Defrag.
+
+Some details were written from memory: volume and issue numbers, the other
+classic papers, Hubeli & Gross, Canny's page numbers, and the authors of
+sparrow and jagua-rs. Check them before the list is published, for example in
+a paper or on the OzoneUV website.
