@@ -74,6 +74,18 @@ length at Quality 0.7.
 - **Cracked meshes** (unwelded duplicate vertices) look open, so a cracked
   sphere is not "round". Load-time welding with a tolerance would fix this.
   The test sphere had exactly this problem until its generator was fixed.
+- **Hiding seams (added):** per-vertex ambient occlusion (BVH, 48 fixed
+  rays, all cores) times a facing term (downward surfaces count as hidden)
+  scales each edge's seam cost by (0.05 + 0.95·visibility)^(2·Hide). Each
+  split is then refined by a min-cut in a band around the seam (Katz & Tal
+  2003, Dinic max-flow), so the seam follows the cheapest nearby edges:
+  creases and hidden places. Round objects skip the refinement so their
+  halves stay mirrored.
+  - Lion, Hide 0 → 1: seam exposure (length-weighted visibility) 0.44 → 0.40,
+    against a surface average of 0.62. The refinement also cut the lion's
+    distortion (58% → 40% over 10% at Hide 0) and the worst triangle
+    (28.7 → 10.7). The hiding effect is modest: most seam positions come
+    from the split fields.
 - **Seam placement for games** isn't there yet:
   - ambient occlusion (seams under the chin, between legs),
   - the artist's seam brush,

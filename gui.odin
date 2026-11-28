@@ -12,6 +12,7 @@ import "core:c"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import "core:sync"
@@ -20,8 +21,8 @@ import "core:time"
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 
-View :: enum i32 { Checker, Texture, Stretch, Charts }
-VIEW_NAMES := []string{"Checker", "Texture", "Stretch", "Charts"}
+View :: enum i32 { Checker, Texture, Stretch, Charts, Hidden }
+VIEW_NAMES := []string{"Checker", "Texture", "Stretch", "Charts", "Hidden"}
 
 RESOLUTIONS := []int{512, 1024, 2048, 4096}
 RESOLUTION_NAMES := []string{"512", "1K", "2K", "4K"}
@@ -47,6 +48,8 @@ App :: struct {
 	has_result:    bool,
 	original:      Unwrap_Result, // the file's own UVs, measured
 	has_original:  bool,
+	vis:           []f32,   // seam visibility per vertex (Hidden view), for vis_up
+	vis_up:        Up_Axis,
 	cache:         Atlas_Cache, // charts of the current mesh, so packing-only changes are quick
 	params:        Unwrap_Params,
 	last_params:   Unwrap_Params,
@@ -161,6 +164,16 @@ rl_array :: proc($T: typeid, count: int) -> [^]T {
 	return cast([^]T)rl.MemAlloc(c.uint(count * size_of(T)))
 }
 
+// Model position -> view space: centred, unit size, and turned so the
+// chosen up axis points up on screen (Z-up files would lie on their side).
+display_pos :: proc(app: ^App, p: [3]f32) -> [3]f32 {
+	return display_dir(app, (p - app.center) / app.radius)
+}
+
+display_dir :: proc(app: ^App, d: [3]f32) -> [3]f32 {
+	return app.params.up == .Z ? [3]f32{d.x, d.z, -d.y} : d
+}
+
 // Rebuilds what the views draw from the mesh, the shown UVs and the view.
 build_gpu :: proc(app: ^App) {
 	if app.gpu_ready {
@@ -174,6 +187,11 @@ build_gpu :: proc(app: ^App) {
 	m := &app.mesh
 	n := len(m.indices)
 	r, has_uv := displayed(app)
+	if app.view == .Hidden && (app.vis == nil || app.vis_up != app.params.up) {
+		delete(app.vis)
+		app.vis = seam_visibility(m^, up_vector(app.params.up))
+		app.vis_up = app.params.up
+	}
 
 	make_mesh :: proc(n: int) -> rl.Mesh {
 		return {
@@ -185,8 +203,8 @@ build_gpu :: proc(app: ^App) {
 	g3, guv := make_mesh(n), make_mesh(n)
 	for ci in 0 ..< n {
 		t := ci / 3
-		p := (m.positions[m.indices[ci]] - app.center) / app.radius
-		nrm := m.normals[ci]
+		p := display_pos(app, m.positions[m.indices[ci]])
+		nrm := display_dir(app, m.normals[ci])
 		uv: [2]f32
 		if has_uv do uv = r.uvs[r.uv_index[ci]]
 		col := [4]u8{255, 255, 255, 255}
@@ -194,6 +212,9 @@ build_gpu :: proc(app: ^App) {
 		case .Checker, .Texture:
 		case .Stretch: col = has_uv ? heat_color(r.face_heat[t]) : {128, 128, 128, 255}
 		case .Charts: col = has_uv ? chart_color(r.face_chart[t]) : {128, 128, 128, 255}
+		case .Hidden:
+			g := u8(40 + 215 * clamp(app.vis[m.indices[ci]], 0, 1))
+			col = {g, g, g, 255}
 		}
 		for k in 0 ..< 3 {
 			g3.vertices[3 * ci + k] = p[k]
@@ -214,8 +235,8 @@ build_gpu :: proc(app: ^App) {
 
 	if !has_uv do return
 	for s in r.seams {
-		a := (m.positions[s[0]] - app.center) / app.radius
-		b := (m.positions[s[1]] - app.center) / app.radius
+		a := display_pos(app, m.positions[s[0]])
+		b := display_pos(app, m.positions[s[1]])
 		append(&app.seam_lines, [2][3]f32{a, b})
 	}
 	// Chart borders: atlas edges used by one triangle only.
@@ -268,6 +289,8 @@ load_mesh :: proc(app: ^App, path: string) {
 	}
 	if app.has_mesh do mesh_destroy(&app.mesh)
 	atlas_cache_destroy(&app.cache) // its charts belong to the old mesh
+	delete(app.vis)
+	app.vis = nil
 	if app.has_result do unwrap_result_destroy(&app.result)
 	if app.has_original do unwrap_result_destroy(&app.original)
 	app.has_result = false
@@ -395,7 +418,7 @@ current_texture :: proc(app: ^App) -> rl.Texture2D {
 	switch app.view {
 	case .Checker: return app.checker
 	case .Texture: return app.has_user_tex ? app.user_tex : app.checker
-	case .Stretch, .Charts: return white_texture()
+	case .Stretch, .Charts, .Hidden: return white_texture()
 	}
 	return app.checker
 }
@@ -546,6 +569,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			frame += 1
 			switch {
 			case phase == 0 && frame == 3:
+				if os.get_env("OZONE_UP", context.temp_allocator) == "z" { app.params.up = .Z; build_gpu(&app) }
 				if app.has_mesh { start_job(&app); phase = 1 } else { quit = true }
 			case phase == 1 && app.job == nil && app.has_result:
 				shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); phase = 2
@@ -556,7 +580,11 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				if autotest_texture == "" { app.view = .Stretch; app.wire = true }
 				build_gpu(&app); phase = 4
 			case phase == 4:
-				shot = fmt.ctprintf("%s_repacked.png", autotest_stem); quit = true
+				shot = fmt.ctprintf("%s_repacked.png", autotest_stem); phase = 5
+			case phase == 5:
+				app.view = .Hidden; app.wire = false; build_gpu(&app); phase = 6
+			case phase == 6:
+				shot = fmt.ctprintf("%s_hidden.png", autotest_stem); quit = true
 			}
 		}
 
@@ -590,7 +618,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if app.has_result && app.job == nil && app.params != app.last_params && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
 
 		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-		bar: f32 = 12 + 3 * (ROW_H + 8) + 6
+		bar: f32 = 12 + 4 * (ROW_H + 8) + 6
 		foot: f32 = 34
 		w3 := math.floor((sw - 36) * 0.55)
 		area3 := rl.Rectangle{12, bar, w3, sh - bar - foot - 8}
@@ -659,13 +687,6 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				delete(path)
 			}
 		}
-		row_space(&r, 24)
-		row_label(&r, "Seam search", AMBER)
-		{
-			mode := i32(app.params.mode)
-			row_choice(&r, SEAM_MODE_NAMES, &mode)
-			app.params.mode = Seam_Mode(mode)
-		}
 		if app.has_mesh {
 			row_space(&r, 24)
 			row_label(&r, filepath.base(app.mesh_path), AMBER_MID)
@@ -692,16 +713,37 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		app.params.quality = math.round(app.params.quality * 20) / 20
 		row_space(&r, 10)
 		row_check(&r, "Rotate", &app.params.rotate)
-		row_label(&r, "Flatten", AMBER)
+
+		// SEAMS: who places them, and how hard they are pushed out of sight.
+		r = row_start(12 + 2 * (ROW_H + 8), "SEAMS")
+		{
+			mode := i32(app.params.mode)
+			row_choice(&r, SEAM_MODE_NAMES, &mode)
+			app.params.mode = Seam_Mode(mode)
+		}
+		row_space(&r, 10)
+		ozone := app.params.mode == .Ozone
+		row_slider(&r, "Hide seams", fmt.tprintf("%.2f", app.params.hide), &app.params.hide, 0, 1, 110, ozone)
+		app.params.hide = math.round(app.params.hide * 20) / 20
+		row_label(&r, "Up", AMBER)
+		{
+			u := i32(app.params.up)
+			if row_choice(&r, UP_NAMES, &u) {
+				app.params.up = Up_Axis(u)
+				build_gpu(&app) // the view turns with it
+			}
+		}
+		row_space(&r, 10)
+		row_label(&r, "Flatten", ozone ? AMBER_DIM : AMBER)
 		{
 			fl := i32(app.params.flatten)
 			// Ozone cutting always flattens with SLIM.
-			row_choice(&r, FLATTEN_NAMES, &fl, app.params.mode != .Ozone)
+			row_choice(&r, FLATTEN_NAMES, &fl, !ozone)
 			app.params.flatten = Flatten(fl)
 		}
 
 		// VIEW
-		r = row_start(12 + 2 * (ROW_H + 8), "VIEW")
+		r = row_start(12 + 3 * (ROW_H + 8), "VIEW")
 		{
 			v := i32(app.view)
 			if row_choice(&r, VIEW_NAMES, &v) { app.view = View(v); build_gpu(&app) }
@@ -712,6 +754,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		row_check(&r, "Seams", &app.show_seams)
 		if app.view == .Texture && !app.has_user_tex do row_label(&r, "drop a texture (e.g. a tileit result)", AMBER_DIM)
 		if app.view == .Stretch do row_label(&r, "blue = squashed  white = even  red = stretched", AMBER_MID)
+		if app.view == .Hidden do row_label(&r, "dark = hidden (occluded or facing down): seams are cheap there", AMBER_MID)
 		rl.DrawRectangleRec({12, bar - 8, sw - 24, 1}, AMBER_DARK)
 
 		// Views

@@ -8,6 +8,7 @@ package ozone
 
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
 import "core:os"
 import "core:path/filepath"
 import "core:strconv"
@@ -33,6 +34,9 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    creases, round objects one seam or two halves; SLIM)
   --flatten F      xatlas (default), lscm or slim: ozone's own LSCM, or
                    LSCM followed by SLIM, on its own sparse solver
+  --hide H         0..1: pull seams into occluded and downward-facing places
+                   (default 0.6; Ozone seam search)
+  --up y|z         which axis points up (default y; z for many OBJ exports)
   --layout PNG     also write the UV layout as an image
 ozone --selftest              unwrap test meshes and check the results
 ozone --make-test OUT.obj [cube|sphere] [N]
@@ -96,6 +100,17 @@ cli :: proc(args: []string) -> int {
 				fmt.eprintln("--flatten takes xatlas, lscm or slim")
 				return 2
 			}
+		case "--hide":
+			h, _ := strconv.parse_f32(next(args, &i))
+			params.hide = clamp(h, 0, 1)
+		case "--up":
+			switch next(args, &i) {
+			case "y", "Y": params.up = .Y
+			case "z", "Z": params.up = .Z
+			case:
+				fmt.eprintln("--up takes y or z")
+				return 2
+			}
 		case "--layout":    layout = next(args, &i)
 		case:
 			fmt.eprintf("unknown option %s\n%s", args[i], USAGE)
@@ -116,6 +131,26 @@ cli :: proc(args: []string) -> int {
 	defer unwrap_result_destroy(&r)
 	r.ms = time.duration_milliseconds(time.tick_since(t0))
 	fmt.println(describe_result(r))
+	{
+		// How visible the seams are: their length-weighted visibility (1 = all
+		// in plain view; lower = better hidden).
+		vis := seam_visibility(m, up_vector(params.up))
+		defer delete(vis)
+		num, den: f64
+		for s in r.seams {
+			l := f64(linalg.length(m.positions[s[0]] - m.positions[s[1]]))
+			num += l * f64(vis[s[0]] + vis[s[1]]) / 2
+			den += l
+		}
+		surface, total: f64
+		for t in 0 ..< triangle_count(m) do for k in 0 ..< 3 {
+			a, b := m.indices[3 * t + k], m.indices[3 * t + (k + 1) % 3]
+			l := f64(linalg.length(m.positions[a] - m.positions[b]))
+			surface += l * f64(vis[a] + vis[b]) / 2
+			total += l
+		}
+		if den > 0 do fmt.printfln("seam exposure %.2f (surface average %.2f; lower = seams better hidden)", num / den, surface / max(total, 1e-30))
+	}
 	if r.slim_iterations > 0 do fmt.printfln("SLIM: %d iterations over all charts, %d started from Tutte", r.slim_iterations, r.slim_tutte)
 	if r.lscm_failed > 0 do fmt.printfln("LSCM could not flatten %d chart(s); they keep xatlas's shape", r.lscm_failed)
 

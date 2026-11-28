@@ -29,7 +29,13 @@ Unwrap_Params :: struct {
 	rotate:     bool, // let the packer rotate charts
 	mode:       Seam_Mode,
 	flatten:    Flatten,
+	hide:       f32,     // 0..1: how strongly seams are pulled into hidden places (Ozone)
+	up:         Up_Axis, // which way is up (for "hidden" undersides, and the view)
 }
+
+Up_Axis :: enum i32 { Y, Z }
+UP_NAMES := []string{"Y", "Z"}
+up_vector :: proc(u: Up_Axis) -> [3]f32 { return u == .Z ? {0, 0, 1} : {0, 1, 0} }
 
 // Who flattens the charts: xatlas, or ozone's own LSCM on its own sparse
 // solver (packing is still xatlas's either way).
@@ -40,13 +46,15 @@ Flatten :: enum i32 {
 }
 FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
-DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim}
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y}
 
 // What decides the charts; anything else only needs packing again.
 @(private = "file")
 Chart_Key :: struct {
 	quality: f32,
 	mode:    Seam_Mode,
+	hide:    f32,
+	up:      Up_Axis,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -121,11 +129,11 @@ unwrap :: proc(m: Mesh, params: Unwrap_Params) -> (r: Unwrap_Result, err: string
 
 unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
-	key := Chart_Key{params.quality, params.mode}
+	key := Chart_Key{params.quality, params.mode, params.hide, params.up}
 	if params.mode == .Ozone {
 		if !cache.has_ozone || cache.key != key {
 			atlas_cache_destroy(cache)
-			cache.ozone = ozone_cut(m, params.quality)
+			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up))
 			cache.has_ozone, cache.key = true, key
 		} else {
 			r.repacked = true

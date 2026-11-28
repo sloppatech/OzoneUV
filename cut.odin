@@ -60,7 +60,10 @@ corner_topo_destroy :: proc(t: ^Corner_Topo) {
 	t^ = {}
 }
 
-corner_topo_build :: proc(m: Mesh) -> (t: Corner_Topo) {
+// `vis` (per vertex, may be nil) and `hide` make seams cheaper where they are
+// hard to see: an edge's cost is scaled by (0.05 + 0.95 visibility)^(2 hide),
+// so at hide = 1 a hidden edge is up to ~8x cheaper than one in plain view.
+corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0) -> (t: Corner_Topo) {
 	nc := len(m.indices)
 	nf := nc / 3
 	t.opp = make([]i32, nc)
@@ -109,6 +112,10 @@ corner_topo_build :: proc(m: Mesh) -> (t: Corner_Topo) {
 		cg := (m.positions[m.indices[3 * g]] + m.positions[m.indices[3 * g + 1]] + m.positions[m.indices[3 * g + 2]]) / 3
 		concave := linalg.dot(t.normal[f], cg - cf) > 0
 		t.cost[c] = 1 / (1 + 4 * ang * (concave ? 2 : 1))
+	}
+	if vis != nil && hide > 0 do for c in 0 ..< nc {
+		ve := (vis[m.indices[c]] + vis[m.indices[next_corner(c)]]) / 2
+		t.cost[c] *= math.pow(0.05 + 0.95 * clamp(ve, 0, 1), 2 * hide)
 	}
 	return
 }
@@ -634,6 +641,11 @@ split_piece :: proc(cu: ^Cutter, faces: []i32) -> (a, b: []i32, ok: bool) {
 		}
 		if !changed do break
 	}
+	// Let the seam find the cheapest path near where the field put it. Not on
+	// round objects: a shorter loop off the equator would break the mirrored
+	// halves.
+	if !cu.round[cu.root_of[faces[0]]] do refine_split(cu, faces, best_side)
+
 	// Each side must be one connected region: smoothing (or an uneven field)
 	// can leave islands, which would become extra pieces without a split.
 	// Islands join the side around them.
@@ -779,12 +791,15 @@ quality_to_max_energy :: proc(q: f32) -> f64 {
 
 // Segments and flattens the mesh. Returns the charts in model units, ready
 // for pack_uv_charts.
-ozone_cut :: proc(m: Mesh, quality: f32) -> (charts: Uv_Charts) {
+ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}) -> (charts: Uv_Charts) {
 	sync.atomic_store(&unwrap_progress, 0)
 	nf := triangle_count(m)
+	vis: []f32
+	if hide > 0 do vis = seam_visibility(m, up)
+	defer delete(vis)
 	trace := os.get_env("OZONE_TRACE", context.temp_allocator) != ""
 	cu := Cutter{
-		m = m, topo = corner_topo_build(m),
+		m = m, topo = corner_topo_build(m, vis, hide),
 		cut = make([]bool, 3 * nf), piece_of = make([]i32, nf),
 		root_of = make([]i32, nf),
 		in_set = make([]i32, nf), local_of = make([]i32, nf), // this thread's scratch
@@ -1019,4 +1034,152 @@ is_round :: proc(cu: ^Cutter, faces: []i32) -> bool {
 	if area <= 0 do return false
 	psi := math.cbrt(math.PI) * math.pow(6 * abs(volume), 2.0 / 3.0) / area
 	return psi > 0.9
+}
+
+// Min-cut refinement of a two-sided split (the "fuzzy region + graph cut"
+// idea of Katz & Tal 2003). Faces within a band of rings around the current
+// seam may change side; faces outside it stay. The seam then becomes the
+// cheapest cut through the band: short, along creases and through hidden
+// places, since every edge costs length x seam cost (cost includes the
+// visibility from ao.odin). Max-flow by Dinic's algorithm (1970).
+@(private = "file")
+refine_split :: proc(cu: ^Cutter, faces: []i32, side: []u8) {
+	nf := len(faces)
+	if nf < 16 do return
+	neighbour :: proc(cu: ^Cutter, faces: []i32, i, k: int) -> int {
+		gc := 3 * int(faces[i]) + k
+		o := cu.topo.opp[gc]
+		if o < 0 || cu.cut[gc] do return -1
+		g := int(o) / 3
+		if cu.in_set[g] != cu.stamp do return -1
+		return int(cu.local_of[g])
+	}
+	// Rings from the seam, both sides.
+	ring := make([]i32, nf, context.temp_allocator)
+	for &r in ring do r = -1
+	queue := make([dynamic]i32, context.temp_allocator)
+	for i in 0 ..< nf do for k in 0 ..< 3 {
+		j := neighbour(cu, faces, i, k)
+		if j >= 0 && side[j] != side[i] { ring[i] = 0; append(&queue, i32(i)); break }
+	}
+	if len(queue) == 0 do return
+	rings := i32(clamp(int(0.25 * math.sqrt(f64(nf))), 3, 40))
+	for h := 0; h < len(queue); h += 1 {
+		i := int(queue[h])
+		if ring[i] >= rings do continue
+		for k in 0 ..< 3 {
+			j := neighbour(cu, faces, i, k)
+			if j < 0 || ring[j] >= 0 do continue
+			ring[j] = ring[i] + 1
+			append(&queue, i32(j))
+		}
+	}
+	// Both sides need faces outside the band, or there is nothing to anchor.
+	core: [2]bool
+	for i in 0 ..< nf do if ring[i] < 0 do core[side[i]] = true
+	if !core[0] || !core[1] do return
+
+	// Graph: band faces + source (side 0 core) + sink (side 1 core).
+	node := make([]i32, nf, context.temp_allocator)
+	nn: i32 = 0
+	for i in 0 ..< nf { node[i] = -1; if ring[i] >= 0 { node[i] = nn; nn += 1 } }
+	S, T := nn, nn + 1
+	Arc :: struct { to: i32, cap: f64 }
+	arcs := make([dynamic]Arc, context.temp_allocator)
+	first := make([][dynamic]i32, nn + 2, context.temp_allocator) // arc indices per node
+	add :: proc(arcs: ^[dynamic]Arc, first: [][dynamic]i32, a, b: i32, cab, cba: f64) {
+		append(&first[a], i32(len(arcs))); append(arcs, Arc{b, cab})
+		append(&first[b], i32(len(arcs))); append(arcs, Arc{a, cba})
+	}
+	INF :: 1e300
+	for i in 0 ..< nf {
+		if node[i] < 0 do continue
+		for k in 0 ..< 3 {
+			j := neighbour(cu, faces, i, k)
+			if j < 0 do continue
+			gc := 3 * int(faces[i]) + k
+			w := f64(cu.topo.length[gc]) * (0.05 + f64(cu.topo.cost[gc]))
+			if node[j] >= 0 {
+				if j > i do add(&arcs, first, node[i], node[j], w, w)
+			} else if side[j] == 0 {
+				add(&arcs, first, S, node[i], INF, 0)
+			} else {
+				add(&arcs, first, node[i], T, INF, 0)
+			}
+		}
+	}
+	// Dinic: BFS levels, then blocking flows by DFS with per-node iterators.
+	n := int(nn) + 2
+	level := make([]i32, n, context.temp_allocator)
+	iter := make([]i32, n, context.temp_allocator)
+	bfs_q := make([]i32, n, context.temp_allocator)
+	for _ in 0 ..< 1000 {
+		for &l in level do l = -1
+		level[S] = 0
+		head, tail := 0, 1
+		bfs_q[0] = S
+		for head < tail {
+			v := bfs_q[head]; head += 1
+			for ai in first[v] {
+				a := arcs[ai]
+				if a.cap > 1e-12 && level[a.to] < 0 {
+					level[a.to] = level[v] + 1
+					bfs_q[tail] = a.to; tail += 1
+				}
+			}
+		}
+		if level[T] < 0 do break
+		for &it in iter do it = 0
+		// Iterative DFS for augmenting paths.
+		Frame :: struct { v: i32 }
+		path := make([dynamic]i32, context.temp_allocator) // arc indices on the current path
+		for {
+			clear(&path)
+			v := S
+			found := false
+			for {
+				if v == T { found = true; break }
+				advanced := false
+				for int(iter[v]) < len(first[v]) {
+					ai := first[v][iter[v]]
+					a := arcs[ai]
+					if a.cap > 1e-12 && level[a.to] == level[v] + 1 {
+						append(&path, ai)
+						v = a.to
+						advanced = true
+						break
+					}
+					iter[v] += 1
+				}
+				if advanced do continue
+				// Dead end: retreat.
+				if len(path) == 0 do break
+				level[v] = -1
+				last := pop(&path)
+				v = arcs[last ~ 1].to
+				iter[v] += 1
+			}
+			if !found do break
+			push := f64(INF)
+			for ai in path do push = min(push, arcs[ai].cap)
+			for ai in path {
+				arcs[ai].cap -= push
+				arcs[ai ~ 1].cap += push
+			}
+		}
+	}
+	// Min cut: band faces reachable from the source in the residual graph
+	// take side 0, the rest side 1.
+	reach := make([]bool, n, context.temp_allocator)
+	reach[S] = true
+	head, tail := 0, 1
+	bfs_q[0] = S
+	for head < tail {
+		v := bfs_q[head]; head += 1
+		for ai in first[v] {
+			a := arcs[ai]
+			if a.cap > 1e-12 && !reach[a.to] { reach[a.to] = true; bfs_q[tail] = a.to; tail += 1 }
+		}
+	}
+	for i in 0 ..< nf do if node[i] >= 0 do side[i] = reach[node[i]] ? 0 : 1
 }

@@ -43,9 +43,11 @@ or use **Open…**:
 | Padding | Texels between charts, so mipmaps don't bleed |
 | Fewer seams ↔ Less stretch | How much distortion a piece may keep before it is split: fewer, larger charts or more, flatter ones |
 | Rotate | Let the packer rotate charts to fit tighter |
+| Hide seams (0..1) | Pulls Ozone's seams into occluded and downward-facing places (ambient occlusion + facing). Default 0.6 |
+| Up: Y / Z | Which axis points up: for "facing down", and to stand Z-up files upright in the view |
 | Seam search: xatlas / xatlas fast / Ozone | Who places the seams. **Ozone** (default): ozone's own cutting, few seams in creases, round objects one seam or two mirrored halves (`docs/cutting.md`). xatlas: many small charts; "fast" is our quicker patch of it |
 | Flatten: xatlas / LSCM / SLIM | Who flattens the charts: xatlas, ozone's own LSCM (keeps angles), or SLIM (keeps angles *and* areas, never flips; the best quality) |
-| Checker / Texture / Stretch / Charts (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched |
+| Checker / Texture / Stretch / Charts / Hidden (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched. Hidden: dark = occluded or facing down, where seams are cheap |
 | Tiles | How often the checker or texture repeats |
 | Wireframe (W), Seams | Overlays |
 | 3D view | Drag: orbit. Right-drag: pan. Wheel: zoom. F: reset |
