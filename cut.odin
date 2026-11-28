@@ -36,7 +36,9 @@ import "core:mem"
 import "core:os"
 import "core:time"
 import "core:slice"
+import "core:strconv"
 import "core:sync"
+import "core:thread"
 
 // ---------------------------------------------------------------------------
 // Corner topology of the whole (welded) mesh
@@ -139,9 +141,8 @@ Cutter :: struct {
 	local_of:   []i32,  // per face: index within that set
 	stamp:      i32,
 	max_energy: f64,
+	t0:         time.Tick, // start, for the trace
 	total_area: f64,
-	pieces:     [dynamic]Accepted_Piece,
-	area_done:  f64,
 	// Round objects (closed and nearly spherical) may be split at most once:
 	// one seam, or two mirrored halves.
 	root_of:    []i32, // per face: initial component
@@ -535,7 +536,9 @@ fiedler :: proc(cu: ^Cutter, p: Piece_Mesh, edges: []Piece_Edge, start: []f64) -
 	copy(x, start)
 	if !cholesky_factor(&ch, sa.matrix_) do return x
 	y := make([]f64, n, context.temp_allocator)
-	for _ in 0 ..< 30 {
+	// 12 steps from the principal axis are enough to place a split; more
+	// only refine the ends of the vector.
+	for _ in 0 ..< 12 {
 		// Remove the constant (M-orthogonal), normalise, x <- (L + sM)^-1 M x.
 		s, mt: f64
 		for i in 0 ..< n { s += mass[i] * x[i]; mt += mass[i] }
@@ -784,30 +787,25 @@ ozone_cut :: proc(m: Mesh, quality: f32) -> (charts: Uv_Charts) {
 		m = m, topo = corner_topo_build(m),
 		cut = make([]bool, 3 * nf), piece_of = make([]i32, nf),
 		root_of = make([]i32, nf),
-		in_set = make([]i32, nf), local_of = make([]i32, nf),
+		in_set = make([]i32, nf), local_of = make([]i32, nf), // this thread's scratch
 		max_energy = quality_to_max_energy(quality),
+		t0 = time.tick_now(),
 	}
 	defer { corner_topo_destroy(&cu.topo); delete(cu.cut); delete(cu.piece_of); delete(cu.in_set); delete(cu.local_of); delete(cu.root_of); delete(cu.round); delete(cu.splits) }
 	for f in 0 ..< nf { cu.piece_of[f] = -1; cu.total_area += cu.topo.area[f] }
 	for c in 0 ..< 3 * nf do if cu.topo.angle[c] > SHARP_ANGLE do cu.cut[c] = true
 
-	// Scratch memory for one piece at a time, cleared after each.
-	arena: mem.Dynamic_Arena
-	mem.dynamic_arena_init(&arena)
-	defer mem.dynamic_arena_destroy(&arena)
-	outer_temp := context.temp_allocator
-	context.temp_allocator = mem.dynamic_arena_allocator(&arena)
-	defer context.temp_allocator = outer_temp
-
-	// Face lists waiting to be processed (heap: they outlive the scratch).
-	work: [dynamic][]i32
-	defer { for w in work do delete(w); delete(work) }
-	push_work :: proc(work: ^[dynamic][]i32, faces: []i32) {
-		w := make([]i32, len(faces))
-		copy(w, faces)
-		append(work, w)
-	}
+	// Face sets waiting to be cut, and the accepted pieces, shared by the
+	// worker threads. Pieces never share an edge, so the seam flags they set
+	// never overlap; only the lists need the lock.
+	sh: Shared_Work
+	defer { for w in sh.work do delete(w); delete(sh.work) }
 	{
+		// Initial components (one thread, its own scratch).
+		arena: mem.Dynamic_Arena
+		mem.dynamic_arena_init(&arena)
+		defer mem.dynamic_arena_destroy(&arena)
+		context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 		all := make([]i32, nf, context.temp_allocator)
 		for &f, i in all do f = i32(i)
 		for comp in components(&cu, all) {
@@ -815,92 +813,42 @@ ozone_cut :: proc(m: Mesh, quality: f32) -> (charts: Uv_Charts) {
 			for f in comp do cu.root_of[f] = root
 			append(&cu.round, is_round(&cu, comp))
 			append(&cu.splits, 0)
-			push_work(&work, comp)
+			push_work(&sh, comp)
 		}
-		free_all(context.temp_allocator)
 	}
 
-	for len(work) > 0 {
-		faces := pop(&work)
-		defer delete(faces)
-		defer free_all(context.temp_allocator)
-		parts := components(&cu, faces)
-		if len(parts) > 1 {
-			for part in parts do push_work(&work, part)
-			continue
-		}
-		t_disk := time.tick_now()
-		extra: []bool
-		disk := false
-		if len(faces) <= 40_000 || cu.round[cu.root_of[faces[0]]] do extra, disk = make_disk(&cu, faces)
-		ms_disk := time.duration_milliseconds(time.tick_since(t_disk))
-		t_flat := time.tick_now()
-		area: f64
-		for f in faces do area += cu.topo.area[f]
-		small := len(faces) < MIN_SPLIT_FACES || area < 1e-5 * cu.total_area
-
-		uvs: [][2]f32
-		energy := math.inf_f64(1)
-		p := build_piece(&cu, faces, disk ? extra : nil)
-		round := cu.round[cu.root_of[faces[0]]]
-		// Huge pieces that are not round are split without trying: an organic
-		// shape that big is never flat enough, and flattening it is slow.
-		huge := len(faces) > 40_000 && !round
-		if disk && !huge {
-			// A huge round piece only needs to show whether one piece is good
-			// enough; a few steps tell.
-			steps := len(faces) > 40_000 ? 6 : 30
-			if fu, e, fok := flatten_piece(p, steps); fok { uvs, energy = fu, e }
-		}
-		ms_flat := time.duration_milliseconds(time.tick_since(t_flat))
-		t_split := time.tick_now()
-		split_ok := false
-		a, b: []i32
-		root := cu.root_of[faces[0]]
-		capped := cu.round[root] && cu.splits[root] >= 1
-		if !(energy <= cu.max_energy || small || capped) {
-			a, b, split_ok = split_piece(&cu, faces)
-			if split_ok do cu.splits[root] += 1
-		}
-		if trace do fmt.eprintfln("piece %d faces  disk %v  energy %.4f  disk %.0f ms  flatten %.0f ms  split %.0f ms -> %s", len(faces), disk, energy, ms_disk, ms_flat, time.duration_milliseconds(time.tick_since(t_split)), split_ok ? "split" : "accepted")
-		if !split_ok {
-			// Accept: good enough, too small to split, or not splittable.
-			if uvs == nil do uvs = project_piece(p)
-			id := i32(len(cu.pieces))
-			for f, i in faces {
-				cu.piece_of[f] = id
-				if disk do for k in 0 ..< 3 do if extra[3 * i + k] {
-					c := 3 * int(f) + k
-					cu.cut[c] = true
-					if o := cu.topo.opp[c]; o >= 0 do cu.cut[o] = true
-				}
-			}
-			kept := make([]i32, len(faces))
-			copy(kept, faces)
-			p.faces = kept
-			append(&cu.pieces, Accepted_Piece{pm = p, uvs = uvs})
-			cu.area_done += area
-			sync.atomic_store(&unwrap_progress, f32(0.9 * cu.area_done / cu.total_area))
-			continue
-		}
-		delete(uvs)
-		piece_mesh_destroy(&p)
-		// The boundary between the halves becomes a seam.
-		mark_set(&cu, b)
-		for f in a do for k in 0 ..< 3 {
-			c := 3 * int(f) + k
-			o := cu.topo.opp[c]
-			if o >= 0 && cu.in_set[int(o) / 3] == cu.stamp { cu.cut[c] = true; cu.cut[o] = true }
-		}
-		push_work(&work, a)
-		push_work(&work, b)
+	// Each worker has its own copy of the Cutter with private scratch
+	// (in_set, local_of, stamp); everything else is shared by reference.
+	n_workers := clamp(os.get_processor_core_count(), 1, 32)
+	if s := os.get_env("OZONE_THREADS", context.temp_allocator); s != "" { v, _ := strconv.parse_int(s); n_workers = clamp(v, 1, 64) } // for testing
+	data := make([]Worker_Data, n_workers)
+	defer delete(data)
+	threads := make([]^thread.Thread, n_workers)
+	defer delete(threads)
+	for i in 0 ..< n_workers {
+		data[i] = {cu = cu, sh = &sh, trace = trace}
+		data[i].cu.in_set = make([]i32, nf)
+		data[i].cu.local_of = make([]i32, nf)
+		data[i].cu.stamp = 0
 	}
+	for i in 1 ..< n_workers do threads[i] = thread.create_and_start_with_poly_data(&data[i], cut_worker)
+	cut_worker(&data[0])
+	for i in 1 ..< n_workers { thread.join(threads[i]); thread.destroy(threads[i]) }
+	for &d in data { delete(d.cu.in_set); delete(d.cu.local_of) }
+
+	// Same order every run, whatever the threads did: by each piece's first face.
+	first_face :: proc(p: Accepted_Piece) -> i32 {
+		lo := max(i32)
+		for f in p.pm.faces do lo = min(lo, f)
+		return lo
+	}
+	slice.sort_by(sh.pieces[:], proc(a, b: Accepted_Piece) -> bool { return first_face(a) < first_face(b) })
 
 	// Collect the charts.
 	charts.uv_index = make([]u32, 3 * nf)
 	charts.face_chart = make([]i32, nf)
-	charts.chart_count = len(cu.pieces)
-	for &pc, id in cu.pieces {
+	charts.chart_count = len(sh.pieces)
+	for &pc, id in sh.pieces {
 		base := u32(len(charts.uvs))
 		for v, i in pc.pm.src {
 			append(&charts.uvs, pc.uvs[i])
@@ -914,8 +862,144 @@ ozone_cut :: proc(m: Mesh, quality: f32) -> (charts: Uv_Charts) {
 		delete(pc.pm.faces)
 		piece_mesh_destroy(&pc.pm)
 	}
-	delete(cu.pieces)
+	delete(sh.pieces)
 	return
+}
+
+@(private = "file")
+Shared_Work :: struct {
+	mutex:     sync.Mutex,
+	cond:      sync.Cond,
+	work:      [dynamic][]i32,
+	active:    int, // workers processing an item
+	pieces:    [dynamic]Accepted_Piece,
+	area_done: f64,
+}
+
+@(private = "file")
+Worker_Data :: struct {
+	cu:    Cutter,
+	sh:    ^Shared_Work,
+	trace: bool,
+}
+
+@(private = "file")
+push_work :: proc(sh: ^Shared_Work, faces: []i32) {
+	w := make([]i32, len(faces))
+	copy(w, faces)
+	sync.mutex_lock(&sh.mutex)
+	append(&sh.work, w)
+	sync.mutex_unlock(&sh.mutex)
+	sync.cond_signal(&sh.cond)
+}
+
+@(private = "file")
+cut_worker :: proc(wd: ^Worker_Data) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+	sh := wd.sh
+	for {
+		sync.mutex_lock(&sh.mutex)
+		for len(sh.work) == 0 && sh.active > 0 do sync.cond_wait(&sh.cond, &sh.mutex)
+		if len(sh.work) == 0 {
+			// Nothing queued and nobody working: done. Wake the others.
+			sync.mutex_unlock(&sh.mutex)
+			sync.cond_broadcast(&sh.cond)
+			return
+		}
+		faces := pop(&sh.work)
+		sh.active += 1
+		sync.mutex_unlock(&sh.mutex)
+
+		process_faces(&wd.cu, sh, faces, wd.trace)
+		delete(faces)
+		free_all(context.temp_allocator)
+
+		sync.mutex_lock(&sh.mutex)
+		sh.active -= 1
+		finished := sh.active == 0 && len(sh.work) == 0
+		sync.mutex_unlock(&sh.mutex)
+		if finished do sync.cond_broadcast(&sh.cond)
+	}
+}
+
+// One face set: split into components, make a disk, flatten, then accept or
+// split in two (the halves go back on the queue).
+@(private = "file")
+process_faces :: proc(cu: ^Cutter, sh: ^Shared_Work, faces: []i32, trace: bool) {
+	parts := components(cu, faces)
+	if len(parts) > 1 {
+		for part in parts do push_work(sh, part)
+		return
+	}
+	root := cu.root_of[faces[0]]
+	round := cu.round[root]
+	t_disk := time.tick_now()
+	extra: []bool
+	disk := false
+	if len(faces) <= 40_000 || round do extra, disk = make_disk(cu, faces)
+	ms_disk := time.duration_milliseconds(time.tick_since(t_disk))
+	t_flat := time.tick_now()
+	area: f64
+	for f in faces do area += cu.topo.area[f]
+	small := len(faces) < MIN_SPLIT_FACES || area < 1e-5 * cu.total_area
+
+	uvs: [][2]f32
+	energy := math.inf_f64(1)
+	p := build_piece(cu, faces, disk ? extra : nil)
+	// Huge pieces that are not round are split without trying: an organic
+	// shape that big is never flat enough, and flattening it is slow.
+	huge := len(faces) > 40_000 && !round
+	if disk && !huge {
+		// A huge round piece only needs to show whether one piece is good
+		// enough; a few steps tell.
+		steps := len(faces) > 40_000 ? 6 : 30
+		if fu, e, fok := flatten_piece(p, steps); fok { uvs, energy = fu, e }
+	}
+	ms_flat := time.duration_milliseconds(time.tick_since(t_flat))
+	t_split := time.tick_now()
+	split_ok := false
+	a, b: []i32
+	// Only one face set of a round object exists before its first split, so
+	// this check-then-increment cannot race.
+	capped := round && sync.atomic_load(&cu.splits[root]) >= 1
+	if !(energy <= cu.max_energy || small || capped) {
+		a, b, split_ok = split_piece(cu, faces)
+		if split_ok do sync.atomic_add(&cu.splits[root], 1)
+	}
+	if trace do fmt.eprintfln("[%5.0f ms] piece %d faces  disk %v  energy %.4f  disk %.0f ms  flatten %.0f ms  split %.0f ms -> %s", time.duration_milliseconds(time.tick_since(cu.t0)), len(faces), disk, energy, ms_disk, ms_flat, time.duration_milliseconds(time.tick_since(t_split)), split_ok ? "split" : "accepted")
+	if !split_ok {
+		// Accept: good enough, too small to split, or not splittable.
+		if uvs == nil do uvs = project_piece(p)
+		if disk do for f, i in faces do for k in 0 ..< 3 do if extra[3 * i + k] {
+			c := 3 * int(f) + k
+			cu.cut[c] = true
+			if o := cu.topo.opp[c]; o >= 0 do cu.cut[o] = true
+		}
+		kept := make([]i32, len(faces))
+		copy(kept, faces)
+		p.faces = kept
+		sync.mutex_lock(&sh.mutex)
+		append(&sh.pieces, Accepted_Piece{pm = p, uvs = uvs})
+		sh.area_done += area
+		done := sh.area_done
+		sync.mutex_unlock(&sh.mutex)
+		sync.atomic_store(&unwrap_progress, f32(0.9 * done / cu.total_area))
+		return
+	}
+	delete(uvs)
+	piece_mesh_destroy(&p)
+	// The boundary between the halves becomes a seam.
+	mark_set(cu, b)
+	for f in a do for k in 0 ..< 3 {
+		c := 3 * int(f) + k
+		o := cu.topo.opp[c]
+		if o >= 0 && cu.in_set[int(o) / 3] == cu.stamp { cu.cut[c] = true; cu.cut[o] = true }
+	}
+	push_work(sh, a)
+	push_work(sh, b)
 }
 
 // Closed and nearly spherical? Sphericity pi^(1/3) (6V)^(2/3) / A is 1 for a

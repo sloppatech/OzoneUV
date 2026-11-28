@@ -43,7 +43,8 @@ still xatlas's (`pack.odin`).
 
 Pieces over 40k triangles that aren't round are split without a trial
 (organic pieces that big are never flat enough, and flattening them is slow).
-`OZONE_TRACE=1` prints every decision with timings.
+`OZONE_TRACE=1` prints every decision with timings. `OZONE_THREADS=n` sets the number of
+worker threads.
 
 ## Results
 
@@ -62,9 +63,11 @@ length at Quality 0.7.
 
 ## Known limits and next steps
 
-- **Lion timing:** 20–50 s, done piece by piece on one core. Pieces are
-  independent, so threads should give several times faster runs. The cut
-  bookkeeping would need splitting per piece first.
+- **Lion timing:** pieces are cut on all cores (one worker per core, own
+  scratch per worker). Results are byte-identical to a one-thread run
+  (`OZONE_THREADS=1`). Lion: 26 s on one thread, 9.4 s on 12 (Quality 0.4).
+  The first seconds are the sequential splits of the whole mesh. Parallel
+  factorization inside one big piece would be the next speed-up.
 - **Tiny slivers** can still be badly stretched (worst 29× on the lion at
   Quality 0.4). The energy weights by area, so slivers count little. A
   per-triangle cap would catch them.

@@ -211,15 +211,17 @@ tutte :: proc(c: Slim_Chart, m: Mesh, verts: []u32) -> (uv: [][2]f64, ok: bool) 
 	nf: i32 = 0
 	for i in 0 ..< n { free[i] = fixed[i] ? -1 : nf; if !fixed[i] do nf += 1 }
 	if nf == 0 do return uv, true
+	// Each edge once, in triangle order (not map order: sums must add up in
+	// the same order every run).
 	edges := make(map[[2]i32]bool, context.temp_allocator)
-	for t in c.tris do for k in 0 ..< 3 {
-		a, b := t[k], t[(k + 1) % 3]
-		edges[{min(a, b), max(a, b)}] = true
-	}
 	trip := make([dynamic]Triplet, context.temp_allocator)
 	rhs := make([][2]f64, nf, context.temp_allocator)
-	for e in edges {
-		a, b := e[0], e[1]
+	for t in c.tris do for k in 0 ..< 3 {
+		ea, eb := t[k], t[(k + 1) % 3]
+		key := [2]i32{min(ea, eb), max(ea, eb)}
+		if key in edges do continue
+		edges[key] = true
+		a, b := key[0], key[1]
 		for pair in ([2][2]i32{{a, b}, {b, a}}) {
 			i, j := pair[0], pair[1]
 			if free[i] < 0 do continue
@@ -233,7 +235,7 @@ tutte :: proc(c: Slim_Chart, m: Mesh, verts: []u32) -> (uv: [][2]f64, ok: bool) 
 	}
 	sa := sparse_assemble(int(nf), trip[:])
 	defer sparse_assembly_destroy(&sa)
-	ch := cholesky_analyze(sa.matrix_, block = 2)
+	ch := cholesky_analyze(sa.matrix_)
 	defer cholesky_destroy(&ch)
 	if !cholesky_factor(&ch, sa.matrix_) do return
 	col := make([]f64, nf, context.temp_allocator)
@@ -310,7 +312,7 @@ slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_it
 	fill_pattern(c, trip, n)
 	sa := sparse_assemble(2 * n, trip)
 	defer sparse_assembly_destroy(&sa)
-	ch := cholesky_analyze(sa.matrix_)
+	ch := cholesky_analyze(sa.matrix_, block = 2) // u and v of each vertex together
 	defer cholesky_destroy(&ch)
 
 	rhs := make([]f64, 2 * n, context.temp_allocator)

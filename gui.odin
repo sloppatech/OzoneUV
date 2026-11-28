@@ -507,7 +507,7 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 // ---------------------------------------------------------------------------
 // Main loop
 
-gui :: proc(initial_file := "", autotest_out := "") {
+gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT, .MSAA_4X_HINT})
 	rl.InitWindow(1440, 900, "ozone - UV unwrapper")
@@ -530,6 +530,7 @@ gui :: proc(initial_file := "", autotest_out := "") {
 	defer atlas_cache_destroy(&app.cache)
 	defer if app.job != nil do thread.join(app.job.thread) // runs first: the job may still be using the cache
 	if initial_file != "" do load_paths(&app, {initial_file})
+	if autotest_texture != "" do load_paths(&app, {autotest_texture}) // autotest: preview this texture
 
 	autotest := autotest_out != ""
 	autotest_stem := strings.trim_suffix(autotest_out, ".png")
@@ -549,10 +550,11 @@ gui :: proc(initial_file := "", autotest_out := "") {
 			case phase == 1 && app.job == nil && app.has_result:
 				shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); phase = 2
 			case phase == 2:
-				// A packing-only change plus our own flattening: keeps the seams.
-				app.params.padding = 12; app.params.flatten = .Slim; phase = 3
+				// A packing-only change: keeps the seams.
+				app.params.padding = 12; phase = 3
 			case phase == 3 && app.job == nil && app.has_result && app.result.repacked:
-				app.view = .Stretch; app.wire = true; build_gpu(&app); phase = 4
+				if autotest_texture == "" { app.view = .Stretch; app.wire = true }
+				build_gpu(&app); phase = 4
 			case phase == 4:
 				shot = fmt.ctprintf("%s_repacked.png", autotest_stem); quit = true
 			}
