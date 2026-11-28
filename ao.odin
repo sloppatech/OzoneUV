@@ -20,21 +20,19 @@ import "core:math/linalg"
 import "core:os"
 import "core:thread"
 
-@(private = "file")
 Bvh_Node :: struct {
 	lo, hi: [3]f32,
 	first:  i32, // leaf: first triangle (in `order`); inner: left child
 	count:  i32, // leaf: triangle count; inner: 0 (right child = left + 1)
 }
 
-@(private = "file")
+// Also used for picking (brush.odin).
 Bvh :: struct {
 	nodes: [dynamic]Bvh_Node,
 	order: []i32, // triangles, grouped by leaf
 	m:     Mesh,
 }
 
-@(private = "file")
 bvh_build :: proc(m: Mesh) -> (b: Bvh) {
 	nt := triangle_count(m)
 	b.m = m
@@ -90,7 +88,6 @@ bvh_build :: proc(m: Mesh) -> (b: Bvh) {
 	return
 }
 
-@(private = "file")
 bvh_destroy :: proc(b: ^Bvh) {
 	delete(b.nodes)
 	delete(b.order)
@@ -228,4 +225,49 @@ seam_visibility :: proc(m: Mesh, up: [3]f32) -> []f32 {
 	run(&jobs[0])
 	for i in 1 ..< workers { thread.join(threads[i]); thread.destroy(threads[i]) }
 	return vis
+}
+
+// Closest hit along a ray: distance and triangle, ok = false if none.
+bvh_raycast :: proc(b: ^Bvh, origin, dir: [3]f32) -> (t: f32, face: int, ok: bool) {
+	inv := [3]f32{1 / dir.x, 1 / dir.y, 1 / dir.z}
+	best := max(f32)
+	face = -1
+	stack: [64]i32
+	stack[0] = 0
+	sp := 1
+	for sp > 0 {
+		sp -= 1
+		node := b.nodes[stack[sp]]
+		t0 := (node.lo - origin) * inv
+		t1 := (node.hi - origin) * inv
+		tmin := linalg.max(linalg.min(t0, t1))
+		tmax := linalg.min(linalg.max(t0, t1))
+		if tmax < max(tmin, 0) || tmin > best do continue
+		if node.count == 0 {
+			if sp + 2 > len(stack) do continue
+			stack[sp] = node.first
+			stack[sp + 1] = node.first + 1
+			sp += 2
+			continue
+		}
+		for i in node.first ..< node.first + node.count {
+			tri := int(b.order[i])
+			p0 := b.m.positions[b.m.indices[3 * tri]]
+			e1 := b.m.positions[b.m.indices[3 * tri + 1]] - p0
+			e2 := b.m.positions[b.m.indices[3 * tri + 2]] - p0
+			pv := linalg.cross(dir, e2)
+			det := linalg.dot(e1, pv)
+			if abs(det) < 1e-20 do continue
+			id := 1 / det
+			tv := origin - p0
+			u := linalg.dot(tv, pv) * id
+			if u < 0 || u > 1 do continue
+			qv := linalg.cross(tv, e1)
+			v := linalg.dot(dir, qv) * id
+			if v < 0 || u + v > 1 do continue
+			hit := linalg.dot(e2, qv) * id
+			if hit > 0 && hit < best { best = hit; face = tri }
+		}
+	}
+	return best, face, face >= 0
 }

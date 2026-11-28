@@ -5,6 +5,7 @@ package ozone
 
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
 import "core:math/rand"
 import "core:time"
 
@@ -382,6 +383,76 @@ cut_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: .
 			"sphere at quality %.1f: %d piece(s), seam %.2f (rule: <= %.2f for one piece, about %.2f for two halves), stretch %.3f, %d flipped",
 			q, r.chart_count, r.seam_length, math.PI * 1.1, 2 * math.PI, r.stretch_l2, flips(sphere, r))
 	}
+	// Seam brush: a painted pole-to-pole seam is used as the one seam; a kept
+	// cap gets no seam.
+	{
+		s := make_test_sphere(16)
+		defer mesh_destroy(&s)
+		b: Brush
+		defer brush_destroy(&b)
+		brush_prepare(&b, s)
+		top, bottom: i32
+		for p, i in s.positions {
+			if p.y > s.positions[top].y do top = i32(i)
+			if p.y < s.positions[bottom].y do bottom = i32(i)
+		}
+		marks := Seam_Marks{cut = make([]bool, len(s.indices)), keep = make([]bool, triangle_count(s)), version = 1}
+		defer seam_marks_destroy(&marks)
+		path := brush_path(&b, s, top, bottom)
+		painted: f32
+		for c in path { brush_set_cut(&b, &marks, c, true); painted += b.topo.length[c] }
+		seam_set :: proc(r: Unwrap_Result) -> map[[2]u32]bool {
+			set := make(map[[2]u32]bool, len(r.seams), context.temp_allocator)
+			for e in r.seams do set[e] = true
+			return set
+		}
+		edge_key :: proc(m: Mesh, c: int) -> [2]u32 {
+			a, z := m.indices[c], m.indices[c - c % 3 + (c + 1) % 3]
+			return {min(a, z), max(a, z)}
+		}
+		p := DEFAULT_UNWRAP
+		p.mode, p.quality, p.resolution = .Ozone, 0, 1024
+		r, err := unwrap(s, p, &marks)
+		defer unwrap_result_destroy(&r)
+		set := seam_set(r)
+		all_painted := len(path) > 0
+		for c in path do if !(edge_key(s, int(c)) in set) do all_painted = false
+		check(failures, err == "" && r.chart_count == 1 && all_painted && abs(r.seam_length - painted) < 0.05 * painted,
+			"painted pole-to-pole seam: %d piece(s), painted seam kept %v, seam %.2f (painted %.2f)", r.chart_count, all_painted, r.seam_length, painted)
+
+		// Keep a cap that the default equator would cross.
+		marks2 := Seam_Marks{cut = make([]bool, len(s.indices)), keep = make([]bool, triangle_count(s)), version = 2}
+		defer seam_marks_destroy(&marks2)
+		for t in 0 ..< triangle_count(s) {
+			cx := (s.positions[s.indices[3 * t]].x + s.positions[s.indices[3 * t + 1]].x + s.positions[s.indices[3 * t + 2]].x) / 3
+			if cx > 0.5 do marks2.keep[t] = true
+		}
+		p.quality = 0.4
+		r2, err2 := unwrap(s, p, &marks2)
+		defer unwrap_result_destroy(&r2)
+		set2 := seam_set(r2)
+		touching := 0
+		for c in 0 ..< len(s.indices) do if marks2.keep[c / 3] && edge_key(s, c) in set2 do touching += 1
+		check(failures, err2 == "" && r2.chart_count == 2 && touching == 0,
+			"kept cap: %d piece(s), %d seam edge(s) in the kept area", r2.chart_count, touching)
+	}
+	// Brush picking: a ray through the centre of the 3D view hits the sphere
+	// at the point facing the camera, with Y or Z as up.
+	for up in ([]Up_Axis{.Y, .Z}) {
+		s := make_test_sphere(12)
+		defer mesh_destroy(&s)
+		app := App{mesh = s, has_mesh = true, center = {0, 0, 0}, radius = 2}
+		app.params.up = up
+		app.yaw, app.pitch, app.dist = 0.6, 0.35, 2.8
+		b: Brush
+		defer brush_destroy(&b)
+		brush_prepare(&b, s)
+		origin, dir := view_ray(&app, {0, 0, 800, 600}, {400, 300})
+		_, point, _, ok := brush_pick(&b, s, origin, dir)
+		want := linalg.normalize(origin) // the sphere point facing the eye
+		check(failures, ok && linalg.length(point - want) < 0.05, "picking (up %v): hit %v, expected about %v", up, point, want)
+	}
+
 	cube := make_test_cube(6)
 	defer mesh_destroy(&cube)
 	{

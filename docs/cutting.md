@@ -74,6 +74,15 @@ length at Quality 0.7.
 - **Cracked meshes** (unwelded duplicate vertices) look open, so a cracked
   sphere is not "round". Load-time welding with a tolerance would fix this.
   The test sphere had exactly this problem until its generator was fixed.
+- **Seam brush (added, `brush.odin`):** painted seams are seams from the
+  start and are never reopened by the merge pass. Kept faces make their edges
+  cost 1000×, so slits, splits, the min-cut and merges route around them.
+  Strokes snap to the cheapest edge path (A* over edge length × seam cost).
+  Tests: a painted pole-to-pole seam on a sphere is used as its one seam
+  (seam 3.14 = painted 3.14); a kept cap gets no seam; picking rays hit the
+  right point with Y or Z up.
+  Not yet: the marks are not saved with the mesh (only while the file is
+  open), and there is no CLI input for them.
 - **Fewer islands (added):**
   - Sharp edges are pre-cut only where they form feature lines (chains at
     least 3% of the model size), not on sculpted spikes.

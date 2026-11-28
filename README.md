@@ -47,6 +47,7 @@ or use **Open…**:
 | Up: Y / Z | Which axis points up: for "facing down", and to stand Z-up files upright in the view |
 | Seam search: xatlas / xatlas fast / Ozone | Who places the seams. **Ozone** (default): ozone's own cutting, few seams in creases, round objects one seam or two mirrored halves (`docs/cutting.md`). xatlas: many small charts; "fast" is our quicker patch of it |
 | Flatten: xatlas / LSCM / SLIM | Who flattens the charts: xatlas, ozone's own LSCM (keeps angles), or SLIM (keeps angles *and* areas, never flips; the best quality) |
+| Brush: Off / Cut (S) / Keep (P) / Erase (E) | Paint on the model. **Cut**: drag across the surface; the stroke snaps to the cheapest edge path (creases) and becomes a seam (magenta). **Keep**: paint an area where no seam may go (tinted blue). **Erase**: clear both. Brush on: left-drag paints, right-drag orbits, middle-drag pans, `[` `]` size, Ctrl+Z undo, Esc off. Ozone re-unwraps when you let go |
 | Checker / Texture / Stretch / Charts / Hidden (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched. Hidden: dark = occluded or facing down, where seams are cheap |
 | Tiles | How often the checker or texture repeats |
 | Wireframe (W), Seams | Overlays |

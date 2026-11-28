@@ -48,9 +48,30 @@ FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
 DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y}
 
+// The artist's own marks, painted with the seam brush (brush.odin):
+// edges that must be seams, faces where no seam may go.
+Seam_Marks :: struct {
+	cut:     []bool, // per corner: the edge from this corner is a seam (both half-edges set)
+	keep:    []bool, // per face: no seam through or around it
+	version: int,    // changes with every edit (part of the cache key)
+}
+
+seam_marks_clone :: proc(s: Seam_Marks) -> (c: Seam_Marks) {
+	c.cut = make([]bool, len(s.cut)); copy(c.cut, s.cut)
+	c.keep = make([]bool, len(s.keep)); copy(c.keep, s.keep)
+	c.version = s.version
+	return
+}
+
+seam_marks_destroy :: proc(s: ^Seam_Marks) {
+	delete(s.cut); delete(s.keep)
+	s^ = {}
+}
+
 // What decides the charts; anything else only needs packing again.
 @(private = "file")
 Chart_Key :: struct {
+	marks:   int, // Seam_Marks.version
 	quality: f32,
 	mode:    Seam_Mode,
 	hide:    f32,
@@ -121,19 +142,19 @@ quality_to_max_cost :: proc(q: f32) -> f32 {
 }
 
 // One-off unwrap (CLI, tests): nothing is kept.
-unwrap :: proc(m: Mesh, params: Unwrap_Params) -> (r: Unwrap_Result, err: string) {
+unwrap :: proc(m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: Unwrap_Result, err: string) {
 	cache: Atlas_Cache
 	defer atlas_cache_destroy(&cache)
-	return unwrap_cached(&cache, m, params)
+	return unwrap_cached(&cache, m, params, marks)
 }
 
-unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params) -> (r: Unwrap_Result, err: string) {
+unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
-	key := Chart_Key{params.quality, params.mode, params.hide, params.up}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		if !cache.has_ozone || cache.key != key {
 			atlas_cache_destroy(cache)
-			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up))
+			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), marks)
 			cache.has_ozone, cache.key = true, key
 		} else {
 			r.repacked = true

@@ -31,6 +31,7 @@ RESOLUTION_NAMES := []string{"512", "1K", "2K", "4K"}
 Job :: struct {
 	mesh:   ^Mesh, // the app's mesh; not changed while a job runs
 	cache:  ^Atlas_Cache, // the app's charted atlas; only this job touches it while it runs
+	marks:  Seam_Marks,   // a copy: painting goes on while the job runs
 	params: Unwrap_Params,
 	result: Unwrap_Result,
 	err:    string,
@@ -79,7 +80,14 @@ App :: struct {
 	target:        [3]f32,
 	uv_zoom:       f32,
 	uv_pan:        [2]f32,
-	drag:          enum { None, Orbit, Pan, UV_Pan },
+	drag:          enum { None, Orbit, Pan, UV_Pan, Paint },
+	brush:         Brush,
+	marks:         Seam_Marks, // painted seams and kept areas (seam brush)
+	last_marks:    int,        // marks.version of the last unwrap
+	mark_lines:    [dynamic][2][3]f32, // painted seams, display space
+	hover_ok:      bool,       // brush cursor
+	hover_point:   [3]f32,
+	hover_normal:  [3]f32,
 	status:        string,
 }
 
@@ -216,6 +224,10 @@ build_gpu :: proc(app: ^App) {
 			g := u8(40 + 215 * clamp(app.vis[m.indices[ci]], 0, 1))
 			col = {g, g, g, 255}
 		}
+		// Kept (painted "no seam") areas are tinted blue.
+		if len(app.marks.keep) == triangle_count(m^) && app.marks.keep[t] {
+			col = {u8(f32(col.r) * 0.55), u8(f32(col.g) * 0.75), u8(min(f32(col.b) * 0.8 + 70, 255)), 255}
+		}
 		for k in 0 ..< 3 {
 			g3.vertices[3 * ci + k] = p[k]
 			g3.normals[3 * ci + k] = nrm[k]
@@ -291,6 +303,12 @@ load_mesh :: proc(app: ^App, path: string) {
 	atlas_cache_destroy(&app.cache) // its charts belong to the old mesh
 	delete(app.vis)
 	app.vis = nil
+	// Painted marks belong to the mesh.
+	brush_destroy(&app.brush)
+	seam_marks_destroy(&app.marks)
+	app.marks = {cut = make([]bool, len(m.indices)), keep = make([]bool, triangle_count(m))}
+	app.last_marks = 0
+	clear(&app.mark_lines)
 	if app.has_result do unwrap_result_destroy(&app.result)
 	if app.has_original do unwrap_result_destroy(&app.original)
 	app.has_result = false
@@ -323,7 +341,7 @@ load_paths :: proc(app: ^App, paths: []string) {
 
 job_run :: proc(job: ^Job) {
 	t0 := time.tick_now()
-	job.result, job.err = unwrap_cached(job.cache, job.mesh^, job.params)
+	job.result, job.err = unwrap_cached(job.cache, job.mesh^, job.params, &job.marks)
 	job.err = strings.clone(job.err) // was temp-allocated on this thread
 	job.result.ms = time.duration_milliseconds(time.tick_since(t0))
 	sync.atomic_store(&job.done, true)
@@ -335,6 +353,8 @@ start_job :: proc(app: ^App) {
 	job := new(Job)
 	job.mesh = &app.mesh
 	job.cache = &app.cache
+	job.marks = seam_marks_clone(app.marks)
+	app.last_marks = app.marks.version
 	job.params = app.params
 	app.last_params = app.params
 	job.thread = thread.create_and_start_with_poly_data(job, job_run)
@@ -348,7 +368,7 @@ poll_job :: proc(app: ^App) {
 	thread.join(job.thread)
 	thread.destroy(job.thread)
 	app.job = nil
-	defer { delete(job.err); free(job) }
+	defer { delete(job.err); seam_marks_destroy(&job.marks); free(job) }
 
 	if app.pending_drop != nil {
 		unwrap_result_destroy(&job.result) // the mesh is being replaced
@@ -369,7 +389,7 @@ poll_job :: proc(app: ^App) {
 	before := app.has_original ? fmt.tprintf("   (file's own UVs: %s)", describe_uvs(app.original)) : ""
 	again := app.result.repacked ? "  (packed again, seams kept)" : ""
 	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
-	if app.rerun || app.params != app.last_params do start_job(app)
+	if app.rerun || app.params != app.last_params || app.marks.version != app.last_marks do start_job(app)
 }
 
 default_out_path :: proc(mesh_path: string) -> string {
@@ -478,6 +498,26 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 			rl.DrawLine3D(a, b, AMBER)
 		}
 	}
+	// Painted seams (magenta) and the brush cursor.
+	PAINTED :: rl.Color{255, 60, 200, 255}
+	for s in app.mark_lines {
+		a := s[0] + (eye - s[0]) * 0.006
+		b := s[1] + (eye - s[1]) * 0.006
+		rl.DrawLine3D(a, b, PAINTED)
+	}
+	if app.hover_ok {
+		p := display_pos(app, app.hover_point)
+		n := display_dir(app, app.hover_normal)
+		p += (eye - p) * 0.004
+		lo, hi := mesh_bounds(app.mesh)
+		radius := app.brush.mode == .Cut ? 0.008 : app.brush.radius * linalg.length(hi - lo) / app.radius
+		// DrawCircle3D draws in the XY plane: turn z onto the normal.
+		axis := linalg.cross([3]f32{0, 0, 1}, n)
+		angle := math.to_degrees(math.acos(clamp(n.z, -1, 1)))
+		if linalg.length(axis) < 1e-6 do axis = {1, 0, 0}
+		colour := app.brush.mode == .Cut ? PAINTED : app.brush.mode == .Keep ? rl.Color{90, 160, 255, 255} : rl.Color{255, 255, 255, 255}
+		rl.DrawCircle3D(p, radius, linalg.normalize(axis), angle, colour)
+	}
 	end_view()
 }
 
@@ -540,7 +580,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	theme_apply()
 	defer theme_unload()
 
-	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true}
+	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}}
 	frame_model(&app)
 	app.checker = make_checker()
 	app.shader = rl.LoadShaderFromMemory(VS, FS)
@@ -570,6 +610,20 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			switch {
 			case phase == 0 && frame == 3:
 				if os.get_env("OZONE_UP", context.temp_allocator) == "z" { app.params.up = .Z; build_gpu(&app) }
+				if os.get_env("OZONE_PAINT", context.temp_allocator) != "" && app.has_mesh {
+					// Paint a seam from the highest to the lowest vertex, as a stroke would.
+					top, bottom: i32
+					for p, i in app.mesh.positions {
+						if p.y > app.mesh.positions[top].y do top = i32(i)
+						if p.y < app.mesh.positions[bottom].y do bottom = i32(i)
+					}
+					app.brush.mode = .Cut
+					brush_prepare(&app.brush, app.mesh)
+					brush_push_undo(&app.brush, app.marks)
+					app.brush.last_vertex = top
+					paint_at(&app, 0, app.mesh.positions[bottom], bottom)
+					app.params.quality = 0
+				}
 				if app.has_mesh { start_job(&app); phase = 1 } else { quit = true }
 			case phase == 1 && app.job == nil && app.has_result:
 				shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); phase = 2
@@ -613,9 +667,18 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if !ctrl && rl.IsKeyPressed(.C) { app.view = View((i32(app.view) + 1) % len(View)); build_gpu(&app) }
 		if !ctrl && rl.IsKeyPressed(.W) do app.wire = !app.wire
 		if !ctrl && rl.IsKeyPressed(.F) do frame_model(&app)
+		// Seam brush: S cut, P keep, E erase, Esc off, [ ] size, Ctrl+Z undo.
+		if !ctrl && rl.IsKeyPressed(.S) do app.brush.mode = .Cut
+		if !ctrl && rl.IsKeyPressed(.P) do app.brush.mode = .Keep
+		if !ctrl && rl.IsKeyPressed(.E) do app.brush.mode = .Erase
+		if rl.IsKeyPressed(.ESCAPE) do app.brush.mode = .Off
+		if rl.IsKeyPressed(.LEFT_BRACKET) do app.brush.radius = max(app.brush.radius * 0.8, 0.002)
+		if rl.IsKeyPressed(.RIGHT_BRACKET) do app.brush.radius = min(app.brush.radius * 1.25, 0.3)
+		if ctrl && rl.IsKeyPressed(.Z) && brush_undo(&app.brush, &app.marks) { rebuild_mark_lines(&app); build_gpu(&app) }
 
 		// Re-run automatically once a control is released.
-		if app.has_result && app.job == nil && app.params != app.last_params && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
+		changed := app.params != app.last_params || app.marks.version != app.last_marks
+		if app.has_result && app.job == nil && changed && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
 
 		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 		bar: f32 = 12 + 4 * (ROW_H + 8) + 6
@@ -630,12 +693,41 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		wheel := rl.GetMouseWheelMove()
 		in3 := rl.CheckCollisionPointRec(mouse, area3)
 		in_uv := rl.CheckCollisionPointRec(mouse, area_uv)
+		brushing := app.brush.mode != .Off && app.has_mesh
 		if app.drag == .None {
-			if in3 && rl.IsMouseButtonPressed(.LEFT) do app.drag = .Orbit
-			if in3 && (rl.IsMouseButtonPressed(.RIGHT) || rl.IsMouseButtonPressed(.MIDDLE)) do app.drag = .Pan
+			if brushing {
+				// Brush on: left paints, right orbits, middle pans.
+				if in3 && rl.IsMouseButtonPressed(.LEFT) {
+					brush_prepare(&app.brush, app.mesh)
+					brush_push_undo(&app.brush, app.marks)
+					app.brush.last_vertex = -1
+					app.drag = .Paint
+				}
+				if in3 && rl.IsMouseButtonPressed(.RIGHT) do app.drag = .Orbit
+				if in3 && rl.IsMouseButtonPressed(.MIDDLE) do app.drag = .Pan
+			} else {
+				if in3 && rl.IsMouseButtonPressed(.LEFT) do app.drag = .Orbit
+				if in3 && (rl.IsMouseButtonPressed(.RIGHT) || rl.IsMouseButtonPressed(.MIDDLE)) do app.drag = .Pan
+			}
 			if in_uv && (rl.IsMouseButtonPressed(.LEFT) || rl.IsMouseButtonPressed(.RIGHT) || rl.IsMouseButtonPressed(.MIDDLE)) do app.drag = .UV_Pan
 		}
+		if app.drag == .Paint && !rl.IsMouseButtonDown(.LEFT) {
+			// Stroke done: show kept areas, then the auto re-unwrap picks it up.
+			build_gpu(&app)
+		}
 		if !rl.IsMouseButtonDown(.LEFT) && !rl.IsMouseButtonDown(.RIGHT) && !rl.IsMouseButtonDown(.MIDDLE) do app.drag = .None
+		// Brush cursor and painting.
+		app.hover_ok = false
+		if brushing && in3 && app.drag != .Orbit && app.drag != .Pan {
+			brush_prepare(&app.brush, app.mesh)
+			origin, dir := view_ray(&app, {area3.x, area3.y, area3.width, area3.height}, mouse)
+			if face, point, vertex, ok := brush_pick(&app.brush, app.mesh, origin, dir); ok {
+				app.hover_ok = true
+				app.hover_point = app.brush.mode == .Cut ? app.mesh.positions[vertex] : point
+				app.hover_normal = app.brush.topo.normal[face]
+				if app.drag == .Paint do paint_at(&app, face, point, vertex)
+			}
+		}
 		switch app.drag {
 		case .Orbit:
 			app.yaw -= delta.x * 0.008
@@ -647,6 +739,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			up := linalg.cross(right, fwd)
 			k := app.dist * 0.0015
 			app.target += (-right * delta.x + up * delta.y) * k
+		case .Paint:
 		case .UV_Pan:
 			_, half := uv_window(&app, area_uv)
 			app.uv_pan -= {delta.x / area_uv.width * 2 * half.x, -delta.y / area_uv.height * 2 * half.y}
@@ -752,6 +845,13 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		app.tiles = math.round(app.tiles)
 		row_check(&r, "Wireframe", &app.wire)
 		row_check(&r, "Seams", &app.show_seams)
+		row_space(&r, 6)
+		row_label(&r, "Brush", AMBER)
+		{
+			bm := i32(app.brush.mode)
+			row_choice(&r, BRUSH_NAMES, &bm, app.has_mesh)
+			app.brush.mode = Brush_Mode(bm)
+		}
 		if app.view == .Texture && !app.has_user_tex do row_label(&r, "drop a texture (e.g. a tileit result)", AMBER_DIM)
 		if app.view == .Stretch do row_label(&r, "blue = squashed  white = even  red = stretched", AMBER_MID)
 		if app.view == .Hidden do row_label(&r, "dark = hidden (occluded or facing down): seams are cheap there", AMBER_MID)
@@ -768,7 +868,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if !app.has_mesh {
 			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, AMBER_MID)
 		} else {
-			draw_text("drag: orbit   right-drag: pan   wheel: zoom   F: reset", area3.x + 10, area3.y + area3.height - 24, 15, AMBER_DIM)
+			hint := brushing ? "drag: paint   right-drag: orbit   [ ]: size   Ctrl+Z: undo   Esc: brush off" : "drag: orbit   right-drag: pan   wheel: zoom   F: reset   S/P/E: brush"
+			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, 15, AMBER_DIM)
 			draw_text("drag: pan   wheel: zoom   C: next view   W: wireframe", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, AMBER_DIM)
 		}
 		if app.job != nil {
@@ -791,5 +892,44 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 		rl.EndDrawing()
 		if quit do break
+	}
+}
+
+// One step of a brush stroke at the point under the cursor.
+paint_at :: proc(app: ^App, face: int, point: [3]f32, vertex: i32) {
+	b := &app.brush
+	m := app.mesh
+	switch b.mode {
+	case .Off:
+	case .Cut:
+		// Join the previous point to this one along the cheapest edges.
+		if b.last_vertex >= 0 && b.last_vertex != vertex {
+			for c in brush_path(b, m, b.last_vertex, vertex) do brush_set_cut(b, &app.marks, c, true)
+			app.marks.version += 1
+			rebuild_mark_lines(app)
+		}
+		b.last_vertex = vertex
+	case .Keep, .Erase:
+		lo, hi := mesh_bounds(m)
+		radius := b.radius * linalg.length(hi - lo)
+		brush_paint_area(b, &app.marks, brush_area(b, m, face, point, radius), b.mode == .Keep)
+		app.marks.version += 1
+		rebuild_mark_lines(app)
+	}
+}
+
+// Painted seams as display-space line segments.
+rebuild_mark_lines :: proc(app: ^App) {
+	clear(&app.mark_lines)
+	m := app.mesh
+	for on, c in app.marks.cut {
+		if !on do continue
+		// Each edge once: skip the second half-edge.
+		if app.brush.ready {
+			if o := app.brush.topo.opp[c]; o >= 0 && int(o) < c do continue
+		}
+		a := m.positions[m.indices[c]]
+		z := m.positions[m.indices[c - c % 3 + (c + 1) % 3]]
+		append(&app.mark_lines, [2][3]f32{display_pos(app, a), display_pos(app, z)})
 	}
 }

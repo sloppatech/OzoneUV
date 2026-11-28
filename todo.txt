@@ -1,0 +1,10 @@
+- support for *.fbx, *.blend, *.usd/*.usdz, *.dae
+- drag and drop textures onto individual surfaces / uv maps, should work both in 3D-Preview and 2D UV Map
+- UI theme in complimentary blue but keep contrast high so is easy to use / view
+- Multi-UV map technique (as in Poulpe_all)
+- Overlay: Check "monster", which creates two very similar shapes that could be overlaid allowing for higher texel density in games
+- reloj fossil's own UV map is a standard to be reached, creating a sensible UV map for diosa-egicia is another milestone, as is finding out why the furry girl crashes the software on xatlas)
+- UV Stacking / Overlapping UV / UV Mirroring) - multipe UV islands for syymetric part of characters 
+- Lightmap definition?
+- Remove the line bug (top left corner sunshine preview bug)
+- simple interface for additional file types (so that people can program their own filetypes into it)?
