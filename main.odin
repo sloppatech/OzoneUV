@@ -124,6 +124,12 @@ cli :: proc(args: []string) -> int {
 	if !ok { fmt.eprintf("%s: %s\n", in_path, mesh_load_error); return 1 }
 	defer mesh_destroy(&m)
 	fmt.printf("%s: %d vertices, %d triangles\n", filepath.base(in_path), len(m.positions), triangle_count(m))
+	if own, has_own := result_from_mesh_uvs(m); has_own {
+		// The file's own UVs, measured the same way (to compare with an artist's map).
+		fmt.printfln("file's own UVs: %d charts  seams %.3g  stretch %.3f, %.0f%% over 10%%, worst %.2f",
+			own.chart_count, own.seam_length, own.stretch_l2, own.distorted * 100, own.stretch_max)
+		unwrap_result_destroy(&own)
+	}
 
 	t0 := time.tick_now()
 	r, err := unwrap(m, params)

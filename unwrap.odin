@@ -311,7 +311,9 @@ measure :: proc(m: Mesh, r: ^Unwrap_Result) {
 
 	sum_l2: f32
 	for t in 0 ..< n {
-		if area3[t] <= 1e-20 do continue // degenerate in 3D: nothing to measure
+		// Degenerate in 3D (a millionth of the average area or less): nothing to
+		// measure; such slivers only give numerical noise.
+		if area3[t] <= 1e-6 * total3 / f32(max(n, 1)) do continue
 		p0, p1, p2 := m.positions[m.indices[3 * t]], m.positions[m.indices[3 * t + 1]], m.positions[m.indices[3 * t + 2]]
 		q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
 		if area_uv[t] <= 1e-14 * total_uv {
