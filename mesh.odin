@@ -276,8 +276,10 @@ make_test_cube :: proc(n: int) -> Mesh {
 	for ax in axes {
 		normal, u, v := ax[0], ax[1], ax[2]
 		pt :: proc(normal, u, v: [3]f32, i, j, n: int) -> [3]f32 {
-			s := f32(i) / f32(n) * 2 - 1
-			t := f32(j) / f32(n) * 2 - 1
+			// (2i - n) / n: exactly the negative of the mirrored index, so points
+			// shared by two cube faces get identical bits and weld.
+			s := f32(2 * i - n) / f32(n)
+			t := f32(2 * j - n) / f32(n)
 			return normal + u * s + v * t
 		}
 		for i in 0 ..< n do for j in 0 ..< n {

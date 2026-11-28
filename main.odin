@@ -28,9 +28,9 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
   --padding P      texels between charts (default 4)
   --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
   --no-rotate      keep charts unrotated when packing
-  --seams M        seam search: standard (xatlas as published), fast (same
-                   charts, grown incrementally) or multicore (regions in
-                   parallel; seams may differ near region borders)
+  --seams M        seam search: standard (xatlas as published), fast (xatlas,
+                   grown incrementally) or ozone (own cutting: few seams in
+                   creases, round objects one seam or two halves; SLIM)
   --flatten F      xatlas (default), lscm or slim: ozone's own LSCM, or
                    LSCM followed by SLIM, on its own sparse solver
   --layout PNG     also write the UV layout as an image
@@ -82,9 +82,9 @@ cli :: proc(args: []string) -> int {
 			switch next(args, &i) {
 			case "standard":  params.mode = .Standard
 			case "fast":      params.mode = .Fast
-			case "multicore": params.mode = .Multicore
+			case "ozone":     params.mode = .Ozone
 			case:
-				fmt.eprintln("--seams takes standard, fast or multicore")
+				fmt.eprintln("--seams takes standard, fast or ozone")
 				return 2
 			}
 		case "--flatten":
@@ -156,6 +156,7 @@ selftest :: proc() -> int {
 		defer mesh_destroy(&m)
 		for q, qi in ([]f32{0.1, 0.9}) {
 			p := DEFAULT_UNWRAP
+			p.mode = .Standard // xatlas coverage; Ozone has its own tests
 			p.resolution = 1024
 			p.quality = q
 			r, err := unwrap(m, p)
@@ -201,6 +202,7 @@ selftest :: proc() -> int {
 		cache: Atlas_Cache
 		defer atlas_cache_destroy(&cache)
 		p := DEFAULT_UNWRAP
+		p.mode = .Standard
 		t0 := time.tick_now()
 		r1, _ := unwrap_cached(&cache, m, p)
 		full := time.duration_milliseconds(time.tick_since(t0))
@@ -223,6 +225,7 @@ selftest :: proc() -> int {
 	solver_selftest(check, &failures)
 	lscm_selftest(check, &failures)
 	slim_selftest(check, &failures)
+	cut_selftest(check, &failures)
 
 	fmt.println("glTF")
 	{

@@ -18,9 +18,9 @@ import "core:sync"
 Seam_Mode :: enum i32 {
 	Standard,  // xatlas as published
 	Fast,      // same charts, grown incrementally (A)
-	Multicore, // the mesh split into regions grown in parallel; seams may differ near region borders (C)
+	Ozone,     // ozone's own cutting (cut.odin): few seams, in creases; flattened with SLIM
 }
-SEAM_MODE_NAMES := []string{"Standard", "Fast", "Multi-core"}
+SEAM_MODE_NAMES := []string{"xatlas", "xatlas fast", "Ozone"}
 
 Unwrap_Params :: struct {
 	resolution: int, // atlas size in texels (square)
@@ -40,7 +40,7 @@ Flatten :: enum i32 {
 }
 FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
-DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Standard, flatten = .Xatlas}
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim}
 
 // What decides the charts; anything else only needs packing again.
 @(private = "file")
@@ -55,10 +55,13 @@ Chart_Key :: struct {
 Atlas_Cache :: struct {
 	atlas: ^xatlasAtlas,
 	key:   Chart_Key,
+	ozone: Uv_Charts, // Ozone mode: our own charts, flattened, before packing
+	has_ozone: bool,
 }
 
 atlas_cache_destroy :: proc(c: ^Atlas_Cache) {
 	if c.atlas != nil do xatlasDestroy(c.atlas)
+	if c.has_ozone do uv_charts_destroy(&c.ozone)
 	c^ = {}
 }
 
@@ -119,6 +122,17 @@ unwrap :: proc(m: Mesh, params: Unwrap_Params) -> (r: Unwrap_Result, err: string
 unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
 	key := Chart_Key{params.quality, params.mode}
+	if params.mode == .Ozone {
+		if !cache.has_ozone || cache.key != key {
+			atlas_cache_destroy(cache)
+			cache.ozone = ozone_cut(m, params.quality)
+			cache.has_ozone, cache.key = true, key
+		} else {
+			r.repacked = true
+		}
+		err = pack_uv_charts(m, cache.ozone, params, &r)
+		return
+	}
 	if cache.atlas == nil || cache.key != key {
 		atlas_cache_destroy(cache)
 		atlas := xatlasCreate()
@@ -132,14 +146,6 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params) -> (r
 		decl.indexData = raw_data(m.indices)
 		decl.indexCount = u32(len(m.indices))
 		decl.indexFormat = .UINT32
-		regions: []u32
-		defer delete(regions)
-		if params.mode == .Multicore {
-			// Each region becomes its own chart group, and xatlas grows the
-			// groups on separate threads.
-			regions = split_into_regions(m)
-			decl.faceMaterialData = raw_data(regions)
-		}
 		if e := xatlasAddMesh(atlas, &decl, 1); e != .SUCCESS {
 			xatlasDestroy(atlas)
 			return {}, fmt.tprintf("xatlas could not take the mesh: %s", xatlasAddMeshErrorString(e))

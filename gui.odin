@@ -689,11 +689,12 @@ gui :: proc(initial_file := "", autotest_out := "") {
 		row_label(&r, "Less stretch", AMBER)
 		app.params.quality = math.round(app.params.quality * 20) / 20
 		row_space(&r, 10)
-		row_check(&r, "Rotate charts", &app.params.rotate)
+		row_check(&r, "Rotate", &app.params.rotate)
 		row_label(&r, "Flatten", AMBER)
 		{
 			fl := i32(app.params.flatten)
-			row_choice(&r, FLATTEN_NAMES, &fl)
+			// Ozone cutting always flattens with SLIM.
+			row_choice(&r, FLATTEN_NAMES, &fl, app.params.mode != .Ozone)
 			app.params.flatten = Flatten(fl)
 		}
 

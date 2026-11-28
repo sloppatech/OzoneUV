@@ -7,10 +7,10 @@ single executable: nothing to install beyond the Visual C++ runtime that
 Windows already has (the same as tileit).
 
 **Status: build step 2** of the plan in `../TileIT/UnwrapIT-design.md`.
-xatlas finds the seams and packs. Flattening can be xatlas's or ozone's own
-LSCM or SLIM, on ozone's own sparse solver (nested dissection + LDLᵀ, pure
-Odin; see `docs/solver-research.md`). Our own cutting (round objects: one seam
-or two mirrored), AO-aware seams, the seam brush and the Tileable mode come next.
+ozone places the seams itself (`docs/cutting.md`) and flattens with SLIM on its
+own sparse solver (`docs/solver-research.md`), all in pure Odin. xatlas is left
+for packing (and as an alternative seam search). AO-aware seams, the seam brush,
+our own packer and the Tileable mode come next.
 
 ## Building
 
@@ -41,9 +41,9 @@ or use **Open…**:
 | Save as… | Choose where; the layout PNG goes next to it |
 | Size 512 / 1K / 2K / 4K | Texture size the charts are packed for |
 | Padding | Texels between charts, so mipmaps don't bleed |
-| Fewer seams ↔ Less stretch | Larger charts with more distortion, or smaller charts with less |
-| Rotate charts | Let the packer rotate charts to fit tighter |
-| Seam search: Standard / Fast / Multi-core | How xatlas finds seams. Fast grows charts incrementally (much quicker on big organic meshes; charts can differ slightly). Multi-core is not built yet |
+| Fewer seams ↔ Less stretch | How much distortion a piece may keep before it is split: fewer, larger charts or more, flatter ones |
+| Rotate | Let the packer rotate charts to fit tighter |
+| Seam search: xatlas / xatlas fast / Ozone | Who places the seams. **Ozone** (default): ozone's own cutting, few seams in creases, round objects one seam or two mirrored halves (`docs/cutting.md`). xatlas: many small charts; "fast" is our quicker patch of it |
 | Flatten: xatlas / LSCM / SLIM | Who flattens the charts: xatlas, ozone's own LSCM (keeps angles), or SLIM (keeps angles *and* areas, never flips; the best quality) |
 | Checker / Texture / Stretch / Charts (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched |
 | Tiles | How often the checker or texture repeats |
@@ -70,7 +70,7 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
   --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
   --no-rotate      keep charts unrotated when packing
   --layout PNG     also write the UV layout as an image
-  --seams M        standard | fast | multicore
+  --seams M        ozone (default) | standard | fast
   --flatten F      xatlas | lscm | slim
 ozone --selftest              unwrap test meshes and check the results
 ozone --bench-solver          time the sparse solver on growing meshes

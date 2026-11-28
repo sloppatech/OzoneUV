@@ -52,10 +52,22 @@ cholesky_destroy :: proc(ch: ^Cholesky) {
 cholesky_nnz :: proc(ch: Cholesky) -> int { return int(ch.l_ptr[ch.n]) }
 
 // Pattern-only work: ordering, permuted pattern, elimination tree, column counts.
-cholesky_analyze :: proc(a: Sym_Matrix, reorder := true) -> (ch: Cholesky) {
+// `block` > 1: unknowns come in groups (e.g. u and v of one vertex at 2i and
+// 2i + 1). The ordering then works on the groups and keeps each group
+// together, which gives less fill for such systems.
+cholesky_analyze :: proc(a: Sym_Matrix, reorder := true, block := 1) -> (ch: Cholesky) {
 	n := a.n
 	ch.n = n
-	if reorder {
+	if reorder && block > 1 && n % block == 0 {
+		g := graph_from_sym_blocked(a, block)
+		defer graph_destroy(&g)
+		go := nested_dissection(g)
+		defer ordering_destroy(&go)
+		ch.order.perm = make([]i32, n)
+		ch.order.iperm = make([]i32, n)
+		for v, k in go.perm do for c in 0 ..< block do ch.order.perm[block * k + c] = v * i32(block) + i32(c)
+		for p, i in ch.order.perm do ch.order.iperm[p] = i32(i)
+	} else if reorder {
 		g := graph_from_sym(a)
 		defer graph_destroy(&g)
 		ch.order = nested_dissection(g)

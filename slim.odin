@@ -233,7 +233,7 @@ tutte :: proc(c: Slim_Chart, m: Mesh, verts: []u32) -> (uv: [][2]f64, ok: bool) 
 	}
 	sa := sparse_assemble(int(nf), trip[:])
 	defer sparse_assembly_destroy(&sa)
-	ch := cholesky_analyze(sa.matrix_)
+	ch := cholesky_analyze(sa.matrix_, block = 2)
 	defer cholesky_destroy(&ch)
 	if !cholesky_factor(&ch, sa.matrix_) do return
 	col := make([]f64, nf, context.temp_allocator)
@@ -268,7 +268,7 @@ prepare_init :: proc(c: Slim_Chart, uv: [][2]f64) -> bool {
 
 // Flattens one chart with SLIM. `init` may hold a starting map (e.g. from
 // LSCM, same vertex order as `verts`); if it has flips, Tutte is used.
-slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_iterations := 30) -> (uvs: [][2]f32, stats: Slim_Stats, ok: bool) {
+slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_iterations := 30, tolerance := 1e-3) -> (uvs: [][2]f32, stats: Slim_Stats, ok: bool) {
 	c := build_chart(m, verts, faces)
 	n := c.n
 	if n < 3 || c.total <= 0 do return
@@ -382,7 +382,9 @@ slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_it
 		if !improved do break
 		copy(uv, trial)
 		stats.iterations = it + 1
-		converged := (e - e_new) < 1e-5 * e
+		// Most of the gain comes in the first step or two; stop when a step
+		// improves by less than `tolerance` (relative).
+		converged := (e - e_new) < tolerance * e
 		e = e_new
 		if converged do break
 	}

@@ -176,9 +176,10 @@ reflatten_with_lscm :: proc(m: Mesh, r: ^Unwrap_Result, params: Unwrap_Params) -
 	for c, t in r.face_chart do append(&chart_faces[c], i32(t))
 
 	// New atlas vertices: one per (chart, mesh vertex); UVs in model units.
-	uvs := make([dynamic][2]f32)
-	xref := make([dynamic]u32)
-	uv_index := make([]u32, len(m.indices))
+	charts := Uv_Charts{uv_index = make([]u32, len(m.indices)), face_chart = make([]i32, len(r.face_chart)), chart_count = r.chart_count}
+	defer uv_charts_destroy(&charts)
+	copy(charts.face_chart, r.face_chart)
+	uvs, xref, uv_index := &charts.uvs, &charts.src, charts.uv_index
 	for faces in chart_faces {
 		if len(faces) == 0 do continue
 		verts, cuv, ok := lscm_flatten(m, faces[:], context.temp_allocator)
@@ -192,10 +193,10 @@ reflatten_with_lscm :: proc(m: Mesh, r: ^Unwrap_Result, params: Unwrap_Params) -
 				if stats.init == .Tutte do slim_tutte += 1
 			}
 		}
-		base := u32(len(uvs))
+		base := u32(len(uvs^))
 		if ok {
 			id := make(map[u32]u32, len(verts), context.temp_allocator)
-			for v, i in verts { id[v] = base + u32(i); append(&uvs, cuv[i]); append(&xref, v) }
+			for v, i in verts { id[v] = base + u32(i); append(uvs, cuv[i]); append(xref, v) }
 			for t in faces do for k in 0 ..< 3 do uv_index[3 * int(t) + k] = id[m.indices[3 * int(t) + k]]
 		} else {
 			failed += 1
@@ -212,87 +213,16 @@ reflatten_with_lscm :: proc(m: Mesh, r: ^Unwrap_Result, params: Unwrap_Params) -
 			for t in faces do for k in 0 ..< 3 {
 				old := r.uv_index[3 * int(t) + k]
 				if _, found := id[old]; !found {
-					id[old] = u32(len(uvs))
-					append(&uvs, r.uvs[old] * s)
-					append(&xref, r.xref[old])
+					id[old] = u32(len(uvs^))
+					append(uvs, r.uvs[old] * s)
+					append(xref, r.xref[old])
 				}
 				uv_index[3 * int(t) + k] = id[old]
 			}
 		}
 	}
 
-	// Charts side by side: xatlas joins UV vertices at identical coordinates, and
-	// every LSCM chart has a pin at the origin.
-	{
-		lo := make([][2]f32, len(chart_faces), context.temp_allocator)
-		hi := make([][2]f32, len(chart_faces), context.temp_allocator)
-		for c in 0 ..< len(chart_faces) { lo[c] = max(f32); hi[c] = -max(f32) }
-		chart_of_vertex := make([]i32, len(uvs), context.temp_allocator)
-		for faces, c in chart_faces do for t in faces do for k in 0 ..< 3 {
-			v := uv_index[3 * int(t) + k]
-			chart_of_vertex[v] = i32(c)
-			lo[c] = linalg.min(lo[c], uvs[v])
-			hi[c] = linalg.max(hi[c], uvs[v])
-		}
-		shift := make([][2]f32, len(chart_faces), context.temp_allocator)
-		cursor: f32 = 0
-		for c in 0 ..< len(chart_faces) {
-			if len(chart_faces[c]) == 0 do continue
-			shift[c] = {cursor - lo[c].x, -lo[c].y}
-			cursor += (hi[c].x - lo[c].x) * 1.1 + 1e-3
-		}
-		for &uv, v in uvs do uv += shift[chart_of_vertex[v]]
-	}
-
-	// Pack with xatlas (UV-mesh mode: the charts are taken as given).
-	atlas := xatlasCreate()
-	defer xatlasDestroy(atlas)
-	decl: xatlasUvMeshDecl
-	xatlasUvMeshDeclInit(&decl)
-	decl.vertexUvData = raw_data(uvs)
-	decl.vertexStride = size_of([2]f32)
-	decl.vertexCount = u32(len(uvs))
-	decl.indexData = raw_data(uv_index)
-	decl.indexCount = u32(len(uv_index))
-	decl.indexFormat = .UINT32
-	if e := xatlasAddUvMesh(atlas, &decl); e != .SUCCESS {
-		delete(uvs); delete(xref); delete(uv_index)
-		return failed, "xatlas could not pack the LSCM charts"
-	}
-	// For a UV mesh this only groups the triangles into charts by UV connectivity.
-	uv_charts: xatlasChartOptions
-	xatlasChartOptionsInit(&uv_charts)
-	xatlasComputeCharts(atlas, &uv_charts)
-	pack: xatlasPackOptions
-	xatlasPackOptionsInit(&pack)
-	pack.resolution = u32(params.resolution)
-	pack.padding = u32(params.padding)
-	pack.bilinear = true
-	pack.rotateCharts = params.rotate
-	pack.rotateChartsToAxis = params.rotate
-	xatlasPackCharts(atlas, &pack)
-	if atlas.meshCount != 1 || atlas.width == 0 {
-		delete(uvs); delete(xref); delete(uv_index)
-		return failed, "packing the LSCM charts failed"
-	}
-	out := atlas.meshes[0]
-	w, h := f32(atlas.width), f32(atlas.height)
-	unwrap_result_destroy_uvs(r)
-	r.uvs = make([][2]f32, out.vertexCount)
-	r.xref = make([]u32, out.vertexCount)
-	for i in 0 ..< int(out.vertexCount) {
-		v := out.vertexArray[i]
-		r.uvs[i] = {v.uv.x / w, 1 - v.uv.y / h}
-		r.xref[i] = xref[v.xref]
-	}
-	r.uv_index = make([]u32, len(m.indices))
-	for i in 0 ..< len(m.indices) do r.uv_index[i] = out.indexArray[i]
-	r.face_chart = make([]i32, triangle_count(m))
-	for t in 0 ..< len(r.face_chart) do r.face_chart[t] = out.vertexArray[out.indexArray[3 * t]].chartIndex
-	r.chart_count = int(atlas.chartCount)
-	if atlas.atlasCount > 0 do r.utilization = atlas.utilization[0]
-	delete(uvs); delete(xref); delete(uv_index)
-	measure(m, r)
+	if perr := pack_uv_charts(m, charts, params, r); perr != "" do return failed, perr
 	return failed, ""
 }
 

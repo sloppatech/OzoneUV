@@ -1,0 +1,938 @@
+package ozone
+
+// ozone's own cutting: where the seams go.
+//
+// Each piece of the surface is:
+//   1. made a disk with as few seam edges as possible:
+//      - a closed piece gets one slit between its two farthest points,
+//      - boundary loops are joined by shortest paths,
+//      - any handles left are cut by a tree-cotree cut graph
+//        (Eppstein 2003; Erickson & Whittlesey 2005);
+//   2. flattened (LSCM, then SLIM), and the distortion compared with a bound
+//      from the Quality slider;
+//   3. if too distorted, split in two along a short seam and both halves go
+//      back to step 1. The split is the best level set of a few smooth
+//      fields: the Fiedler vector of the piece (spectral partitioning, as in
+//      Liu & Zhang 2004; Sharp & Crane 2018 compare such cuts), and the
+//      piece's own axes. Score: seam cost / sqrt(smaller half's area), so
+//      seams are short and halves balanced.
+//
+// Seams prefer creases: every edge costs its length times a factor that
+// drops for concave and sharp edges (where a seam is easy to hide). Very
+// sharp edges (hard-surface corners) are cut from the start.
+//
+// Round objects follow the artists' rule: a sphere comes out as one piece
+// with one seam (a slit), or as two mirrored halves (one closed seam).
+// That is what step 1 and one split of step 3 produce.
+//
+// The recursive "split until distortion is acceptable" idea follows PartUV
+// (Wang et al. 2025), with geometric fields instead of a learned part tree.
+
+import "core:container/priority_queue"
+import "core:math"
+import "core:math/linalg"
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:time"
+import "core:slice"
+import "core:sync"
+
+// ---------------------------------------------------------------------------
+// Corner topology of the whole (welded) mesh
+
+@(private = "file")
+next_corner :: #force_inline proc(c: int) -> int { return c - c % 3 + (c + 1) % 3 }
+
+Corner_Topo :: struct {
+	opp:    []i32, // the corner starting the opposite half-edge; -1 border, -2 non-manifold
+	length: []f32, // edge length (edge from corner c to the next corner of its face)
+	cost:   []f32, // seam cost factor: 1 on flat surface, lower in creases
+	angle:  []f32, // dihedral angle between the two faces, radians (0 on borders)
+	normal: [][3]f32, // per face
+	area:   []f64,    // per face
+}
+
+corner_topo_destroy :: proc(t: ^Corner_Topo) {
+	delete(t.opp); delete(t.length); delete(t.cost); delete(t.angle); delete(t.normal); delete(t.area)
+	t^ = {}
+}
+
+corner_topo_build :: proc(m: Mesh) -> (t: Corner_Topo) {
+	nc := len(m.indices)
+	nf := nc / 3
+	t.opp = make([]i32, nc)
+	t.length = make([]f32, nc)
+	t.cost = make([]f32, nc)
+	t.angle = make([]f32, nc)
+	t.normal = make([][3]f32, nf)
+	t.area = make([]f64, nf)
+	dir := make(map[[2]u32]i32, nc, context.temp_allocator)
+	bad := make([]bool, nc, context.temp_allocator)
+	for c in 0 ..< nc {
+		key := [2]u32{m.indices[c], m.indices[next_corner(c)]}
+		if prev, found := dir[key]; found {
+			bad[c] = true
+			bad[prev] = true
+		} else {
+			dir[key] = i32(c)
+		}
+	}
+	for c in 0 ..< nc {
+		t.opp[c] = -1
+		if bad[c] { t.opp[c] = -2; continue }
+		key := [2]u32{m.indices[next_corner(c)], m.indices[c]}
+		if o, found := dir[key]; found {
+			t.opp[c] = bad[o] ? -2 : o
+		}
+	}
+	for f in 0 ..< nf {
+		p0, p1, p2 := m.positions[m.indices[3 * f]], m.positions[m.indices[3 * f + 1]], m.positions[m.indices[3 * f + 2]]
+		cr := linalg.cross(p1 - p0, p2 - p0)
+		t.area[f] = f64(linalg.length(cr)) / 2
+		t.normal[f] = linalg.normalize0(cr)
+	}
+	for c in 0 ..< nc {
+		a, b := m.positions[m.indices[c]], m.positions[m.indices[next_corner(c)]]
+		t.length[c] = linalg.length(b - a)
+		t.cost[c] = 1
+		o := t.opp[c]
+		if o < 0 do continue
+		f, g := c / 3, int(o) / 3
+		cosang := clamp(linalg.dot(t.normal[f], t.normal[g]), -1, 1)
+		ang := math.acos(cosang)
+		t.angle[c] = ang
+		// Concave if the other face's centre lies above this face's plane.
+		cf := (m.positions[m.indices[3 * f]] + m.positions[m.indices[3 * f + 1]] + m.positions[m.indices[3 * f + 2]]) / 3
+		cg := (m.positions[m.indices[3 * g]] + m.positions[m.indices[3 * g + 1]] + m.positions[m.indices[3 * g + 2]]) / 3
+		concave := linalg.dot(t.normal[f], cg - cf) > 0
+		t.cost[c] = 1 / (1 + 4 * ang * (concave ? 2 : 1))
+	}
+	return
+}
+
+// ---------------------------------------------------------------------------
+// A piece as its own small mesh: vertices are split wherever an edge is cut,
+// so a slit becomes a boundary.
+
+@(private = "file")
+Piece_Mesh :: struct {
+	mesh:  Mesh,   // positions per local vertex; indices: 3 per piece face, local
+	src:   []u32,  // local vertex -> mesh vertex
+	faces: []i32,  // the piece's faces (global ids), in local order
+}
+
+@(private = "file")
+piece_mesh_destroy :: proc(p: ^Piece_Mesh) {
+	mesh_destroy(&p.mesh)
+	delete(p.src)
+	p^ = {}
+}
+
+@(private = "file")
+Cutter :: struct {
+	m:          Mesh,
+	topo:       Corner_Topo,
+	cut:        []bool, // committed seams, per corner (both half-edges set)
+	piece_of:   []i32,  // per face: accepted piece id, or -1
+	in_set:     []i32,  // per face: stamp of the face set being worked on
+	local_of:   []i32,  // per face: index within that set
+	stamp:      i32,
+	max_energy: f64,
+	total_area: f64,
+	pieces:     [dynamic]Accepted_Piece,
+	area_done:  f64,
+	// Round objects (closed and nearly spherical) may be split at most once:
+	// one seam, or two mirrored halves.
+	root_of:    []i32, // per face: initial component
+	round:      [dynamic]bool,
+	splits:     [dynamic]int,
+}
+
+@(private = "file")
+Accepted_Piece :: struct {
+	pm:  Piece_Mesh,
+	uvs: [][2]f32, // per local vertex, model units; nil until flattened
+}
+
+// Marks `faces` as the current set (for membership tests), returns its stamp.
+@(private = "file")
+mark_set :: proc(cu: ^Cutter, faces: []i32) -> i32 {
+	cu.stamp += 1
+	for f, i in faces { cu.in_set[f] = cu.stamp; cu.local_of[f] = i32(i) }
+	return cu.stamp
+}
+
+// Builds the piece mesh; `extra` (per local corner, may be nil) adds cuts
+// that are not committed yet.
+@(private = "file")
+build_piece :: proc(cu: ^Cutter, faces: []i32, extra: []bool) -> (p: Piece_Mesh) {
+	stamp := mark_set(cu, faces)
+	n := 3 * len(faces)
+	parent := make([]i32, n, context.temp_allocator)
+	for &x, i in parent do x = i32(i)
+	find :: proc(parent: []i32, x: i32) -> i32 {
+		x := x
+		for parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }
+		return x
+	}
+	for f, i in faces do for k in 0 ..< 3 {
+		c := 3 * int(f) + k
+		o := cu.topo.opp[c]
+		if o < 0 || cu.cut[c] do continue
+		if extra != nil && extra[3 * i + k] do continue
+		g := int(o) / 3
+		if cu.in_set[g] != stamp do continue
+		j := int(cu.local_of[g])
+		if extra != nil && extra[3 * j + int(o) % 3] do continue
+		ko := int(o) % 3
+		// Edge c runs a -> b; edge o runs b -> a.
+		union_ :: proc(parent: []i32, x, y: i32) {
+			rx, ry := find(parent, x), find(parent, y)
+			if rx != ry do parent[ry] = rx
+		}
+		union_(parent, i32(3 * i + k), i32(3 * j + (ko + 1) % 3))
+		union_(parent, i32(3 * i + (k + 1) % 3), i32(3 * j + ko))
+	}
+	id := make([]i32, n, context.temp_allocator)
+	for &x in id do x = -1
+	src := make([dynamic]u32)
+	for lc in 0 ..< n {
+		r := find(parent, i32(lc))
+		if id[r] < 0 {
+			id[r] = i32(len(src))
+			append(&src, cu.m.indices[3 * int(faces[lc / 3]) + lc % 3])
+		}
+		append(&p.mesh.indices, u32(id[r]))
+		append(&p.mesh.normals, cu.m.normals[3 * int(faces[lc / 3]) + lc % 3])
+	}
+	for v in src do append(&p.mesh.positions, cu.m.positions[v])
+	p.src = src[:]
+	p.faces = faces
+	return
+}
+
+// Edges of a piece mesh with their (one or two) local corners.
+@(private = "file")
+Piece_Edge :: struct {
+	a, b:   i32, // local vertices
+	c0, c1: i32, // local corners whose half-edge is this edge; c1 = -1 on the boundary
+}
+
+@(private = "file")
+piece_edges :: proc(p: Piece_Mesh) -> []Piece_Edge {
+	index := make(map[[2]i32]i32, len(p.mesh.indices), context.temp_allocator)
+	edges := make([dynamic]Piece_Edge, context.temp_allocator)
+	for c in 0 ..< len(p.mesh.indices) {
+		a, b := i32(p.mesh.indices[c]), i32(p.mesh.indices[next_corner(c)])
+		key := [2]i32{min(a, b), max(a, b)}
+		if e, found := index[key]; found {
+			if edges[e].c1 < 0 do edges[e].c1 = i32(c)
+			continue
+		}
+		index[key] = i32(len(edges))
+		append(&edges, Piece_Edge{a, b, i32(c), -1})
+	}
+	return edges[:]
+}
+
+// Euler characteristic and boundary loops (each loop as its vertex list).
+@(private = "file")
+piece_topology :: proc(p: Piece_Mesh, edges: []Piece_Edge) -> (chi: int, loops: [][]i32) {
+	V := len(p.mesh.positions)
+	F := len(p.mesh.indices) / 3
+	chi = V - len(edges) + F
+	next := make(map[i32]i32, context.temp_allocator)
+	order := make([dynamic]i32, context.temp_allocator)
+	for e in edges do if e.c1 < 0 {
+		// Boundary half-edge direction as in its face.
+		a := i32(p.mesh.indices[e.c0])
+		b := i32(p.mesh.indices[next_corner(int(e.c0))])
+		next[a] = b
+		append(&order, a)
+	}
+	seen := make(map[i32]bool, context.temp_allocator)
+	out := make([dynamic][]i32, context.temp_allocator)
+	for s in order {
+		if s in seen do continue
+		loop := make([dynamic]i32, context.temp_allocator)
+		v := s
+		for _ in 0 ..< len(next) + 1 {
+			if v in seen do break
+			seen[v] = true
+			append(&loop, v)
+			w, has := next[v]
+			if !has do break
+			v = w
+		}
+		append(&out, loop[:])
+	}
+	return chi, out[:]
+}
+
+// Shortest paths on the piece's edges, weighted by seam cost.
+@(private = "file")
+Piece_Graph :: struct {
+	ptr:  []i32,
+	adj:  []i32, // neighbour
+	edge: []i32, // index into the edge list
+	w:    []f64,
+}
+
+@(private = "file")
+piece_graph :: proc(cu: ^Cutter, p: Piece_Mesh, edges: []Piece_Edge) -> (g: Piece_Graph) {
+	n := len(p.mesh.positions)
+	deg := make([]i32, n + 1, context.temp_allocator)
+	for e in edges { deg[e.a + 1] += 1; deg[e.b + 1] += 1 }
+	for i in 0 ..< n do deg[i + 1] += deg[i]
+	g.ptr = deg
+	g.adj = make([]i32, deg[n], context.temp_allocator)
+	g.edge = make([]i32, deg[n], context.temp_allocator)
+	g.w = make([]f64, deg[n], context.temp_allocator)
+	fill := make([]i32, n, context.temp_allocator)
+	copy(fill, deg[:n])
+	for e, i in edges {
+		gc := 3 * int(p.faces[e.c0 / 3]) + int(e.c0) % 3
+		w := f64(cu.topo.length[gc]) * (0.05 + f64(cu.topo.cost[gc]))
+		g.adj[fill[e.a]], g.edge[fill[e.a]], g.w[fill[e.a]] = e.b, i32(i), w
+		fill[e.a] += 1
+		g.adj[fill[e.b]], g.edge[fill[e.b]], g.w[fill[e.b]] = e.a, i32(i), w
+		fill[e.b] += 1
+	}
+	return
+}
+
+// Dijkstra from `sources`; stops early at the first vertex with stop[v].
+// Returns distances and the edge used to reach each vertex.
+@(private = "file")
+dijkstra :: proc(g: Piece_Graph, n: int, sources: []i32, stop: []bool = nil) -> (dist: []f64, via: []i32, reached: i32) {
+	dist = make([]f64, n, context.temp_allocator)
+	via = make([]i32, n, context.temp_allocator)
+	for i in 0 ..< n { dist[i] = math.inf_f64(1); via[i] = -1 }
+	Item :: struct { d: f64, v: i32 }
+	pq: priority_queue.Priority_Queue(Item)
+	priority_queue.init(&pq, proc(a, b: Item) -> bool { return a.d < b.d }, priority_queue.default_swap_proc(Item), allocator = context.temp_allocator)
+	for s in sources { dist[s] = 0; priority_queue.push(&pq, Item{0, s}) }
+	reached = -1
+	for priority_queue.len(pq) > 0 {
+		it := priority_queue.pop(&pq)
+		if it.d > dist[it.v] do continue
+		if stop != nil && stop[it.v] { reached = it.v; return }
+		reached = it.v // the farthest settled vertex, when not stopping early
+		for q in g.ptr[it.v] ..< g.ptr[it.v + 1] {
+			u := g.adj[q]
+			nd := it.d + g.w[q]
+			if nd < dist[u] {
+				dist[u] = nd
+				via[u] = g.edge[q]
+				priority_queue.push(&pq, Item{nd, u})
+			}
+		}
+	}
+	return
+}
+
+// Marks the path ending at `v` (following `via` back to a source) as cut.
+@(private = "file")
+cut_path :: proc(p: Piece_Mesh, edges: []Piece_Edge, via: []i32, v: i32, extra: []bool) -> int {
+	count := 0
+	v := v
+	for via[v] >= 0 {
+		e := edges[via[v]]
+		extra[e.c0] = true
+		if e.c1 >= 0 do extra[e.c1] = true
+		v = e.a == v ? e.b : e.a
+		count += 1
+		if count > len(edges) do break
+	}
+	return count
+}
+
+// Cuts the piece into a disk; the cuts are returned per local corner (not
+// committed). False if no disk could be made (non-manifold leftovers).
+@(private = "file")
+make_disk :: proc(cu: ^Cutter, faces: []i32) -> (extra: []bool, ok: bool) {
+	extra = make([]bool, 3 * len(faces), context.temp_allocator)
+	for attempt in 0 ..< 64 {
+		p := build_piece(cu, faces, extra)
+		defer piece_mesh_destroy(&p)
+		edges := piece_edges(p)
+		chi, loops := piece_topology(p, edges)
+		n := len(p.mesh.positions)
+		if chi == 1 && len(loops) == 1 do return extra, true
+		g := piece_graph(cu, p, edges)
+		switch {
+		case len(loops) == 0:
+			// Closed: one slit between the two farthest points.
+			_, _, a := dijkstra(g, n, {0})
+			_, via, b := dijkstra(g, n, {a})
+			if a < 0 || b < 0 || a == b do return extra, false
+			cut_path(p, edges, via, b, extra)
+		case len(loops) > 1:
+			// Join the first loop to the nearest other loop.
+			other := make([]bool, n, context.temp_allocator)
+			for l in loops[1:] do for v in l do other[v] = true
+			_, via, hit := dijkstra(g, n, loops[0], other)
+			if hit < 0 do return extra, false
+			cut_path(p, edges, via, hit, extra)
+		case:
+			// One loop but not a disk: handles. Faces joined by a spanning tree
+			// of the dual form a disk; the edges it does not cross, pruned of
+			// dead ends, are a cut graph that opens the handles.
+			if !cut_handles(p, edges, extra) do return extra, false
+		}
+		_ = attempt
+	}
+	return extra, false
+}
+
+@(private = "file")
+cut_handles :: proc(p: Piece_Mesh, edges: []Piece_Edge, extra: []bool) -> bool {
+	nf := len(p.mesh.indices) / 3
+	nv := len(p.mesh.positions)
+	// Faces adjacent through interior edges.
+	face_adj := make([][dynamic]i32, nf, context.temp_allocator)
+	for e, i in edges do if e.c1 >= 0 {
+		append(&face_adj[e.c0 / 3], i32(i))
+		append(&face_adj[e.c1 / 3], i32(i))
+	}
+	crossed := make([]bool, len(edges), context.temp_allocator)
+	seen := make([]bool, nf, context.temp_allocator)
+	queue := make([dynamic]i32, context.temp_allocator)
+	append(&queue, 0)
+	seen[0] = true
+	for h := 0; h < len(queue); h += 1 {
+		f := queue[h]
+		for ei in face_adj[f] {
+			e := edges[ei]
+			g := e.c0 / 3 == f ? e.c1 / 3 : e.c0 / 3
+			if seen[g] do continue
+			seen[g] = true
+			crossed[ei] = true
+			append(&queue, g)
+		}
+	}
+	// Cut graph: boundary edges + interior edges not crossed by the tree.
+	in_graph := make([]bool, len(edges), context.temp_allocator)
+	degree := make([]i32, nv, context.temp_allocator)
+	for e, i in edges do if !crossed[i] {
+		in_graph[i] = true
+		degree[e.a] += 1
+		degree[e.b] += 1
+	}
+	inc := make([][dynamic]i32, nv, context.temp_allocator)
+	for e, i in edges do if in_graph[i] { append(&inc[e.a], i32(i)); append(&inc[e.b], i32(i)) }
+	// Prune dangling interior edges.
+	stack := make([dynamic]i32, context.temp_allocator)
+	for v in 0 ..< nv do if degree[v] == 1 do append(&stack, i32(v))
+	for len(stack) > 0 {
+		v := pop(&stack)
+		if degree[v] != 1 do continue
+		for ei in inc[v] {
+			if !in_graph[ei] do continue
+			e := edges[ei]
+			if e.c1 < 0 do break // a boundary edge is never pruned
+			in_graph[ei] = false
+			degree[e.a] -= 1
+			degree[e.b] -= 1
+			u := e.a == v ? e.b : e.a
+			if degree[u] == 1 do append(&stack, u)
+			break
+		}
+	}
+	any := false
+	for e, i in edges do if in_graph[i] && e.c1 >= 0 {
+		extra[e.c0] = true
+		extra[e.c1] = true
+		any = true
+	}
+	return any
+}
+
+// ---------------------------------------------------------------------------
+// Flattening a disk piece, with its distortion
+
+@(private = "file")
+flatten_piece :: proc(p: Piece_Mesh, iterations: int) -> (uvs: [][2]f32, energy: f64, ok: bool) {
+	nf := len(p.mesh.indices) / 3
+	faces := make([]i32, nf, context.temp_allocator)
+	for &f, i in faces do f = i32(i)
+	verts, luv, lok := lscm_flatten(p.mesh, faces, context.temp_allocator)
+	suv, st, sok := slim_flatten(p.mesh, verts, faces, lok ? luv : nil, iterations)
+	if !sok do return nil, math.inf_f64(1), false
+	defer delete(suv)
+	uvs = make([][2]f32, len(p.mesh.positions))
+	for v, i in verts do uvs[v] = suv[i]
+	return uvs, st.energy_end, true
+}
+
+// Last resort for a piece that cannot be flattened: project it on its plane.
+@(private = "file")
+project_piece :: proc(p: Piece_Mesh) -> [][2]f32 {
+	n := len(p.mesh.positions)
+	c: [3]f64
+	for q in p.mesh.positions do c += {f64(q.x), f64(q.y), f64(q.z)}
+	c /= f64(max(n, 1))
+	nrm: [3]f64
+	for f in 0 ..< len(p.mesh.indices) / 3 {
+		a, b, d := p.mesh.positions[p.mesh.indices[3 * f]], p.mesh.positions[p.mesh.indices[3 * f + 1]], p.mesh.positions[p.mesh.indices[3 * f + 2]]
+		cr := linalg.cross(b - a, d - a)
+		nrm += {f64(cr.x), f64(cr.y), f64(cr.z)}
+	}
+	nrm = linalg.normalize0(nrm)
+	if nrm == {} do nrm = {0, 0, 1}
+	t := linalg.normalize(abs(nrm.x) < 0.9 ? linalg.cross(nrm, [3]f64{1, 0, 0}) : linalg.cross(nrm, [3]f64{0, 1, 0}))
+	b := linalg.cross(nrm, t)
+	uvs := make([][2]f32, n)
+	for q, i in p.mesh.positions {
+		d := [3]f64{f64(q.x), f64(q.y), f64(q.z)} - c
+		uvs[i] = {f32(linalg.dot(d, t)), f32(linalg.dot(d, b))}
+	}
+	return uvs
+}
+
+// ---------------------------------------------------------------------------
+// Splitting a piece in two
+
+// Lowest non-trivial eigenvector of the piece's weighted Laplacian (cotangent
+// weights, clamped positive, times the seam cost: creases are weak links),
+// by inverse iteration on (L + s M) with the constant removed.
+@(private = "file")
+fiedler :: proc(cu: ^Cutter, p: Piece_Mesh, edges: []Piece_Edge, start: []f64) -> []f64 {
+	n := len(p.mesh.positions)
+	mass := make([]f64, n, context.temp_allocator)
+	for f in 0 ..< len(p.mesh.indices) / 3 do for k in 0 ..< 3 do mass[p.mesh.indices[3 * f + k]] += cu.topo.area[p.faces[f]] / 3
+	trip := make([dynamic]Triplet, context.temp_allocator)
+	pos :: proc(p: Piece_Mesh, c: int) -> [3]f64 {
+		q := p.mesh.positions[p.mesh.indices[c]]
+		return {f64(q.x), f64(q.y), f64(q.z)}
+	}
+	trace_l, trace_m: f64
+	for e in edges {
+		w := 0.0
+		for c in ([2]i32{e.c0, e.c1}) {
+			if c < 0 do continue
+			// Corner opposite this edge in its face.
+			opp := int(c) - int(c) % 3 + (int(c) % 3 + 2) % 3
+			u := pos(p, int(c)) - pos(p, opp)
+			v := pos(p, next_corner(int(c))) - pos(p, opp)
+			cr := linalg.length(linalg.cross(u, v))
+			if cr > 1e-30 do w += 0.5 * linalg.dot(u, v) / cr
+		}
+		gc := 3 * int(p.faces[e.c0 / 3]) + int(e.c0) % 3
+		w = max(w, 0.05) * f64(cu.topo.cost[gc])
+		append(&trip, Triplet{e.a, e.a, w}, Triplet{e.b, e.b, w}, Triplet{e.a, e.b, -w})
+		trace_l += 2 * w
+	}
+	for mv in mass do trace_m += mv
+	shift := 1e-6 * trace_l / max(trace_m, 1e-300)
+	for i in 0 ..< n do append(&trip, Triplet{i32(i), i32(i), shift * mass[i]})
+	sa := sparse_assemble(n, trip[:])
+	defer sparse_assembly_destroy(&sa)
+	ch := cholesky_analyze(sa.matrix_)
+	defer cholesky_destroy(&ch)
+	x := make([]f64, n, context.temp_allocator)
+	copy(x, start)
+	if !cholesky_factor(&ch, sa.matrix_) do return x
+	y := make([]f64, n, context.temp_allocator)
+	for _ in 0 ..< 30 {
+		// Remove the constant (M-orthogonal), normalise, x <- (L + sM)^-1 M x.
+		s, mt: f64
+		for i in 0 ..< n { s += mass[i] * x[i]; mt += mass[i] }
+		mean := s / mt
+		norm: f64
+		for i in 0 ..< n { x[i] -= mean; norm += mass[i] * x[i] * x[i] }
+		norm = math.sqrt(norm)
+		if norm == 0 do break
+		for i in 0 ..< n do y[i] = mass[i] * x[i] / norm
+		cholesky_solve(&ch, y, x)
+	}
+	return x
+}
+
+// Splits `faces` in two; false if no useful split exists.
+@(private = "file")
+split_piece :: proc(cu: ^Cutter, faces: []i32) -> (a, b: []i32, ok: bool) {
+	p := build_piece(cu, faces, nil)
+	defer piece_mesh_destroy(&p)
+	edges := piece_edges(p)
+	n := len(p.mesh.positions)
+	nf := len(faces)
+
+	// Candidate fields: x, y, z, the principal axes, and the Fiedler vector.
+	centre: [3]f64
+	total: f64
+	for f, i in faces {
+		ar := cu.topo.area[f]
+		for k in 0 ..< 3 {
+			q := p.mesh.positions[p.mesh.indices[3 * i + k]]
+			centre += ar / 3 * [3]f64{f64(q.x), f64(q.y), f64(q.z)}
+		}
+		total += ar
+	}
+	if total <= 0 do return
+	centre /= total
+	cov: matrix[3, 3]f64
+	for q in p.mesh.positions {
+		d := [3]f64{f64(q.x), f64(q.y), f64(q.z)} - centre
+		for r in 0 ..< 3 do for c in 0 ..< 3 do cov[r, c] += d[r] * d[c]
+	}
+	axes := principal_axes(cov)
+	dirs := [6][3]f64{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, axes[0], axes[1], axes[2]}
+	fields := make([dynamic][]f64, context.temp_allocator)
+	for d in dirs {
+		f := make([]f64, n, context.temp_allocator)
+		for q, i in p.mesh.positions do f[i] = linalg.dot([3]f64{f64(q.x), f64(q.y), f64(q.z)} - centre, d)
+		append(&fields, f)
+	}
+	if n >= 8 && n <= 400_000 do append(&fields, fiedler(cu, p, edges, fields[3]))
+
+	// Interior edges with their seam cost (for scoring).
+	face_val := make([]f64, nf, context.temp_allocator)
+	side := make([]u8, nf, context.temp_allocator)
+	best_side := make([]u8, nf, context.temp_allocator)
+	best_score := math.inf_f64(1)
+	for field in fields {
+		for i in 0 ..< nf {
+			face_val[i] = (field[p.mesh.indices[3 * i]] + field[p.mesh.indices[3 * i + 1]] + field[p.mesh.indices[3 * i + 2]]) / 3
+		}
+		sorted := sort_indices_by(face_val)
+		acc: f64
+		next_target := 0.3
+		for idx in sorted {
+			acc += cu.topo.area[faces[idx]]
+			for next_target <= 0.7 + 1e-9 && acc >= next_target * total {
+				thr := face_val[idx]
+				for i in 0 ..< nf do side[i] = face_val[i] <= thr ? 0 : 1
+				score := split_score(cu, p, edges, side, total)
+				if score < best_score { best_score = score; copy(best_side, side) }
+				next_target += 0.05
+			}
+		}
+	}
+	if math.is_inf(best_score) do return
+
+	// Smooth the boundary: a face with two or three neighbours on the other
+	// side joins them (removes stair-steps), keeping both sides non-empty.
+	for _ in 0 ..< 4 {
+		changed := false
+		for i in 0 ..< nf {
+			other := 0
+			for k in 0 ..< 3 {
+				gc := 3 * int(faces[i]) + k
+				o := cu.topo.opp[gc]
+				if o < 0 || cu.cut[gc] do continue
+				g := int(o) / 3
+				if cu.in_set[g] != cu.stamp do continue
+				j := int(cu.local_of[g])
+				if best_side[j] != best_side[i] do other += 1
+			}
+			if other >= 2 { best_side[i] = 1 - best_side[i]; changed = true }
+		}
+		if !changed do break
+	}
+	// Each side must be one connected region: smoothing (or an uneven field)
+	// can leave islands, which would become extra pieces without a split.
+	// Islands join the side around them.
+	for s in ([2]u8{0, 1}) {
+		comp := make([]i32, nf, context.temp_allocator)
+		for &c in comp do c = -1
+		sizes := make([dynamic]int, context.temp_allocator)
+		queue := make([dynamic]i32, context.temp_allocator)
+		for start in 0 ..< nf {
+			if best_side[start] != s || comp[start] >= 0 do continue
+			id := i32(len(sizes))
+			append(&sizes, 0)
+			clear(&queue)
+			append(&queue, i32(start))
+			comp[start] = id
+			for h := 0; h < len(queue); h += 1 {
+				i := int(queue[h])
+				sizes[id] += 1
+				for k in 0 ..< 3 {
+					gc := 3 * int(faces[i]) + k
+					o := cu.topo.opp[gc]
+					if o < 0 || cu.cut[gc] do continue
+					g := int(o) / 3
+					if cu.in_set[g] != cu.stamp do continue
+					j := int(cu.local_of[g])
+					if best_side[j] != s || comp[j] >= 0 do continue
+					comp[j] = id
+					append(&queue, i32(j))
+				}
+			}
+		}
+		keep := 0
+		for sz, i in sizes do if sz > sizes[keep] do keep = i
+		for i in 0 ..< nf do if best_side[i] == s && comp[i] != i32(keep) do best_side[i] = 1 - s
+	}
+	la := make([dynamic]i32, context.temp_allocator)
+	lb := make([dynamic]i32, context.temp_allocator)
+	for f, i in faces {
+		if best_side[i] == 0 do append(&la, f)
+		else do append(&lb, f)
+	}
+	if len(la) == 0 || len(lb) == 0 do return
+	return la[:], lb[:], true
+}
+
+// Indices 0..n-1 sorted by key.
+@(private = "file")
+sort_indices_by :: proc(keys: []f64) -> []i32 {
+	Pair :: struct { k: f64, i: i32 }
+	pairs := make([]Pair, len(keys), context.temp_allocator)
+	for k, i in keys do pairs[i] = {k, i32(i)}
+	slice.sort_by(pairs, proc(a, b: Pair) -> bool { return a.k < b.k || (a.k == b.k && a.i < b.i) })
+	out := make([]i32, len(keys), context.temp_allocator)
+	for p, i in pairs do out[i] = p.i
+	return out
+}
+
+// Seam cost of a two-sided labelling / sqrt(area of the smaller side).
+@(private = "file")
+split_score :: proc(cu: ^Cutter, p: Piece_Mesh, edges: []Piece_Edge, side: []u8, total: f64) -> f64 {
+	seam, area0: f64
+	for e in edges {
+		if e.c1 < 0 do continue
+		if side[e.c0 / 3] == side[e.c1 / 3] do continue
+		gc := 3 * int(p.faces[e.c0 / 3]) + int(e.c0) % 3
+		seam += f64(cu.topo.length[gc]) * (0.05 + f64(cu.topo.cost[gc]))
+	}
+	for f, i in p.faces do if side[i] == 0 do area0 += cu.topo.area[f]
+	small := min(area0, total - area0)
+	if small <= 0 do return math.inf_f64(1)
+	return seam / math.sqrt(small)
+}
+
+// Eigenvectors of a symmetric 3x3 matrix, largest eigenvalue first (Jacobi).
+@(private = "file")
+principal_axes :: proc(a: matrix[3, 3]f64) -> [3][3]f64 {
+	A := a
+	V := linalg.MATRIX3F64_IDENTITY
+	for _ in 0 ..< 30 {
+		// Largest off-diagonal element.
+		p, q := 0, 1
+		if abs(A[0, 2]) > abs(A[p, q]) { p, q = 0, 2 }
+		if abs(A[1, 2]) > abs(A[p, q]) { p, q = 1, 2 }
+		if abs(A[p, q]) < 1e-15 * (abs(A[0, 0]) + abs(A[1, 1]) + abs(A[2, 2]) + 1e-300) do break
+		theta := (A[q, q] - A[p, p]) / (2 * A[p, q])
+		t := math.sign(theta) / (abs(theta) + math.sqrt(theta * theta + 1))
+		if theta == 0 do t = 1
+		c := 1 / math.sqrt(t * t + 1)
+		s := t * c
+		J := linalg.MATRIX3F64_IDENTITY
+		J[p, p], J[q, q], J[p, q], J[q, p] = c, c, s, -s
+		A = linalg.transpose(J) * A * J
+		V = V * J
+	}
+	vals := [3]f64{A[0, 0], A[1, 1], A[2, 2]}
+	idx := [3]int{0, 1, 2}
+	for i in 0 ..< 3 do for j in i + 1 ..< 3 do if vals[idx[j]] > vals[idx[i]] do idx[i], idx[j] = idx[j], idx[i]
+	out: [3][3]f64
+	for i in 0 ..< 3 do out[i] = {V[0, idx[i]], V[1, idx[i]], V[2, idx[i]]}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// The driver
+
+// Connected components of a face set (through uncut, manifold edges).
+@(private = "file")
+components :: proc(cu: ^Cutter, faces: []i32) -> [][]i32 {
+	stamp := mark_set(cu, faces)
+	seen := make(map[i32]bool, len(faces), context.temp_allocator)
+	out := make([dynamic][]i32, context.temp_allocator)
+	for f0 in faces {
+		if f0 in seen do continue
+		comp := make([dynamic]i32, context.temp_allocator)
+		append(&comp, f0)
+		seen[f0] = true
+		for h := 0; h < len(comp); h += 1 {
+			f := comp[h]
+			for k in 0 ..< 3 {
+				c := 3 * int(f) + k
+				o := cu.topo.opp[c]
+				if o < 0 || cu.cut[c] do continue
+				g := i32(int(o) / 3)
+				if cu.in_set[g] != stamp || g in seen do continue
+				seen[g] = true
+				append(&comp, g)
+			}
+		}
+		append(&out, comp[:])
+	}
+	return out[:]
+}
+
+SHARP_ANGLE :: 80.0 * math.PI / 180 // always a seam (hard-surface corners)
+MIN_SPLIT_FACES :: 24
+
+// Quality slider -> allowed symmetric Dirichlet energy per piece (1 =
+// perfect; 1.035 is about +-15% local scale): 0 (fewest seams) allows 1.25,
+// the default 0.4 about 1.05, 1 (least stretch) 1.005.
+quality_to_max_energy :: proc(q: f32) -> f64 {
+	return 1 + 0.25 * math.pow(0.02, f64(clamp(q, 0, 1)))
+}
+
+// Segments and flattens the mesh. Returns the charts in model units, ready
+// for pack_uv_charts.
+ozone_cut :: proc(m: Mesh, quality: f32) -> (charts: Uv_Charts) {
+	sync.atomic_store(&unwrap_progress, 0)
+	nf := triangle_count(m)
+	trace := os.get_env("OZONE_TRACE", context.temp_allocator) != ""
+	cu := Cutter{
+		m = m, topo = corner_topo_build(m),
+		cut = make([]bool, 3 * nf), piece_of = make([]i32, nf),
+		root_of = make([]i32, nf),
+		in_set = make([]i32, nf), local_of = make([]i32, nf),
+		max_energy = quality_to_max_energy(quality),
+	}
+	defer { corner_topo_destroy(&cu.topo); delete(cu.cut); delete(cu.piece_of); delete(cu.in_set); delete(cu.local_of); delete(cu.root_of); delete(cu.round); delete(cu.splits) }
+	for f in 0 ..< nf { cu.piece_of[f] = -1; cu.total_area += cu.topo.area[f] }
+	for c in 0 ..< 3 * nf do if cu.topo.angle[c] > SHARP_ANGLE do cu.cut[c] = true
+
+	// Scratch memory for one piece at a time, cleared after each.
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	outer_temp := context.temp_allocator
+	context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+	defer context.temp_allocator = outer_temp
+
+	// Face lists waiting to be processed (heap: they outlive the scratch).
+	work: [dynamic][]i32
+	defer { for w in work do delete(w); delete(work) }
+	push_work :: proc(work: ^[dynamic][]i32, faces: []i32) {
+		w := make([]i32, len(faces))
+		copy(w, faces)
+		append(work, w)
+	}
+	{
+		all := make([]i32, nf, context.temp_allocator)
+		for &f, i in all do f = i32(i)
+		for comp in components(&cu, all) {
+			root := i32(len(cu.round))
+			for f in comp do cu.root_of[f] = root
+			append(&cu.round, is_round(&cu, comp))
+			append(&cu.splits, 0)
+			push_work(&work, comp)
+		}
+		free_all(context.temp_allocator)
+	}
+
+	for len(work) > 0 {
+		faces := pop(&work)
+		defer delete(faces)
+		defer free_all(context.temp_allocator)
+		parts := components(&cu, faces)
+		if len(parts) > 1 {
+			for part in parts do push_work(&work, part)
+			continue
+		}
+		t_disk := time.tick_now()
+		extra: []bool
+		disk := false
+		if len(faces) <= 40_000 || cu.round[cu.root_of[faces[0]]] do extra, disk = make_disk(&cu, faces)
+		ms_disk := time.duration_milliseconds(time.tick_since(t_disk))
+		t_flat := time.tick_now()
+		area: f64
+		for f in faces do area += cu.topo.area[f]
+		small := len(faces) < MIN_SPLIT_FACES || area < 1e-5 * cu.total_area
+
+		uvs: [][2]f32
+		energy := math.inf_f64(1)
+		p := build_piece(&cu, faces, disk ? extra : nil)
+		round := cu.round[cu.root_of[faces[0]]]
+		// Huge pieces that are not round are split without trying: an organic
+		// shape that big is never flat enough, and flattening it is slow.
+		huge := len(faces) > 40_000 && !round
+		if disk && !huge {
+			// A huge round piece only needs to show whether one piece is good
+			// enough; a few steps tell.
+			steps := len(faces) > 40_000 ? 6 : 30
+			if fu, e, fok := flatten_piece(p, steps); fok { uvs, energy = fu, e }
+		}
+		ms_flat := time.duration_milliseconds(time.tick_since(t_flat))
+		t_split := time.tick_now()
+		split_ok := false
+		a, b: []i32
+		root := cu.root_of[faces[0]]
+		capped := cu.round[root] && cu.splits[root] >= 1
+		if !(energy <= cu.max_energy || small || capped) {
+			a, b, split_ok = split_piece(&cu, faces)
+			if split_ok do cu.splits[root] += 1
+		}
+		if trace do fmt.eprintfln("piece %d faces  disk %v  energy %.4f  disk %.0f ms  flatten %.0f ms  split %.0f ms -> %s", len(faces), disk, energy, ms_disk, ms_flat, time.duration_milliseconds(time.tick_since(t_split)), split_ok ? "split" : "accepted")
+		if !split_ok {
+			// Accept: good enough, too small to split, or not splittable.
+			if uvs == nil do uvs = project_piece(p)
+			id := i32(len(cu.pieces))
+			for f, i in faces {
+				cu.piece_of[f] = id
+				if disk do for k in 0 ..< 3 do if extra[3 * i + k] {
+					c := 3 * int(f) + k
+					cu.cut[c] = true
+					if o := cu.topo.opp[c]; o >= 0 do cu.cut[o] = true
+				}
+			}
+			kept := make([]i32, len(faces))
+			copy(kept, faces)
+			p.faces = kept
+			append(&cu.pieces, Accepted_Piece{pm = p, uvs = uvs})
+			cu.area_done += area
+			sync.atomic_store(&unwrap_progress, f32(0.9 * cu.area_done / cu.total_area))
+			continue
+		}
+		delete(uvs)
+		piece_mesh_destroy(&p)
+		// The boundary between the halves becomes a seam.
+		mark_set(&cu, b)
+		for f in a do for k in 0 ..< 3 {
+			c := 3 * int(f) + k
+			o := cu.topo.opp[c]
+			if o >= 0 && cu.in_set[int(o) / 3] == cu.stamp { cu.cut[c] = true; cu.cut[o] = true }
+		}
+		push_work(&work, a)
+		push_work(&work, b)
+	}
+
+	// Collect the charts.
+	charts.uv_index = make([]u32, 3 * nf)
+	charts.face_chart = make([]i32, nf)
+	charts.chart_count = len(cu.pieces)
+	for &pc, id in cu.pieces {
+		base := u32(len(charts.uvs))
+		for v, i in pc.pm.src {
+			append(&charts.uvs, pc.uvs[i])
+			append(&charts.src, v)
+		}
+		for f, i in pc.pm.faces {
+			charts.face_chart[f] = i32(id)
+			for k in 0 ..< 3 do charts.uv_index[3 * int(f) + k] = base + pc.pm.mesh.indices[3 * i + k]
+		}
+		delete(pc.uvs)
+		delete(pc.pm.faces)
+		piece_mesh_destroy(&pc.pm)
+	}
+	delete(cu.pieces)
+	return
+}
+
+// Closed and nearly spherical? Sphericity pi^(1/3) (6V)^(2/3) / A is 1 for a
+// sphere, 0.81 for a cube; above 0.9 counts as round.
+@(private = "file")
+is_round :: proc(cu: ^Cutter, faces: []i32) -> bool {
+	volume, area: f64
+	for f in faces {
+		for k in 0 ..< 3 do if cu.topo.opp[3 * int(f) + k] < 0 do return false // open: not a solid
+		p0, p1, p2 := cu.m.positions[cu.m.indices[3 * int(f)]], cu.m.positions[cu.m.indices[3 * int(f) + 1]], cu.m.positions[cu.m.indices[3 * int(f) + 2]]
+		a := [3]f64{f64(p0.x), f64(p0.y), f64(p0.z)}
+		b := [3]f64{f64(p1.x), f64(p1.y), f64(p1.z)}
+		c := [3]f64{f64(p2.x), f64(p2.y), f64(p2.z)}
+		volume += linalg.dot(a, linalg.cross(b, c)) / 6
+		area += cu.topo.area[f]
+	}
+	if area <= 0 do return false
+	psi := math.cbrt(math.PI) * math.pow(6 * abs(volume), 2.0 / 3.0) / area
+	return psi > 0.9
+}

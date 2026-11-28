@@ -159,3 +159,33 @@ graph_from_sym :: proc(a: Sym_Matrix) -> (g: Graph) {
 	}
 	return
 }
+
+// Graph of groups of `block` consecutive unknowns: groups i and j are
+// adjacent when any of their unknowns are coupled. Duplicates removed.
+graph_from_sym_blocked :: proc(a: Sym_Matrix, block: int) -> (g: Graph) {
+	nb := a.n / block
+	g.n = nb
+	lists := make([][dynamic]i32, nb)
+	defer { for l in lists do delete(l); delete(lists) }
+	for j in 0 ..< a.n do for p in a.col_ptr[j] ..< a.col_ptr[j + 1] {
+		bi, bj := a.row_idx[p] / i32(block), i32(j / block)
+		if bi == bj do continue
+		append(&lists[bi], bj)
+		append(&lists[bj], bi)
+	}
+	stamp := make([]i32, nb)
+	defer delete(stamp)
+	for &s in stamp do s = -1
+	g.ptr = make([]i32, nb + 1)
+	adj := make([dynamic]i32)
+	for i in 0 ..< nb {
+		for v in lists[i] {
+			if stamp[v] == i32(i) do continue
+			stamp[v] = i32(i)
+			append(&adj, v)
+		}
+		g.ptr[i + 1] = i32(len(adj))
+	}
+	g.adj = adj[:]
+	return
+}

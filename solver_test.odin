@@ -314,7 +314,7 @@ slim_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: 
 		faces := make([]i32, triangle_count(m), context.temp_allocator)
 		for &f, i in faces do f = i32(i)
 		verts, _, _ := lscm_flatten(m, faces, context.temp_allocator)
-		uvs, st, ok := slim_flatten(m, verts, faces, nil, 200)
+		uvs, st, ok := slim_flatten(m, verts, faces, nil, 200, 1e-6)
 		defer delete(uvs)
 		l2, worst, flipped := stretch_of(m, verts, uvs)
 		check(failures, ok && st.init == .Tutte && flipped == 0 && worst < 1.05,
@@ -345,5 +345,51 @@ slim_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: 
 			"hemisphere: energy %.4f (LSCM) -> %.4f (SLIM, %d iterations); worst stretch %.3f -> %.3f; flipped %d -> %d",
 			st.energy_start, st.energy_end, st.iterations, l_worst, s_worst, l_flip, s_flip)
 		_ = l_l2; _ = s_l2
+	}
+}
+
+// ozone's own cutting: the round-object rule (one seam, or two mirrored
+// halves), clean charts on a cube, and no flipped triangles anywhere.
+cut_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("own cutting (Seam search: Ozone)")
+	flips :: proc(m: Mesh, r: Unwrap_Result) -> int {
+		// Per chart, all triangles must turn the same way.
+		sign := make(map[i32]int, context.temp_allocator)
+		bad := 0
+		for t in 0 ..< triangle_count(m) {
+			a, b, c := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+			s := (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+			if abs(s) < 1e-12 do continue
+			d := s > 0 ? 1 : -1
+			ch := r.face_chart[t]
+			if prev, found := sign[ch]; found { if prev != d do bad += 1 } else do sign[ch] = d
+		}
+		return bad
+	}
+	sphere := make_test_sphere(20)
+	defer mesh_destroy(&sphere)
+	for q in ([]f32{0, 0.4, 1}) {
+		p := DEFAULT_UNWRAP
+		p.mode, p.quality, p.resolution = .Ozone, q, 1024
+		r, err := unwrap(sphere, p)
+		defer unwrap_result_destroy(&r)
+		// One piece: a single slit, at most pole to pole (pi on the unit sphere).
+		// Two pieces: mirrored halves meeting along a great circle (2 pi).
+		want := r.chart_count == 1 ? math.PI : 2 * math.PI
+		length := f64(r.seam_length)
+		rule := (r.chart_count == 1 && length > 0.5 * want && length < 1.1 * want) || (r.chart_count == 2 && abs(length - want) < 0.1 * want)
+		check(failures, err == "" && rule && flips(sphere, r) == 0,
+			"sphere at quality %.1f: %d piece(s), seam %.2f (rule: <= %.2f for one piece, about %.2f for two halves), stretch %.3f, %d flipped",
+			q, r.chart_count, r.seam_length, math.PI * 1.1, 2 * math.PI, r.stretch_l2, flips(sphere, r))
+	}
+	cube := make_test_cube(6)
+	defer mesh_destroy(&cube)
+	{
+		p := DEFAULT_UNWRAP
+		p.mode = .Ozone
+		r, err := unwrap(cube, p)
+		defer unwrap_result_destroy(&r)
+		check(failures, err == "" && r.chart_count == 6 && r.stretch_max < 1.05 && flips(cube, r) == 0,
+			"cube: %d charts (its faces), worst stretch %.3f, %d flipped", r.chart_count, r.stretch_max, flips(cube, r))
 	}
 }
