@@ -151,6 +151,7 @@ cli :: proc(args: []string) -> int {
 	r.ms = time.duration_milliseconds(time.tick_since(t0))
 	fmt.println(describe_result(r))
 	if os.get_env("OZONE_WORST", context.temp_allocator) != "" do debug_worst_faces(m, r)
+	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" do debug_edges(m, r)
 	if os.get_env("OZONE_SCALES", context.temp_allocator) != "" do debug_chart_scales(m, r)
 	{
 		// How visible the seams are: their length-weighted visibility (1 = all

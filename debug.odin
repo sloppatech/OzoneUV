@@ -4,9 +4,12 @@ package ozone
 //   OZONE_WORST=1    the most distorted faces with their areas and charts
 //   OZONE_SCALES=1   every chart's UV/3D area ratio after packing
 //   OZONE_PREPACK=1  charts before packing, and charts xatlas dropped
+//   OZONE_EDGES=1    edge sharpness, the file's hard edges (split normals), and
+//                    how many of each the seams use
 //   OZONE_TRACE=1    every cutting decision with timings (cut.odin)
 //   OZONE_THREADS=n  worker threads for cutting
 import "core:fmt"
+import "core:math"
 import "core:math/linalg"
 import "core:slice"
 debug_worst_faces :: proc(m: Mesh, r: Unwrap_Result) {
@@ -61,4 +64,49 @@ debug_prepack :: proc(m: Mesh, c: Uv_Charts) {
 		if bad <= 5 do fmt.printfln("pre-pack chart %d: %d faces, uv/3d area %.3e (3d area %.3e)", i, nf[i], au[i] / a3[i], a3[i])
 	}
 	fmt.printfln("pre-pack: %d of %d charts under a quarter of their 3D area", bad, c.chart_count)
+}
+
+// Edges by dihedral angle, and the file's own hard edges (the two faces
+// have different normals at a shared vertex), with how much of each the
+// seams use (by length).
+debug_edges :: proc(m: Mesh, r: Unwrap_Result) {
+	Side :: struct { t: int, k: int }
+	first := make(map[[2]u32]Side); defer delete(first)
+	seam := make(map[[2]u32]bool); defer delete(seam)
+	for e in r.seams do seam[e] = true
+	BINS :: [?]f32{10, 30, 60, 80, 181}
+	bin_len, bin_seam: [len(BINS)]f64
+	hard_len, hard_seam, all_len, seam_len: f64
+	has_normals := len(m.normals) == len(m.indices)
+	for t in 0 ..< triangle_count(m) do for k in 0 ..< 3 {
+		va, vb := m.indices[3 * t + k], m.indices[3 * t + (k + 1) % 3]
+		key := [2]u32{min(va, vb), max(va, vb)}
+		other, found := first[key]
+		if !found { first[key] = {t, k}; continue }
+		l := f64(linalg.length(m.positions[va] - m.positions[vb]))
+		n1, n2 := face_normal(m, t), face_normal(m, other.t)
+		angle := math.to_degrees(math.acos(clamp(linalg.dot(n1, n2), -1, 1)))
+		on_seam := key in seam
+		all_len += l
+		if on_seam do seam_len += l
+		for b, i in BINS do if angle < b { bin_len[i] += l; if on_seam do bin_seam[i] += l; break }
+		if has_normals {
+			// Normals at the edge's two vertices, seen from each face.
+			normal_at :: proc(m: Mesh, t: int, v: u32) -> [3]f32 {
+				for k in 0 ..< 3 do if m.indices[3 * t + k] == v do return m.normals[3 * t + k]
+				return {}
+			}
+			split := false
+			for v in ([2]u32{va, vb}) do if linalg.dot(normal_at(m, t, v), normal_at(m, other.t, v)) < 0.999 do split = true
+			if split { hard_len += l; if on_seam do hard_seam += l }
+		}
+	}
+	fmt.printfln("edges: total length %.4g, on seams %.4g (%.1f%%)", all_len, seam_len, 100 * seam_len / max(all_len, 1e-30))
+	lo: f32 = 0
+	for b, i in BINS {
+		fmt.printfln("  dihedral %3.0f-%3.0f deg: length %.4g (%.1f%% of all), %.1f%% of it on seams", lo, min(b, 180), bin_len[i], 100 * bin_len[i] / max(all_len, 1e-30), 100 * bin_seam[i] / max(bin_len[i], 1e-30))
+		lo = b
+	}
+	if has_normals do fmt.printfln("  hard edges in the file (split normals): length %.4g (%.1f%% of all), %.1f%% of it on seams", hard_len, 100 * hard_len / max(all_len, 1e-30), 100 * hard_seam / max(hard_len, 1e-30))
+	else do fmt.println("  the file has no normals: no hard edges to read")
 }
