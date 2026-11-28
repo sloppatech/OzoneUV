@@ -62,12 +62,22 @@ pack_uv_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_
 		}
 		chart_of_vertex := make([]i32, len(uvs), context.temp_allocator)
 		for ch, t in c.face_chart do for k in 0 ..< 3 do chart_of_vertex[c.uv_index[3 * t + k]] = ch
+		// Extent per chart: the enlargement is capped so the longest side stays
+		// near the minimum (a needle with almost no area must not be stretched
+		// across the whole atlas).
+		lo := make([][2]f32, n, context.temp_allocator)
+		hi := make([][2]f32, n, context.temp_allocator)
+		for i in 0 ..< n { lo[i] = max(f32); hi[i] = -max(f32) }
+		for uv, v in uvs { ch := chart_of_vertex[v]; lo[ch] = linalg.min(lo[ch], uv); hi[ch] = linalg.max(hi[ch], uv) }
+		max_side := 4 * math.sqrt(min_area)
 		for uv, v in uvs { ch := chart_of_vertex[v]; centre[ch] += {f64(uv.x), f64(uv.y)}; count[ch] += 1 }
 		for &uv, v in uvs {
 			ch := chart_of_vertex[v]
 			if area[ch] <= 0 || area[ch] >= min_area do continue
 			m := centre[ch] / f64(max(count[ch], 1))
+			side := f64(max(hi[ch].x - lo[ch].x, hi[ch].y - lo[ch].y))
 			s := math.sqrt(min_area / area[ch])
+			if side > 0 do s = min(s, max(1, max_side / side))
 			uv = {f32(m.x + (f64(uv.x) - m.x) * s), f32(m.y + (f64(uv.y) - m.y) * s)}
 		}
 	}

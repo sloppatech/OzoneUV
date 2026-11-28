@@ -1,7 +1,7 @@
 @echo off
 rem Release build of ozone: optimised, no debug symbols, unused code removed.
 rem Output: release\ozone.exe. Needs only the Odin compiler (lib\xatlas.lib
-rem is prebuilt; see build_deps.bat to rebuild it).
+rem and lib\ufbx.lib are prebuilt; see build_deps.bat to rebuild them).
 
 if not exist release mkdir release
 odin build . -out:release\ozone.exe -o:speed -disable-assert -vet ^
@@ -10,4 +10,5 @@ if errorlevel 1 exit /b 1
 if exist release\ozone.pdb del release\ozone.pdb
 copy /y LICENSE release\LICENSE.txt >nul
 copy /y THIRD_PARTY_NOTICES.md release\THIRD_PARTY_NOTICES.md >nul
+copy /y converters.ini release\converters.ini >nul
 echo Built release\ozone.exe

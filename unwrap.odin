@@ -334,6 +334,13 @@ measure :: proc(m: Mesh, r: ^Unwrap_Result) {
 		Q := matrix[2, 2]f32{(q1.x - q0.x) / g, (q2.x - q0.x) / g, (q1.y - q0.y) / g, (q2.y - q0.y) / g}
 		J := Q * linalg.inverse(P)
 		s1, s2 := singular_values_2x2(J)
+		if s2 < 1e-6 {
+			// Collapsed to a line in UV (numerically): capped like a zero-area UV.
+			r.face_heat[t] = 1
+			r.stretch_max = max(r.stretch_max, 100)
+			sum_l2 += area3[t] * 100 * 100
+			continue
+		}
 		// Sander's L2 stretch of the texture on the surface (inverse map).
 		l2 := math.sqrt((1 / (s1 * s1) + 1 / (s2 * s2)) / 2)
 		sum_l2 += area3[t] * l2 * l2

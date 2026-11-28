@@ -270,6 +270,8 @@ selftest :: proc() -> int {
 	slim_selftest(check, &failures)
 	cut_selftest(check, &failures)
 	export_selftest(check, &failures)
+	dae_selftest(check, &failures)
+	converter_selftest(check, &failures)
 
 	fmt.println("glTF")
 	{

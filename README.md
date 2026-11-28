@@ -29,7 +29,10 @@ changes.
 
 **GUI**: run `ozone.exe`, or `ozone.exe model.glb`. Drop files into the window
 or use **Open…**:
-- **A mesh** (`.obj`, `.gltf`, `.glb`): it is loaded. If it already has UVs,
+- **A mesh**: `.obj`, `.gltf`, `.glb`, `.fbx` and `.dae` are read directly;
+  `.blend` and USD (`.usd`, `.usda`, `.usdc`, `.usdz`) through Blender in the
+  background (it must be installed; see `converters.ini`), and any other
+  format you add a converter for in `converters.ini`. If it already has UVs,
   they are shown and measured, so you can compare them with a fresh unwrap.
 - **A texture** (`.png`, `.jpg`, …), for example a tileit result: it is shown
   on the model and in the UV square.
@@ -37,8 +40,8 @@ or use **Open…**:
 | Control | What it does |
 |---|---|
 | Unwrap / Space | Run in the background; the window stays responsive |
-| Save / Ctrl+S | Write `<name>_uv.obj` and `<name>_uv_layout.png` next to the mesh |
-| Save as… | Choose where; the layout PNG goes next to it |
+| Save / Ctrl+S | Write `<name>_uv.<ext>` (same format as the input if ozone can write it, else `.glb`) and `<name>_uv_layout.png` next to the mesh |
+| Save as… | Choose where and the format: `.glb`, `.gltf`, `.fbx` (binary FBX 7.4) or `.obj`; the layout PNG goes next to it |
 | Size 512 / 1K / 2K / 4K | Texture size the charts are packed for |
 | Padding | Texels between charts, so mipmaps don't bleed |
 | Fewer seams ↔ Less stretch | How much distortion a piece may keep before it is split: fewer, larger charts or more, flatter ones |
@@ -67,7 +70,8 @@ The status line shows, for example:
 **CLI**:
 
 ```
-ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
+ozone IN OUT [options]        unwrap IN (.obj .gltf .glb .fbx .dae, or via a converter)
+                              and write OUT (.glb .gltf .fbx .obj, by extension)
   --res N          atlas size in texels (default 2048)
   --padding P      texels between charts (default 4)
   --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
@@ -87,7 +91,14 @@ ozone --make-test OUT.obj [cube|sphere] [N]
   about 10 s with Fast. See `docs/speed-research.md`.
 - **Seams** are xatlas's: many jagged charts on organic shapes. Our own cutting
   comes next, on the new sparse solver (`docs/solver-research.md`).
-- **Export:** OBJ only. glTF and FBX export are planned.
+- **Export:** one combined mesh with positions, normals and the new UVs.
+  Materials, the original object split and extra UV sets are not written
+  back yet. FBX export reads back correctly in ufbx; check it in your DCC.
+- **Converters:** a .blend or USD file is converted by Blender, which takes a
+  few seconds and blocks the window meanwhile.
+- **Very large models** (e.g. a 2-million-triangle car with 4000 parts):
+  xatlas's packer shrinks the very largest charts relative to the rest, so
+  texel density is uneven. Our own packer is the planned fix.
 - **Materials:** OBJ materials are not written back. The mesh is welded by
   position, so the original vertex order is not kept.
 - **glTF:** Draco and meshopt compression are not supported.

@@ -501,3 +501,64 @@ export_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 			ext, saved, loaded, triangle_count(m2), worst_pos, worst_uv)
 	}
 }
+
+// Collada: a Z-up file with a polylist and a node transform (translate,
+// scale) must come back as the same triangles, transformed and turned Y up.
+dae_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("Collada import")
+	m := make_test_cube(2)
+	defer mesh_destroy(&m)
+	sb := strings.builder_make(context.temp_allocator)
+	fmt.sbprint(&sb, `<?xml version="1.0"?><COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">`)
+	fmt.sbprint(&sb, `<asset><up_axis>Z_UP</up_axis></asset><library_geometries><geometry id="g"><mesh>`)
+	fmt.sbprintf(&sb, `<source id="pos"><float_array id="pa" count="%d">`, 3 * len(m.positions))
+	for p in m.positions do fmt.sbprintf(&sb, "%.9g %.9g %.9g ", p.x, p.y, p.z)
+	fmt.sbprintf(&sb, `</float_array><technique_common><accessor source="#pa" count="%d" stride="3"/></technique_common></source>`, len(m.positions))
+	fmt.sbprint(&sb, `<vertices id="v"><input semantic="POSITION" source="#pos"/></vertices>`)
+	fmt.sbprintf(&sb, `<polylist count="%d"><input semantic="VERTEX" source="#v" offset="0"/><vcount>`, triangle_count(m))
+	for _ in 0 ..< triangle_count(m) do fmt.sbprint(&sb, "3 ")
+	fmt.sbprint(&sb, `</vcount><p>`)
+	for i in m.indices do fmt.sbprintf(&sb, "%d ", i)
+	fmt.sbprint(&sb, `</p></polylist></mesh></geometry></library_geometries>`)
+	fmt.sbprint(&sb, `<library_visual_scenes><visual_scene id="s"><node id="n"><translate>1 0 0</translate><scale>2 2 2</scale><instance_geometry url="#g"/></node></visual_scene></library_visual_scenes>`)
+	fmt.sbprint(&sb, `<scene><instance_visual_scene url="#s"/></scene></COLLADA>`)
+	path, _ := filepath.join({os.temp_directory(context.temp_allocator) or_else ".", "ozone_test.dae"}, context.temp_allocator)
+	_ = os.write_entire_file(path, transmute([]u8)strings.to_string(sb))
+	m2, ok := mesh_load(path)
+	defer mesh_destroy(&m2)
+	os.remove(path)
+	worst: f32
+	same := ok && triangle_count(m2) == triangle_count(m)
+	if same do for c in 0 ..< len(m.indices) {
+		p := m.positions[m.indices[c]]
+		want := [3]f32{2 * p.x + 1, 2 * p.z, -2 * p.y} // scale, translate, then Z up -> Y up
+		worst = max(worst, linalg.length(m2.positions[m2.indices[c]] - want))
+	}
+	check(failures, same && worst < 1e-5, "Z-up polylist with translate + scale: %d triangles, max position error %.1e %s",
+		triangle_count(m2), worst, ok ? "" : mesh_load_error)
+}
+
+// Converter plugins: a converters.ini line for a made-up extension runs an
+// external command that writes the .glb ozone then loads (here: a copy of a
+// real .glb, through cmd), and a missing converter gives a clear message.
+converter_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("converter plugins")
+	dir := os.temp_directory(context.temp_allocator) or_else "."
+	s := make_test_sphere(4)
+	defer mesh_destroy(&s)
+	ids := make([]u32, len(s.indices), context.temp_allocator)
+	glb, _ := filepath.join({dir, "ozone_conv_source.testmesh"}, context.temp_allocator)
+	_ = save_gltf(glb, s, {{0, 0}}, ids, binary = true)
+	ini, _ := filepath.join({dir, "ozone_test_converters.ini"}, context.temp_allocator)
+	_ = os.write_entire_file(ini, transmute([]u8)string("# test\n.testmesh = cmd /c copy /y \"{in}\" \"{out}\"\n"))
+	os.set_env("OZONE_CONVERTERS", ini)
+	defer os.unset_env("OZONE_CONVERTERS")
+	m, ok := mesh_load(glb)
+	defer mesh_destroy(&m)
+	check(failures, ok && triangle_count(m) == triangle_count(s), "converted .testmesh through converters.ini: %d triangles %s", triangle_count(m), ok ? "" : mesh_load_error)
+	bogus, _ := filepath.join({dir, "ozone_conv.nosuchformat"}, context.temp_allocator)
+	_, ok2 := mesh_load(bogus)
+	check(failures, !ok2 && strings.contains(mesh_load_error, "no converter"), "unknown format reports: %s", mesh_load_error)
+	os.remove(glb)
+	os.remove(ini)
+}

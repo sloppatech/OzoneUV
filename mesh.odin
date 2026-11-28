@@ -44,9 +44,18 @@ mesh_load :: proc(path: string) -> (m: Mesh, ok: bool) {
 		m, ok = load_gltf(path)
 	case ".fbx":
 		m, ok = load_fbx(path)
+	case ".dae":
+		m, ok = load_dae(path)
 	case:
-		mesh_load_error = "unsupported file type (use .obj, .gltf, .glb or .fbx)"
-		return
+		// Everything else goes through a converter plugin (converters.odin):
+		// .blend and USD via Blender, or whatever converters.ini adds.
+		glb, cerr := convert_to_glb(path)
+		if cerr != "" {
+			mesh_load_error = fmt.tprintf("%s (ozone reads .obj, .gltf, .glb, .fbx, .dae itself)", cerr)
+			return
+		}
+		m, ok = load_gltf(glb)
+		os.remove(glb)
 	}
 	if !ok do return
 	if triangle_count(m) == 0 {
