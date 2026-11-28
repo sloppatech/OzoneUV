@@ -60,7 +60,14 @@ The file has five sections:
 | T. Möller, B. Trumbore. *Fast, Minimum Storage Ray-Triangle Intersection.* Journal of Graphics Tools 2(1), 1997. | Ray–triangle test |
 | T. L. Kay, J. T. Kajiya. *Ray Tracing Complex Scenes.* SIGGRAPH 1986. | Bounding volume hierarchy and slab test for ray–box intersection |
 
-### Seams on colour edges of the texture (`texedges.odin`)| Source | Used for ||---|---|| J. Canny. *A Computational Approach to Edge Detection.* IEEE Transactions on Pattern Analysis and Machine Intelligence 8(6), 1986. | Colour edges of the model's base colour texture: Gaussian smoothing, non-maximum suppression, hysteresis (high:low 2.5) || S. Di Zenzo. *A Note on the Gradient of a Multi-Image.* Computer Vision, Graphics, and Image Processing 33, 1986. | The gradient of a colour image (largest eigenvalue of the summed structure tensor), so edges between equally bright colours are found too || stb_image v2.27, S. Barrett (public domain / MIT). | Decoding the textures (our own static copy, `native/ozone_image.c`) |
+### Seams on colour edges of the texture (`texedges.odin`)
+
+| Source | Used for |
+|---|---|
+| J. Canny. *A Computational Approach to Edge Detection.* IEEE Transactions on Pattern Analysis and Machine Intelligence 8(6), 1986. | Colour edges of the model's base colour texture: Gaussian smoothing, non-maximum suppression, hysteresis (high:low 2.5) |
+| S. Di Zenzo. *A Note on the Gradient of a Multi-Image.* Computer Vision, Graphics, and Image Processing 33, 1986. | The gradient of a colour image (largest eigenvalue of the summed structure tensor), so edges between equally bright colours are found too |
+| stb_image v2.27, S. Barrett (public domain / MIT). | Decoding the textures (our own static copy, `native/ozone_image.c`) |
+
 ### Seam brush (`brush.odin`)
 
 | Source | Used for |
