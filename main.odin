@@ -1,0 +1,247 @@
+package ozone
+
+// ozone: a UV unwrapper in the spirit of tileit. Drop a mesh in, press
+// Unwrap, see the seams on the model and the charts in the square, save.
+//
+// This is build step 1 of UnwrapIT-design.md: xatlas does seams, flattening
+// and packing; ozone adds the viewer, the quality numbers and the export.
+
+import "core:fmt"
+import "core:math"
+import "core:os"
+import "core:path/filepath"
+import "core:strconv"
+import "core:strings"
+import "core:time"
+
+main :: proc() {
+	args := os.args[1:]
+	if len(args) == 0 { gui(); return }
+	if len(args) == 1 && !strings.has_prefix(args[0], "-") { gui(args[0]); return }
+	if len(args) >= 2 && args[0] == "--autotest" { gui(len(args) > 2 ? args[2] : "", args[1]); return }
+	os.exit(cli(args))
+}
+
+USAGE :: `ozone [FILE]                  open the GUI (optionally with a mesh or texture loaded)
+ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
+  --res N          atlas size in texels (default 2048)
+  --padding P      texels between charts (default 4)
+  --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
+  --no-rotate      keep charts unrotated when packing
+  --seams M        seam search: standard (xatlas as published), fast (same
+                   charts, grown incrementally) or multicore (regions in
+                   parallel; seams may differ near region borders)
+  --flatten F      xatlas (default) or lscm: ozone's own LSCM on its own
+                   sparse solver, applied to the same charts
+  --layout PNG     also write the UV layout as an image
+ozone --selftest              unwrap test meshes and check the results
+ozone --make-test OUT.obj [cube|sphere] [N]
+`
+
+cli :: proc(args: []string) -> int {
+	switch args[0] {
+	case "--help", "-h", "/?":
+		fmt.print(USAGE)
+		return 0
+	case "--selftest":
+		return selftest()
+	case "--bench-solver":
+		bench_solver()
+		return 0
+	case "--make-test":
+		if len(args) < 2 { fmt.eprint(USAGE); return 2 }
+		kind := len(args) > 2 ? args[2] : "sphere"
+		n := 12
+		if len(args) > 3 do n, _ = strconv.parse_int(args[3])
+		m := kind == "cube" ? make_test_cube(max(n, 1)) : make_test_sphere(max(n, 1))
+		defer mesh_destroy(&m)
+		ids := make([]u32, len(m.indices))
+		defer delete(ids)
+		uvs := [][2]f32{{0, 0}}
+		if !save_obj(args[1], m, uvs, ids) { fmt.eprintln("cannot write", args[1]); return 1 }
+		fmt.printf("wrote %s: %d vertices, %d triangles\n", args[1], len(m.positions), triangle_count(m))
+		return 0
+	}
+	if len(args) < 2 || strings.has_prefix(args[1], "-") { fmt.eprint(USAGE); return 2 }
+	in_path, out_path := args[0], args[1]
+	params := DEFAULT_UNWRAP
+	layout := ""
+	for i := 2; i < len(args); i += 1 {
+		next :: proc(args: []string, i: ^int) -> string {
+			i^ += 1
+			return i^ < len(args) ? args[i^] : ""
+		}
+		switch args[i] {
+		case "--res":     params.resolution, _ = strconv.parse_int(next(args, &i))
+		case "--padding": params.padding, _ = strconv.parse_int(next(args, &i))
+		case "--quality":
+			q, _ := strconv.parse_f32(next(args, &i))
+			params.quality = q
+		case "--no-rotate": params.rotate = false
+		case "--seams":
+			switch next(args, &i) {
+			case "standard":  params.mode = .Standard
+			case "fast":      params.mode = .Fast
+			case "multicore": params.mode = .Multicore
+			case:
+				fmt.eprintln("--seams takes standard, fast or multicore")
+				return 2
+			}
+		case "--flatten":
+			switch next(args, &i) {
+			case "xatlas": params.flatten = .Xatlas
+			case "lscm":   params.flatten = .Lscm
+			case:
+				fmt.eprintln("--flatten takes xatlas or lscm")
+				return 2
+			}
+		case "--layout":    layout = next(args, &i)
+		case:
+			fmt.eprintf("unknown option %s\n%s", args[i], USAGE)
+			return 2
+		}
+	}
+	params.resolution = clamp(params.resolution, 64, 16384)
+	params.padding = clamp(params.padding, 0, 64)
+
+	m, ok := mesh_load(in_path)
+	if !ok { fmt.eprintf("%s: %s\n", in_path, mesh_load_error); return 1 }
+	defer mesh_destroy(&m)
+	fmt.printf("%s: %d vertices, %d triangles\n", filepath.base(in_path), len(m.positions), triangle_count(m))
+
+	t0 := time.tick_now()
+	r, err := unwrap(m, params)
+	if err != "" { fmt.eprintln(err); return 1 }
+	defer unwrap_result_destroy(&r)
+	r.ms = time.duration_milliseconds(time.tick_since(t0))
+	fmt.println(describe_result(r))
+	if r.lscm_failed > 0 do fmt.printfln("LSCM could not flatten %d chart(s); they keep xatlas's shape", r.lscm_failed)
+
+	if !save_obj(out_path, m, r.uvs, r.uv_index) { fmt.eprintln("cannot write", out_path); return 1 }
+	fmt.println("wrote", out_path)
+	if layout != "" {
+		if !save_layout_png(m, r, min(params.resolution, 4096), layout) { fmt.eprintln("cannot write", layout); return 1 }
+		fmt.println("wrote", layout)
+	}
+	return 0
+}
+
+// Checks the parts that can be checked without looking: UVs inside the
+// square, no NaNs, charts cover every triangle, seams on a closed mesh, the
+// OBJ round trip, and that the quality slider moves the result the right way.
+selftest :: proc() -> int {
+	failures := 0
+	check :: proc(failures: ^int, ok: bool, what: string, args: ..any) {
+		fmt.printf("  %s  ", ok ? "ok  " : "FAIL")
+		fmt.printfln(what, ..args)
+		if !ok do failures^ += 1
+	}
+
+	fmt.println("singular values")
+	{
+		s1, s2 := singular_values_2x2(matrix[2, 2]f32{3, 0, 0, 2})
+		check(&failures, abs(s1 - 3) < 1e-5 && abs(s2 - 2) < 1e-5, "diag(3,2) -> %.4f %.4f", s1, s2)
+		c, s := math.cos(f32(0.7)), math.sin(f32(0.7))
+		s1, s2 = singular_values_2x2(matrix[2, 2]f32{c, -s, s, c} * matrix[2, 2]f32{2, 0, 0, 0.5})
+		check(&failures, abs(s1 - 2) < 1e-4 && abs(s2 - 0.5) < 1e-4, "rotated diag(2,0.5) -> %.4f %.4f", s1, s2)
+	}
+
+	stretch_by_quality: [2]f32
+	charts_by_quality: [2]int
+	for kind in ([]string{"cube", "sphere"}) {
+		fmt.println(kind)
+		m := kind == "cube" ? make_test_cube(6) : make_test_sphere(16)
+		defer mesh_destroy(&m)
+		for q, qi in ([]f32{0.1, 0.9}) {
+			p := DEFAULT_UNWRAP
+			p.resolution = 1024
+			p.quality = q
+			r, err := unwrap(m, p)
+			defer unwrap_result_destroy(&r)
+			check(&failures, err == "", "unwrap quality %.1f %s", q, err)
+			if err != "" do continue
+			inside, finite := true, true
+			for uv in r.uvs {
+				if math.is_nan(uv.x) || math.is_nan(uv.y) do finite = false
+				if uv.x < 0 || uv.x > 1 || uv.y < 0 || uv.y > 1 do inside = false
+			}
+			check(&failures, finite && inside, "UVs finite and inside the square")
+			all_charted := true
+			for c in r.face_chart do if c < 0 || int(c) >= r.chart_count do all_charted = false
+			check(&failures, r.chart_count > 0 && all_charted, "%d charts, every triangle in one", r.chart_count)
+			check(&failures, len(r.seams) > 0, "closed surface needs seams: %d edges, length %.2f", len(r.seams), r.seam_length)
+			check(&failures, r.stretch_l2 >= 0.999 && r.stretch_l2 < 2, "stretch %.3f (1 = none), worst %.2f", r.stretch_l2, r.stretch_max)
+			check(&failures, r.utilization > 0.3, "packed %.0f%%", r.utilization * 100)
+			if kind == "sphere" { stretch_by_quality[qi] = r.stretch_l2; charts_by_quality[qi] = r.chart_count }
+			if kind == "cube" && qi == 0 {
+				// Round trip through OBJ: same triangles, same UVs.
+				path, _ := filepath.join({os.temp_directory(context.temp_allocator) or_else ".", "ozone_selftest.obj"}, context.temp_allocator)
+				saved := save_obj(path, m, r.uvs, r.uv_index)
+				m2, loaded := mesh_load(path)
+				defer mesh_destroy(&m2)
+				os.remove(path)
+				same := saved && loaded && triangle_count(m2) == triangle_count(m) && len(m2.uvs) == len(m.indices)
+				if same do for c in 0 ..< len(m.indices) {
+					if abs(m2.uvs[c].x - r.uvs[r.uv_index[c]].x) > 1e-5 || abs(m2.uvs[c].y - r.uvs[r.uv_index[c]].y) > 1e-5 { same = false; break }
+				}
+				check(&failures, same, "OBJ round trip keeps triangles and UVs")
+			}
+		}
+	}
+	fmt.println("quality slider")
+	check(&failures, charts_by_quality[1] >= charts_by_quality[0], "more quality -> not fewer charts (%d -> %d)", charts_by_quality[0], charts_by_quality[1])
+	check(&failures, stretch_by_quality[1] <= stretch_by_quality[0] + 1e-3, "more quality -> not more stretch (%.3f -> %.3f)", stretch_by_quality[0], stretch_by_quality[1])
+
+	fmt.println("repack (packing-only changes keep the seams)")
+	{
+		m := make_test_sphere(30)
+		defer mesh_destroy(&m)
+		cache: Atlas_Cache
+		defer atlas_cache_destroy(&cache)
+		p := DEFAULT_UNWRAP
+		t0 := time.tick_now()
+		r1, _ := unwrap_cached(&cache, m, p)
+		full := time.duration_milliseconds(time.tick_since(t0))
+		defer unwrap_result_destroy(&r1)
+		p.padding, p.resolution, p.rotate = 8, 1024, false
+		t1 := time.tick_now()
+		r2, _ := unwrap_cached(&cache, m, p)
+		repack := time.duration_milliseconds(time.tick_since(t1))
+		defer unwrap_result_destroy(&r2)
+		same_charts := r2.chart_count == r1.chart_count
+		for c, t in r1.face_chart do if r2.face_chart[t] != c { same_charts = false; break }
+		check(&failures, !r1.repacked && r2.repacked && same_charts, "same %d charts after padding/size/rotate change", r2.chart_count)
+		check(&failures, repack < full, "repack %.0f ms vs full %.0f ms", repack, full)
+		p.quality = 0.9
+		r3, _ := unwrap_cached(&cache, m, p)
+		defer unwrap_result_destroy(&r3)
+		check(&failures, !r3.repacked, "quality change searches seams again")
+	}
+
+	solver_selftest(check, &failures)
+	lscm_selftest(check, &failures)
+
+	fmt.println("glTF")
+	{
+		// Embedded buffer, unwelded corners, a parent scale and a child translation.
+		m := make_test_cube(3)
+		defer mesh_destroy(&m)
+		path, _ := filepath.join({os.temp_directory(context.temp_allocator) or_else ".", "ozone_selftest.gltf"}, context.temp_allocator)
+		saved := save_test_gltf(path, m)
+		m2, loaded := mesh_load(path)
+		defer mesh_destroy(&m2)
+		os.remove(path)
+		check(&failures, saved && loaded, "write and read back %s", loaded ? "" : mesh_load_error)
+		if loaded {
+			check(&failures, triangle_count(m2) == triangle_count(m) && len(m2.positions) == len(m.positions),
+				"same triangles, corners welded again (%d vertices)", len(m2.positions))
+			lo, hi := mesh_bounds(m2)
+			check(&failures, abs(lo.x) < 1e-4 && abs(hi.x - 4) < 1e-4 && abs(lo.y + 2) < 1e-4 && abs(hi.y - 2) < 1e-4,
+				"node transforms applied: x %.2f..%.2f, y %.2f..%.2f", lo.x, hi.x, lo.y, hi.y)
+		}
+	}
+
+	if failures == 0 do fmt.println("all passed")
+	else do fmt.printf("%d FAILED\n", failures)
+	return failures == 0 ? 0 : 1
+}

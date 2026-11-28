@@ -1,0 +1,24 @@
+@echo off
+rem Rebuilds the C/C++ dependencies as static libraries. They use the DLL C
+rem runtime (/MD), like the raylib.lib that ships with Odin. Only needed when third_party sources change:
+rem the built .lib files are kept in the repository, so a normal build needs
+rem nothing but the Odin compiler.
+rem
+rem Needs Visual Studio's C++ tools (found with vswhere).
+
+setlocal
+cd /d "%~dp0"
+where cl >nul 2>nul
+if not errorlevel 1 goto have_cl
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -property installationPath`) do set "VS=%%i"
+call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
+:have_cl
+
+if not exist lib mkdir lib
+cl /nologo /c /O2 /MD /EHsc /std:c++17 /DXATLAS_C_API=1 /DNDEBUG third_party\xatlas\source\xatlas\xatlas.cpp /Fo:lib\xatlas.obj
+if errorlevel 1 exit /b 1
+lib /nologo /OUT:lib\xatlas.lib lib\xatlas.obj
+if errorlevel 1 exit /b 1
+del lib\xatlas.obj
+echo Built lib\xatlas.lib

@@ -1,0 +1,94 @@
+# ozone
+
+A UV unwrapper in the spirit of [tileit](https://github.com/sloppatech/TileIT):
+drop a mesh in, press **Unwrap**, check the seams on the model and the
+charts in the square, and save. Written in [Odin](https://odin-lang.org) as a
+single executable: nothing to install beyond the Visual C++ runtime that
+Windows already has (the same as tileit).
+
+**Status: build step 2** of the plan in `../TileIT/UnwrapIT-design.md`.
+xatlas finds the seams and packs. Flattening can be xatlas's or ozone's own
+LSCM, on ozone's own sparse solver (nested dissection + LDLᵀ, pure Odin; see
+`docs/solver-research.md`). SLIM, our own cutting, AO-aware seams, the seam
+brush and the Tileable mode come next.
+
+## Building
+
+Needs an Odin compiler (any recent nightly). raylib and stb ship with Odin.
+`lib\xatlas.lib` is prebuilt and kept in the repository.
+
+```
+odin build . -o:speed          # or build_release.bat
+```
+
+`build_deps.bat` rebuilds `lib\xatlas.lib` from `third_party\xatlas` with
+Visual Studio's C++ compiler (static CRT). You only need it when xatlas
+changes.
+
+## Using it
+
+**GUI**: run `ozone.exe`, or `ozone.exe model.glb`. Drop files into the window
+or use **Open…**:
+- **A mesh** (`.obj`, `.gltf`, `.glb`): it is loaded. If it already has UVs,
+  they are shown and measured, so you can compare them with a fresh unwrap.
+- **A texture** (`.png`, `.jpg`, …), for example a tileit result: it is shown
+  on the model and in the UV square.
+
+| Control | What it does |
+|---|---|
+| Unwrap / Space | Run in the background; the window stays responsive |
+| Save / Ctrl+S | Write `<name>_uv.obj` and `<name>_uv_layout.png` next to the mesh |
+| Save as… | Choose where; the layout PNG goes next to it |
+| Size 512 / 1K / 2K / 4K | Texture size the charts are packed for |
+| Padding | Texels between charts, so mipmaps don't bleed |
+| Fewer seams ↔ Less stretch | Larger charts with more distortion, or smaller charts with less |
+| Rotate charts | Let the packer rotate charts to fit tighter |
+| Seam search: Standard / Fast / Multi-core | How xatlas finds seams. Fast grows charts incrementally (much quicker on big organic meshes; charts can differ slightly). Multi-core is not built yet |
+| Flatten: xatlas / LSCM | Who flattens the charts: xatlas, or ozone's own LSCM on its own sparse solver |
+| Checker / Texture / Stretch / Charts (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched |
+| Tiles | How often the checker or texture repeats |
+| Wireframe (W), Seams | Overlays |
+| 3D view | Drag: orbit. Right-drag: pan. Wheel: zoom. F: reset |
+| UV view | Drag: pan. Wheel: zoom at the cursor |
+
+Changing a setting re-runs the unwrap when you let go of the control.
+
+The status line shows, for example:
+`8 charts  seams 22.2  stretch 1.003, 0% over 10%, worst 1.08  packed 67%  0.71s`
+- **seams**: total length of the cuts, in model units.
+- **stretch**: Sander's L2 stretch, where 1.000 means no distortion.
+- **over 10%**: share of the surface stretched or squashed by more than 10%.
+- **worst**: the most stretched triangle.
+- **packed**: how much of the square the charts cover.
+
+**CLI**:
+
+```
+ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
+  --res N          atlas size in texels (default 2048)
+  --padding P      texels between charts (default 4)
+  --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
+  --no-rotate      keep charts unrotated when packing
+  --layout PNG     also write the UV layout as an image
+  --seams M        standard | fast | multicore
+  --flatten F      xatlas | lscm
+ozone --selftest              unwrap test meshes and check the results
+ozone --bench-solver          time the sparse solver on growing meshes
+ozone --make-test OUT.obj [cube|sphere] [N]
+```
+
+## Limits (step 1)
+
+- **Speed:** xatlas slows down sharply as charts grow on smooth, dense meshes.
+  A 120k-triangle sphere takes about 47 s with Seam search: Standard, and
+  about 10 s with Fast. See `docs/speed-research.md`.
+- **Seams** are xatlas's: many jagged charts on organic shapes. Our own cutting
+  comes next, on the new sparse solver (`docs/solver-research.md`).
+- **Export:** OBJ only. glTF and FBX export are planned.
+- **Materials:** OBJ materials are not written back. The mesh is welded by
+  position, so the original vertex order is not kept.
+- **glTF:** Draco and meshopt compression are not supported.
+
+## Licence
+
+MIT, see `LICENSE`. Third-party code and its licences: `THIRD_PARTY_NOTICES.md`.

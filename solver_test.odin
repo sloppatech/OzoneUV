@@ -1,0 +1,276 @@
+package ozone
+
+// Tests and benchmark for the sparse solver (sparse.odin, ordering.odin,
+// cholesky.odin, cg.odin). Run by --selftest and --bench-solver.
+
+import "core:fmt"
+import "core:math"
+import "core:math/rand"
+import "core:time"
+
+// Triplets of (graph Laplacian of a w x h grid) + shift * I.
+@(private = "file")
+grid_triplets :: proc(w, h: int, shift: f64, offset := 0, allocator := context.allocator) -> [dynamic]Triplet {
+	t := make([dynamic]Triplet, allocator)
+	id :: proc(x, y, w, offset: int) -> i32 { return i32(offset + y * w + x) }
+	for y in 0 ..< h do for x in 0 ..< w {
+		i := id(x, y, w, offset)
+		append(&t, Triplet{i, i, shift})
+		for d in ([2][2]int{{1, 0}, {0, 1}}) {
+			nx, ny := x + d[0], y + d[1]
+			if nx >= w || ny >= h do continue
+			j := id(nx, ny, w, offset)
+			append(&t, Triplet{i, i, 1}, Triplet{j, j, 1}, Triplet{i, j, -1})
+		}
+	}
+	return t
+}
+
+// Triplets of (graph Laplacian of a mesh) + shift * I, one row per vertex.
+mesh_laplacian_triplets :: proc(m: Mesh, shift: f64, allocator := context.allocator) -> [dynamic]Triplet {
+	t := make([dynamic]Triplet, allocator)
+	for v in 0 ..< len(m.positions) do append(&t, Triplet{i32(v), i32(v), shift})
+	for tri in 0 ..< triangle_count(m) do for k in 0 ..< 3 {
+		a, b := i32(m.indices[3 * tri + k]), i32(m.indices[3 * tri + (k + 1) % 3])
+		// Each interior edge is seen twice (once per triangle): half weight each.
+		append(&t, Triplet{a, a, 0.5}, Triplet{b, b, 0.5}, Triplet{a, b, -0.5})
+	}
+	return t
+}
+
+@(private = "file")
+relative_residual :: proc(a: Sym_Matrix, x, b: []f64) -> f64 {
+	ax := make([]f64, len(x), context.temp_allocator)
+	sym_mul(a, x, ax)
+	num, den: f64
+	for i in 0 ..< len(b) { num += (ax[i] - b[i]) * (ax[i] - b[i]); den += b[i] * b[i] }
+	return math.sqrt(num / max(den, 1e-300))
+}
+
+solver_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("sparse solver")
+	r := rand.create(1234)
+	context.random_generator = rand.default_random_generator(&r)
+
+	// 1. Small random SPD matrix against dense Gaussian elimination.
+	{
+		n := 40
+		trip := make([dynamic]Triplet, context.temp_allocator)
+		dense := make([]f64, n * n, context.temp_allocator)
+		for _ in 0 ..< 120 {
+			i, j := i32(rand.int_max(n)), i32(rand.int_max(n))
+			if i == j do continue
+			v := rand.float64_range(0.1, 1)
+			// v (e_i - e_j)(e_i - e_j)^T: keeps the sum positive semi-definite.
+			// Lower-side entries are given on purpose: they must fold upwards.
+			append(&trip, Triplet{i, i, v}, Triplet{j, j, v}, Triplet{j, i, -v})
+			dense[int(i) * n + int(i)] += v; dense[int(j) * n + int(j)] += v
+			dense[int(i) * n + int(j)] -= v; dense[int(j) * n + int(i)] -= v
+		}
+		for i in 0 ..< n { append(&trip, Triplet{i32(i), i32(i), 0.5}); dense[i * n + i] += 0.5 }
+		sa := sparse_assemble(n, trip[:])
+		defer sparse_assembly_destroy(&sa)
+		b := make([]f64, n, context.temp_allocator)
+		for &v in b do v = rand.float64_range(-1, 1)
+		ch := cholesky_analyze(sa.matrix_)
+		defer cholesky_destroy(&ch)
+		ok := cholesky_factor(&ch, sa.matrix_)
+		x := make([]f64, n, context.temp_allocator)
+		cholesky_solve(&ch, b, x)
+		// Dense solve with partial pivoting.
+		m := make([]f64, n * (n + 1), context.temp_allocator)
+		for i in 0 ..< n { for j in 0 ..< n do m[i * (n + 1) + j] = dense[i * n + j]; m[i * (n + 1) + n] = b[i] }
+		for col in 0 ..< n {
+			piv := col
+			for row in col + 1 ..< n do if abs(m[row * (n + 1) + col]) > abs(m[piv * (n + 1) + col]) do piv = row
+			for k in 0 ..= n do m[col * (n + 1) + k], m[piv * (n + 1) + k] = m[piv * (n + 1) + k], m[col * (n + 1) + k]
+			for row in 0 ..< n {
+				if row == col do continue
+				f := m[row * (n + 1) + col] / m[col * (n + 1) + col]
+				for k in col ..= n do m[row * (n + 1) + k] -= f * m[col * (n + 1) + k]
+			}
+		}
+		worst: f64
+		for i in 0 ..< n do worst = max(worst, abs(x[i] - m[i * (n + 1) + n] / m[i * (n + 1) + i]))
+		check(failures, ok && worst < 1e-10, "random 40x40 matches dense elimination (max diff %.1e)", worst)
+		check(failures, cholesky_positive_pivots(ch) == n, "positive definite: %d/%d positive pivots", cholesky_positive_pivots(ch), n)
+	}
+
+	// 2. Grid Laplacian: accuracy, fill with and without ordering, refactor.
+	{
+		w := 120
+		n := w * w
+		trip := grid_triplets(w, w, 0.01, 0, context.temp_allocator)
+		sa := sparse_assemble(n, trip[:])
+		defer sparse_assembly_destroy(&sa)
+		x_true := make([]f64, n, context.temp_allocator)
+		for &v in x_true do v = rand.float64_range(-1, 1)
+		b := make([]f64, n, context.temp_allocator)
+		sym_mul(sa.matrix_, x_true, b)
+
+		ch := cholesky_analyze(sa.matrix_)
+		defer cholesky_destroy(&ch)
+		ok := cholesky_factor(&ch, sa.matrix_)
+		x := make([]f64, n, context.temp_allocator)
+		cholesky_solve(&ch, b, x)
+		err: f64
+		for i in 0 ..< n do err = max(err, abs(x[i] - x_true[i]))
+		res := relative_residual(sa.matrix_, x, b)
+		check(failures, ok && res < 1e-12 && err < 1e-8, "grid %dx%d: residual %.1e, max error %.1e", w, w, res, err)
+
+		nat := cholesky_analyze(sa.matrix_, reorder = false)
+		defer cholesky_destroy(&nat)
+		check(failures, cholesky_nnz(ch) * 2 < cholesky_nnz(nat), "ordering cuts fill: %d vs %d entries in L without it", cholesky_nnz(ch), cholesky_nnz(nat))
+
+		// Same pattern, new values: refactor only.
+		for &t in trip do t.value *= 3
+		sparse_refill(&sa, trip[:])
+		ok = cholesky_factor(&ch, sa.matrix_)
+		cholesky_solve(&ch, b, x)
+		err = 0
+		for i in 0 ..< n do err = max(err, abs(x[i] * 3 - x_true[i]))
+		check(failures, ok && err < 1e-8, "refactor with new values (max error %.1e)", err)
+
+		// Conjugate gradients agrees.
+		xc := make([]f64, n, context.temp_allocator)
+		its, cres := pcg_solve(sa.matrix_, b, xc, 1e-12)
+		diff: f64
+		for i in 0 ..< n do diff = max(diff, abs(xc[i] - x[i]))
+		check(failures, cres < 1e-12 && diff < 1e-6, "PCG agrees after %d iterations (max diff %.1e)", its, diff)
+	}
+
+	// 3. Two disconnected grids in one matrix.
+	{
+		trip := grid_triplets(30, 20, 0.1, 0, context.temp_allocator)
+		more := grid_triplets(25, 25, 0.1, 600, context.temp_allocator)
+		append(&trip, ..more[:])
+		n := 600 + 625
+		sa := sparse_assemble(n, trip[:])
+		defer sparse_assembly_destroy(&sa)
+		b := make([]f64, n, context.temp_allocator)
+		for &v in b do v = rand.float64_range(-1, 1)
+		ch := cholesky_analyze(sa.matrix_)
+		defer cholesky_destroy(&ch)
+		ok := cholesky_factor(&ch, sa.matrix_)
+		x := make([]f64, n, context.temp_allocator)
+		cholesky_solve(&ch, b, x)
+		perm_ok := true
+		seen := make([]bool, n, context.temp_allocator)
+		for p in ch.order.perm { if seen[p] do perm_ok = false; seen[p] = true }
+		check(failures, ok && perm_ok && relative_residual(sa.matrix_, x, b) < 1e-12, "disconnected parts: valid ordering, residual %.1e", relative_residual(sa.matrix_, x, b))
+	}
+
+	// 4. A singular matrix is reported, not silently solved.
+	{
+		zero := make([dynamic]Triplet, context.temp_allocator)
+		append(&zero, Triplet{0, 0, 1}, Triplet{1, 1, 0}, Triplet{0, 1, 0})
+		z := sparse_assemble(2, zero[:])
+		defer sparse_assembly_destroy(&z)
+		ch := cholesky_analyze(z.matrix_)
+		defer cholesky_destroy(&ch)
+		check(failures, !cholesky_factor(&ch, z.matrix_), "zero pivot reported")
+	}
+}
+
+// --bench-solver: timings on mesh Laplacians of growing size.
+bench_solver :: proc() {
+	fmt.println("mesh graph Laplacian + 1e-3 I on cube-spheres (rows = vertices)")
+	fmt.println("vertices   order ms   symbolic ms   factor ms   solve ms   nnz(L)/nnz(A)   residual   natural-order factor ms")
+	for n in ([]int{20, 40, 80, 130, 200}) {
+		m := make_test_sphere(n)
+		defer mesh_destroy(&m)
+		trip := mesh_laplacian_triplets(m, 1e-3)
+		defer delete(trip)
+		sa := sparse_assemble(len(m.positions), trip[:])
+		defer sparse_assembly_destroy(&sa)
+		nv := len(m.positions)
+		b := make([]f64, nv); defer delete(b)
+		for &v, i in b do v = math.sin(f64(i))
+		x := make([]f64, nv); defer delete(x)
+
+		t0 := time.tick_now()
+		g := graph_from_sym(sa.matrix_)
+		o := nested_dissection(g)
+		order_ms := time.duration_milliseconds(time.tick_since(t0))
+		graph_destroy(&g)
+		ordering_destroy(&o)
+		t1 := time.tick_now()
+		ch := cholesky_analyze(sa.matrix_)
+		defer cholesky_destroy(&ch)
+		sym_ms := time.duration_milliseconds(time.tick_since(t1)) - order_ms
+		t2 := time.tick_now()
+		cholesky_factor(&ch, sa.matrix_)
+		fac_ms := time.duration_milliseconds(time.tick_since(t2))
+		t3 := time.tick_now()
+		cholesky_solve(&ch, b, x)
+		sol_ms := time.duration_milliseconds(time.tick_since(t3))
+		res := relative_residual(sa.matrix_, x, b)
+		nat_ms := -1.0
+		if nv <= 40_000 {
+			nat := cholesky_analyze(sa.matrix_, reorder = false)
+			t4 := time.tick_now()
+			cholesky_factor(&nat, sa.matrix_)
+			nat_ms = time.duration_milliseconds(time.tick_since(t4))
+			cholesky_destroy(&nat)
+		}
+		// Odin's fmt pads numbers with zeros, so pad the text by hand.
+		cols := []string{
+			fmt.tprintf("%d", nv), fmt.tprintf("%.1f", order_ms), fmt.tprintf("%.1f", max(sym_ms, 0)), fmt.tprintf("%.1f", fac_ms),
+			fmt.tprintf("%.2f", sol_ms), fmt.tprintf("%.1f", f64(cholesky_nnz(ch) + nv) / f64(sym_nnz(sa.matrix_))),
+			fmt.tprintf("%.1e", res), nat_ms < 0 ? "(skipped)" : fmt.tprintf("%.1f", nat_ms),
+		}
+		widths := []int{8, 11, 14, 12, 11, 16, 11, 0}
+		for c, i in cols {
+			for _ in len(c) ..< widths[i] do fmt.print(" ")
+			fmt.print(c, " ")
+		}
+		fmt.println()
+		free_all(context.temp_allocator)
+	}
+}
+
+// LSCM on surfaces that can be flattened without any distortion: a planar
+// patch and an open half-cylinder. Both must come out with stretch 1.
+lscm_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("LSCM (own solver)")
+	for kind in ([]string{"flat patch", "half cylinder"}) {
+		m: Mesh
+		defer mesh_destroy(&m)
+		W, H := 40, 25
+		for j in 0 ..= H do for i in 0 ..= W {
+			u, v := f32(i) / f32(W), f32(j) / f32(H)
+			// A little jitter so the triangles are not all alike.
+			jit := 0.15 * math.sin(f32(i * 7 + j * 13)) / f32(W)
+			p: [3]f32
+			if kind == "flat patch" {
+				p = {u * 2 + jit, v * 1.2, 0}
+			} else {
+				a := (u + jit) * math.PI
+				p = {math.cos(a), v * 1.5, math.sin(a)}
+			}
+			append(&m.positions, p)
+		}
+		for j in 0 ..< H do for i in 0 ..< W {
+			a := u32(j * (W + 1) + i)
+			b, c, d := a + 1, a + u32(W + 1), a + u32(W + 2)
+			append(&m.indices, a, b, d, a, d, c)
+		}
+		compute_smooth_normals(&m)
+		faces := make([]i32, triangle_count(m), context.temp_allocator)
+		for &f, i in faces do f = i32(i)
+		verts, uvs, ok := lscm_flatten(m, faces, context.temp_allocator)
+		// Measure: build a result with these UVs.
+		r: Unwrap_Result
+		r.uvs = uvs
+		r.uv_index = make([]u32, len(m.indices), context.temp_allocator)
+		id := make(map[u32]u32, context.temp_allocator)
+		for v, i in verts do id[v] = u32(i)
+		for c in 0 ..< len(m.indices) do r.uv_index[c] = id[m.indices[c]]
+		r.face_chart = make([]i32, len(faces), context.temp_allocator)
+		r.chart_count = 1
+		measure(m, &r)
+		check(failures, ok && abs(r.stretch_l2 - 1) < 1e-3 && r.stretch_max < 1.01,
+			"%s flattens without distortion: stretch %.5f, worst %.4f", kind, r.stretch_l2, r.stretch_max)
+		delete(r.face_heat); delete(r.seams)
+	}
+}

@@ -1,0 +1,749 @@
+package ozone
+
+// GUI: drop a mesh in, press Unwrap (or Space), see the seams on the model
+// on the left and the charts in the square on the right, save.
+//
+// Both views draw the same triangles with one small shader: the 3D view with
+// a headlight, the UV view flat with the triangles placed at their UVs. The
+// window has 4x MSAA, so both are drawn straight to the screen inside their
+// own viewport.
+
+import "core:c"
+import "core:fmt"
+import "core:math"
+import "core:math/linalg"
+import "core:path/filepath"
+import "core:strings"
+import "core:sync"
+import "core:thread"
+import "core:time"
+import rl "vendor:raylib"
+import rlgl "vendor:raylib/rlgl"
+
+View :: enum i32 { Checker, Texture, Stretch, Charts }
+VIEW_NAMES := []string{"Checker", "Texture", "Stretch", "Charts"}
+
+RESOLUTIONS := []int{512, 1024, 2048, 4096}
+RESOLUTION_NAMES := []string{"512", "1K", "2K", "4K"}
+
+// One unwrap on a background thread, so the window stays responsive.
+Job :: struct {
+	mesh:   ^Mesh, // the app's mesh; not changed while a job runs
+	cache:  ^Atlas_Cache, // the app's charted atlas; only this job touches it while it runs
+	params: Unwrap_Params,
+	result: Unwrap_Result,
+	err:    string,
+	done:   bool, // set atomically by the worker
+	thread: ^thread.Thread,
+}
+
+App :: struct {
+	mesh:          Mesh,
+	mesh_path:     string,
+	has_mesh:      bool,
+	center:        [3]f32, // display normalisation: the mesh fits a unit sphere
+	radius:        f32,
+	result:        Unwrap_Result, // the last unwrap
+	has_result:    bool,
+	original:      Unwrap_Result, // the file's own UVs, measured
+	has_original:  bool,
+	cache:         Atlas_Cache, // charts of the current mesh, so packing-only changes are quick
+	params:        Unwrap_Params,
+	last_params:   Unwrap_Params,
+	job:           ^Job,
+	rerun:         bool,
+	pending_drop:  []string, // meshes dropped while a job was running
+	view:          View,
+	tiles:         f32,
+	wire:          bool,
+	show_seams:    bool,
+	checker:       rl.Texture2D,
+	user_tex:      rl.Texture2D,
+	has_user_tex:  bool,
+	user_tex_name: string,
+	shader:        rl.Shader,
+	loc_light:     c.int,
+	loc_tiles:     c.int,
+	loc_flat:      c.int,
+	material:      rl.Material,
+	gpu_3d:        rl.Mesh, // corners of the model, normalised
+	gpu_uv:        rl.Mesh, // the same corners at their UVs
+	gpu_ready:     bool,
+	seam_lines:    [dynamic][2][3]f32, // display space
+	outline:       [dynamic][2][2]f32, // chart borders in UV space
+	yaw, pitch:    f32,
+	dist:          f32,
+	target:        [3]f32,
+	uv_zoom:       f32,
+	uv_pan:        [2]f32,
+	drag:          enum { None, Orbit, Pan, UV_Pan },
+	status:        string,
+}
+
+set_status :: proc(app: ^App, format: string, args: ..any) {
+	delete(app.status)
+	app.status = fmt.aprintf(format, ..args)
+}
+
+// The UVs currently shown: the last unwrap, else the file's own.
+displayed :: proc(app: ^App) -> (^Unwrap_Result, bool) {
+	if app.has_result do return &app.result, true
+	if app.has_original do return &app.original, true
+	return nil, false
+}
+
+// ---------------------------------------------------------------------------
+// Shader
+
+VS :: `#version 330
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+in vec3 vertexNormal;
+in vec4 vertexColor;
+uniform mat4 mvp;
+out vec2 fragTexCoord;
+out vec3 fragNormal;
+out vec4 fragColor;
+void main() {
+	fragTexCoord = vertexTexCoord;
+	fragNormal = vertexNormal;
+	fragColor = vertexColor;
+	gl_Position = mvp * vec4(vertexPosition, 1.0);
+}`
+
+FS :: `#version 330
+in vec2 fragTexCoord;
+in vec3 fragNormal;
+in vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec3 lightDir;
+uniform float tiles;
+uniform float flatShade;
+out vec4 finalColor;
+void main() {
+	vec4 t = texture(texture0, fragTexCoord * tiles);
+	float l = mix(0.25 + 0.75 * abs(dot(normalize(fragNormal), lightDir)), 1.0, flatShade);
+	finalColor = vec4(t.rgb * fragColor.rgb * colDiffuse.rgb * l, 1.0);
+}`
+
+// A checker in which every cell is different: hue runs along u, brightness
+// along v, so stretched, flipped or rotated charts are easy to spot.
+make_checker :: proc() -> rl.Texture2D {
+	SIZE :: 1024
+	CELLS :: 16
+	px := make([]u8, SIZE * SIZE * 4)
+	defer delete(px)
+	for y in 0 ..< SIZE do for x in 0 ..< SIZE {
+		i, j := x * CELLS / SIZE, (SIZE - 1 - y) * CELLS / SIZE // j counts up with v
+		v := 0.45 + 0.5 * f32(j) / (CELLS - 1)
+		if (i + j) % 2 == 1 do v *= 0.72
+		col := hsv_to_rgb(f32(i) / CELLS, 0.45, v)
+		if x % (SIZE / CELLS) == 0 || y % (SIZE / CELLS) == 0 do col = {20, 20, 20, 255}
+		copy(px[4 * (y * SIZE + x):][:4], col[:])
+	}
+	tex := rl.LoadTextureFromImage(rl.Image{raw_data(px), SIZE, SIZE, 1, .UNCOMPRESSED_R8G8B8A8})
+	rl.GenTextureMipmaps(&tex)
+	rl.SetTextureFilter(tex, .TRILINEAR)
+	rl.SetTextureWrap(tex, .REPEAT)
+	return tex
+}
+
+white_texture :: proc() -> rl.Texture2D {
+	return {id = rlgl.GetTextureIdDefault(), width = 1, height = 1, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
+}
+
+// ---------------------------------------------------------------------------
+// GPU meshes
+
+@(private = "file")
+rl_array :: proc($T: typeid, count: int) -> [^]T {
+	return cast([^]T)rl.MemAlloc(c.uint(count * size_of(T)))
+}
+
+// Rebuilds what the views draw from the mesh, the shown UVs and the view.
+build_gpu :: proc(app: ^App) {
+	if app.gpu_ready {
+		rl.UnloadMesh(app.gpu_3d)
+		rl.UnloadMesh(app.gpu_uv)
+		app.gpu_ready = false
+	}
+	clear(&app.seam_lines)
+	clear(&app.outline)
+	if !app.has_mesh do return
+	m := &app.mesh
+	n := len(m.indices)
+	r, has_uv := displayed(app)
+
+	make_mesh :: proc(n: int) -> rl.Mesh {
+		return {
+			vertexCount = c.int(n), triangleCount = c.int(n / 3),
+			vertices = rl_array(f32, 3 * n), texcoords = rl_array(f32, 2 * n),
+			normals = rl_array(f32, 3 * n), colors = rl_array(u8, 4 * n),
+		}
+	}
+	g3, guv := make_mesh(n), make_mesh(n)
+	for ci in 0 ..< n {
+		t := ci / 3
+		p := (m.positions[m.indices[ci]] - app.center) / app.radius
+		nrm := m.normals[ci]
+		uv: [2]f32
+		if has_uv do uv = r.uvs[r.uv_index[ci]]
+		col := [4]u8{255, 255, 255, 255}
+		switch app.view {
+		case .Checker, .Texture:
+		case .Stretch: col = has_uv ? heat_color(r.face_heat[t]) : {128, 128, 128, 255}
+		case .Charts: col = has_uv ? chart_color(r.face_chart[t]) : {128, 128, 128, 255}
+		}
+		for k in 0 ..< 3 {
+			g3.vertices[3 * ci + k] = p[k]
+			g3.normals[3 * ci + k] = nrm[k]
+		}
+		guv.vertices[3 * ci], guv.vertices[3 * ci + 1], guv.vertices[3 * ci + 2] = uv.x, uv.y, 0
+		guv.normals[3 * ci], guv.normals[3 * ci + 1], guv.normals[3 * ci + 2] = 0, 0, 1
+		// Texture rows run top to bottom; v runs bottom to top.
+		for g in ([]^rl.Mesh{&g3, &guv}) {
+			g.texcoords[2 * ci], g.texcoords[2 * ci + 1] = uv.x, 1 - uv.y
+			for k in 0 ..< 4 do g.colors[4 * ci + k] = col[k]
+		}
+	}
+	rl.UploadMesh(&g3, false)
+	rl.UploadMesh(&guv, false)
+	app.gpu_3d, app.gpu_uv = g3, guv
+	app.gpu_ready = true
+
+	if !has_uv do return
+	for s in r.seams {
+		a := (m.positions[s[0]] - app.center) / app.radius
+		b := (m.positions[s[1]] - app.center) / app.radius
+		append(&app.seam_lines, [2][3]f32{a, b})
+	}
+	// Chart borders: atlas edges used by one triangle only.
+	count := make(map[[2]u32]int, context.temp_allocator)
+	for t in 0 ..< triangle_count(m^) do for k in 0 ..< 3 {
+		e := [2]u32{r.uv_index[3 * t + k], r.uv_index[3 * t + (k + 1) % 3]}
+		if e[0] > e[1] do e[0], e[1] = e[1], e[0]
+		count[e] += 1
+	}
+	for e, k in count do if k == 1 do append(&app.outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
+}
+
+// ---------------------------------------------------------------------------
+// Loading, unwrapping, saving
+
+frame_model :: proc(app: ^App) {
+	app.yaw, app.pitch, app.dist, app.target = 0.6, 0.35, 2.8, {}
+	app.uv_zoom, app.uv_pan = 1, {}
+}
+
+is_image_path :: proc(path: string) -> bool {
+	ext := strings.to_lower(filepath.ext(path), context.temp_allocator)
+	return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp"
+}
+
+load_texture :: proc(app: ^App, path: string) {
+	tex := rl.LoadTexture(strings.clone_to_cstring(path, context.temp_allocator))
+	if tex.id == 0 {
+		set_status(app, "Could not load texture %s", filepath.base(path))
+		return
+	}
+	if app.has_user_tex do rl.UnloadTexture(app.user_tex)
+	rl.GenTextureMipmaps(&tex)
+	rl.SetTextureFilter(tex, .TRILINEAR)
+	rl.SetTextureWrap(tex, .REPEAT)
+	app.user_tex = tex
+	app.has_user_tex = true
+	delete(app.user_tex_name)
+	app.user_tex_name = strings.clone(filepath.base(path))
+	app.view = .Texture
+	build_gpu(app)
+	set_status(app, "Texture %s (%dx%d) on the model  -  Tiles sets how often it repeats", app.user_tex_name, tex.width, tex.height)
+}
+
+load_mesh :: proc(app: ^App, path: string) {
+	m, ok := mesh_load(path)
+	if !ok {
+		set_status(app, "Could not load %s (%s)", filepath.base(path), mesh_load_error)
+		return
+	}
+	if app.has_mesh do mesh_destroy(&app.mesh)
+	atlas_cache_destroy(&app.cache) // its charts belong to the old mesh
+	if app.has_result do unwrap_result_destroy(&app.result)
+	if app.has_original do unwrap_result_destroy(&app.original)
+	app.has_result = false
+	app.mesh = m
+	app.has_mesh = true
+	delete(app.mesh_path)
+	app.mesh_path = strings.clone(path)
+	lo, hi := mesh_bounds(m)
+	app.center = (lo + hi) / 2
+	app.radius = max(linalg.length(hi - lo) / 2, 1e-6)
+	app.original, app.has_original = result_from_mesh_uvs(m)
+	frame_model(app)
+	if app.view == .Texture && !app.has_user_tex do app.view = .Checker
+	build_gpu(app)
+	own := app.has_original ? fmt.tprintf("its own UVs: %s", describe_uvs(app.original)) : "no UVs yet"
+	set_status(app, "%s  %d vertices, %d triangles, %s  -  press Unwrap (or Space)",
+		filepath.base(path), len(m.positions), triangle_count(m), own)
+}
+
+describe_uvs :: proc(r: Unwrap_Result) -> string {
+	return fmt.tprintf("%d charts, stretch %.3f, %.0f%% over 10%%", r.chart_count, r.stretch_l2, r.distorted * 100)
+}
+
+load_paths :: proc(app: ^App, paths: []string) {
+	for p in paths {
+		if is_image_path(p) do load_texture(app, p)
+		else do load_mesh(app, p)
+	}
+}
+
+job_run :: proc(job: ^Job) {
+	t0 := time.tick_now()
+	job.result, job.err = unwrap_cached(job.cache, job.mesh^, job.params)
+	job.err = strings.clone(job.err) // was temp-allocated on this thread
+	job.result.ms = time.duration_milliseconds(time.tick_since(t0))
+	sync.atomic_store(&job.done, true)
+}
+
+start_job :: proc(app: ^App) {
+	if app.job != nil { app.rerun = true; return }
+	if !app.has_mesh do return
+	job := new(Job)
+	job.mesh = &app.mesh
+	job.cache = &app.cache
+	job.params = app.params
+	app.last_params = app.params
+	job.thread = thread.create_and_start_with_poly_data(job, job_run)
+	app.job = job
+	app.rerun = false
+}
+
+poll_job :: proc(app: ^App) {
+	job := app.job
+	if job == nil || !sync.atomic_load(&job.done) do return
+	thread.join(job.thread)
+	thread.destroy(job.thread)
+	app.job = nil
+	defer { delete(job.err); free(job) }
+
+	if app.pending_drop != nil {
+		unwrap_result_destroy(&job.result) // the mesh is being replaced
+		load_paths(app, app.pending_drop)
+		for p in app.pending_drop do delete(p)
+		delete(app.pending_drop)
+		app.pending_drop = nil
+		return
+	}
+	if job.err != "" {
+		set_status(app, "Unwrap failed: %s", job.err)
+		return
+	}
+	if app.has_result do unwrap_result_destroy(&app.result)
+	app.result = job.result
+	app.has_result = true
+	build_gpu(app)
+	before := app.has_original ? fmt.tprintf("   (file's own UVs: %s)", describe_uvs(app.original)) : ""
+	again := app.result.repacked ? "  (packed again, seams kept)" : ""
+	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
+	if app.rerun || app.params != app.last_params do start_job(app)
+}
+
+default_out_path :: proc(mesh_path: string) -> string {
+	dir, stem := filepath.dir(mesh_path), filepath.stem(mesh_path)
+	p, _ := filepath.join({dir, strings.concatenate({stem, "_uv.obj"}, context.temp_allocator)}, context.temp_allocator)
+	return p
+}
+
+// Writes the mesh with its new UVs, and the layout PNG next to it.
+save_output :: proc(app: ^App, path: string) {
+	if !app.has_result do return
+	layout := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), "_layout.png"}, context.temp_allocator)
+	ok := save_obj(path, app.mesh, app.result.uvs, app.result.uv_index)
+	ok_png := ok && save_layout_png(app.mesh, app.result, min(app.params.resolution, 4096), layout)
+	if ok && ok_png do set_status(app, "Saved %s and %s", filepath.base(path), filepath.base(layout))
+	else do set_status(app, "FAILED to save %s", ok ? layout : path)
+}
+
+// ---------------------------------------------------------------------------
+// Views
+
+// Like BeginMode3D, but inside `area` of the window.
+@(private = "file")
+begin_view :: proc(area: rl.Rectangle) {
+	rlgl.DrawRenderBatchActive()
+	rlgl.Viewport(c.int(area.x), rl.GetRenderHeight() - c.int(area.y + area.height), c.int(area.width), c.int(area.height))
+	rlgl.MatrixMode(rlgl.PROJECTION)
+	rlgl.PushMatrix()
+	rlgl.LoadIdentity()
+}
+
+@(private = "file")
+end_view :: proc() {
+	rlgl.DrawRenderBatchActive()
+	rlgl.MatrixMode(rlgl.PROJECTION)
+	rlgl.PopMatrix()
+	rlgl.MatrixMode(rlgl.MODELVIEW)
+	rlgl.LoadIdentity()
+	rlgl.DisableDepthTest()
+	rlgl.EnableBackfaceCulling()
+	rlgl.Viewport(0, 0, rl.GetRenderWidth(), rl.GetRenderHeight())
+}
+
+@(private = "file")
+current_texture :: proc(app: ^App) -> rl.Texture2D {
+	switch app.view {
+	case .Checker: return app.checker
+	case .Texture: return app.has_user_tex ? app.user_tex : app.checker
+	case .Stretch, .Charts: return white_texture()
+	}
+	return app.checker
+}
+
+@(private = "file")
+draw_mesh_with :: proc(app: ^App, mesh: rl.Mesh, light: [3]f32, flat: f32, wire: bool) {
+	l := light
+	tiles := app.view == .Texture || app.view == .Checker ? app.tiles : 1
+	fl := flat
+	rl.SetShaderValue(app.shader, app.loc_light, &l, .VEC3)
+	rl.SetShaderValue(app.shader, app.loc_tiles, &tiles, .FLOAT)
+	rl.SetShaderValue(app.shader, app.loc_flat, &fl, .FLOAT)
+	app.material.maps[0].texture = current_texture(app)
+	app.material.maps[0].color = rl.WHITE
+	rl.DrawMesh(mesh, app.material, rl.Matrix(1))
+	if wire {
+		rlgl.DrawRenderBatchActive()
+		rlgl.EnableWireMode()
+		app.material.maps[0].texture = white_texture()
+		app.material.maps[0].color = {0, 0, 0, 255}
+		one: f32 = 1
+		rl.SetShaderValue(app.shader, app.loc_flat, &one, .FLOAT)
+		rl.DrawMesh(mesh, app.material, rl.Matrix(1))
+		rlgl.DrawRenderBatchActive()
+		rlgl.DisableWireMode()
+		app.material.maps[0].color = rl.WHITE
+	}
+}
+
+eye_position :: proc(app: ^App) -> [3]f32 {
+	cp := math.cos(app.pitch)
+	return app.target + app.dist * [3]f32{cp * math.sin(app.yaw), math.sin(app.pitch), cp * math.cos(app.yaw)}
+}
+
+draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
+	rl.DrawRectangleRec(area, PANEL)
+	if !app.gpu_ready do return
+	begin_view(area)
+	near, far: f64 = 0.01, 100
+	top := near * math.tan(f64(math.to_radians(f32(40))) / 2)
+	right := top * f64(area.width / area.height)
+	rlgl.Frustum(-right, right, -top, top, near, far)
+	eye := eye_position(app)
+	rlgl.MatrixMode(rlgl.MODELVIEW)
+	rlgl.LoadIdentity()
+	view := rl.MatrixToFloatV(rl.MatrixLookAt(eye, app.target, {0, 1, 0}))
+	rlgl.MultMatrixf(raw_data(view[:]))
+	rlgl.EnableDepthTest()
+	rlgl.DisableBackfaceCulling() // open meshes are seen from both sides
+
+	draw_mesh_with(app, app.gpu_3d, linalg.normalize(eye - app.target), 0, app.wire)
+	if app.show_seams {
+		// Pulled slightly towards the eye so they win against the surface.
+		for s in app.seam_lines {
+			a := s[0] + (eye - s[0]) * 0.004
+			b := s[1] + (eye - s[1]) * 0.004
+			rl.DrawLine3D(a, b, AMBER)
+		}
+	}
+	end_view()
+}
+
+// UV space shown in the UV view: centre and half-size.
+@(private = "file")
+uv_window :: proc(app: ^App, area: rl.Rectangle) -> (centre, half: [2]f32) {
+	s := 0.56 / app.uv_zoom
+	aspect := area.width / area.height
+	half = aspect >= 1 ? {s * aspect, s} : {s, s / aspect}
+	return [2]f32{0.5, 0.5} + app.uv_pan, half
+}
+
+screen_to_uv :: proc(app: ^App, area: rl.Rectangle, p: [2]f32) -> [2]f32 {
+	centre, half := uv_window(app, area)
+	return {
+		centre.x - half.x + (p.x - area.x) / area.width * 2 * half.x,
+		centre.y + half.y - (p.y - area.y) / area.height * 2 * half.y,
+	}
+}
+
+draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
+	rl.DrawRectangleRec(area, PANEL)
+	if !app.gpu_ready do return
+	centre, half := uv_window(app, area)
+	begin_view(area)
+	rlgl.Ortho(f64(centre.x - half.x), f64(centre.x + half.x), f64(centre.y - half.y), f64(centre.y + half.y), -10, 10)
+	rlgl.MatrixMode(rlgl.MODELVIEW)
+	rlgl.LoadIdentity()
+	rlgl.DisableBackfaceCulling() // mirrored charts face the other way
+
+	// The 0..1 square: black, with a faint grid.
+	rl.DrawTriangle3D({0, 0, -1}, {1, 0, -1}, {1, 1, -1}, BLACK)
+	rl.DrawTriangle3D({0, 0, -1}, {1, 1, -1}, {0, 1, -1}, BLACK)
+	for i in 1 ..< 8 {
+		f := f32(i) / 8
+		rl.DrawLine3D({f, 0, -0.5}, {f, 1, -0.5}, AMBER_DARK)
+		rl.DrawLine3D({0, f, -0.5}, {1, f, -0.5}, AMBER_DARK)
+	}
+	rlgl.DrawRenderBatchActive() // the square is batched; DrawMesh is not, so flush first
+	_, has_uv := displayed(app)
+	if has_uv {
+		draw_mesh_with(app, app.gpu_uv, {0, 0, 1}, 1, app.wire)
+		for e in app.outline do rl.DrawLine3D({e[0].x, e[0].y, 0.5}, {e[1].x, e[1].y, 0.5}, AMBER)
+	}
+	sq := [5][3]f32{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {0, 0, 1}}
+	for i in 0 ..< 4 do rl.DrawLine3D(sq[i], sq[i + 1], AMBER_MID)
+	end_view()
+}
+
+// ---------------------------------------------------------------------------
+// Main loop
+
+gui :: proc(initial_file := "", autotest_out := "") {
+	rl.SetTraceLogLevel(.WARNING)
+	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT, .MSAA_4X_HINT})
+	rl.InitWindow(1440, 900, "ozone - UV unwrapper")
+	defer rl.CloseWindow()
+	rl.SetTargetFPS(60)
+	rl.SetExitKey(.KEY_NULL)
+	theme_apply()
+	defer theme_unload()
+
+	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true}
+	frame_model(&app)
+	app.checker = make_checker()
+	app.shader = rl.LoadShaderFromMemory(VS, FS)
+	app.loc_light = rl.GetShaderLocation(app.shader, "lightDir")
+	app.loc_tiles = rl.GetShaderLocation(app.shader, "tiles")
+	app.loc_flat = rl.GetShaderLocation(app.shader, "flatShade")
+	app.material = rl.LoadMaterialDefault()
+	app.material.shader = app.shader
+	set_status(&app, "Drop a mesh (.obj, .gltf, .glb) into the window - or a texture to preview on it")
+	defer atlas_cache_destroy(&app.cache)
+	defer if app.job != nil do thread.join(app.job.thread) // runs first: the job may still be using the cache
+	if initial_file != "" do load_paths(&app, {initial_file})
+
+	autotest := autotest_out != ""
+	autotest_stem := strings.trim_suffix(autotest_out, ".png")
+	frame, phase := 0, 0
+
+	for !rl.WindowShouldClose() {
+		free_all(context.temp_allocator)
+		poll_job(&app)
+
+		shot: cstring
+		quit := false
+		if autotest {
+			frame += 1
+			switch {
+			case phase == 0 && frame == 3:
+				if app.has_mesh { start_job(&app); phase = 1 } else { quit = true }
+			case phase == 1 && app.job == nil && app.has_result:
+				shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); phase = 2
+			case phase == 2:
+				// A packing-only change plus our own flattening: keeps the seams.
+				app.params.padding = 12; app.params.flatten = .Lscm; phase = 3
+			case phase == 3 && app.job == nil && app.has_result && app.result.repacked:
+				app.view = .Stretch; app.wire = true; build_gpu(&app); phase = 4
+			case phase == 4:
+				shot = fmt.ctprintf("%s_repacked.png", autotest_stem); quit = true
+			}
+		}
+
+		if rl.IsFileDropped() {
+			files := rl.LoadDroppedFiles()
+			paths := make([]string, files.count)
+			for i in 0 ..< int(files.count) do paths[i] = strings.clone(string(files.paths[i]))
+			rl.UnloadDroppedFiles(files)
+			meshes_while_busy := false
+			if app.job != nil do for p in paths do if !is_image_path(p) do meshes_while_busy = true
+			if meshes_while_busy {
+				for p in app.pending_drop do delete(p)
+				delete(app.pending_drop)
+				app.pending_drop = paths
+				set_status(&app, "Will load %s when the current unwrap finishes", filepath.base(paths[0]))
+			} else {
+				load_paths(&app, paths)
+				for p in paths do delete(p)
+				delete(paths)
+			}
+		}
+
+		ctrl := rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
+		if rl.IsKeyPressed(.SPACE) || rl.IsKeyPressed(.ENTER) do start_job(&app)
+		if ctrl && rl.IsKeyPressed(.S) && app.has_result do save_output(&app, default_out_path(app.mesh_path))
+		if !ctrl && rl.IsKeyPressed(.C) { app.view = View((i32(app.view) + 1) % len(View)); build_gpu(&app) }
+		if !ctrl && rl.IsKeyPressed(.W) do app.wire = !app.wire
+		if !ctrl && rl.IsKeyPressed(.F) do frame_model(&app)
+
+		// Re-run automatically once a control is released.
+		if app.has_result && app.job == nil && app.params != app.last_params && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
+
+		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+		bar: f32 = 12 + 3 * (ROW_H + 8) + 6
+		foot: f32 = 34
+		w3 := math.floor((sw - 36) * 0.55)
+		area3 := rl.Rectangle{12, bar, w3, sh - bar - foot - 8}
+		area_uv := rl.Rectangle{24 + w3, bar, sw - 36 - w3, sh - bar - foot - 8}
+
+		// Mouse in the views: orbit / pan / zoom.
+		mouse := rl.GetMousePosition()
+		delta := rl.GetMouseDelta()
+		wheel := rl.GetMouseWheelMove()
+		in3 := rl.CheckCollisionPointRec(mouse, area3)
+		in_uv := rl.CheckCollisionPointRec(mouse, area_uv)
+		if app.drag == .None {
+			if in3 && rl.IsMouseButtonPressed(.LEFT) do app.drag = .Orbit
+			if in3 && (rl.IsMouseButtonPressed(.RIGHT) || rl.IsMouseButtonPressed(.MIDDLE)) do app.drag = .Pan
+			if in_uv && (rl.IsMouseButtonPressed(.LEFT) || rl.IsMouseButtonPressed(.RIGHT) || rl.IsMouseButtonPressed(.MIDDLE)) do app.drag = .UV_Pan
+		}
+		if !rl.IsMouseButtonDown(.LEFT) && !rl.IsMouseButtonDown(.RIGHT) && !rl.IsMouseButtonDown(.MIDDLE) do app.drag = .None
+		switch app.drag {
+		case .Orbit:
+			app.yaw -= delta.x * 0.008
+			app.pitch = clamp(app.pitch + delta.y * 0.008, -1.5, 1.5)
+		case .Pan:
+			eye := eye_position(&app)
+			fwd := linalg.normalize(app.target - eye)
+			right := linalg.normalize(linalg.cross(fwd, [3]f32{0, 1, 0}))
+			up := linalg.cross(right, fwd)
+			k := app.dist * 0.0015
+			app.target += (-right * delta.x + up * delta.y) * k
+		case .UV_Pan:
+			_, half := uv_window(&app, area_uv)
+			app.uv_pan -= {delta.x / area_uv.width * 2 * half.x, -delta.y / area_uv.height * 2 * half.y}
+		case .None:
+		}
+		if wheel != 0 && in3 do app.dist = clamp(app.dist * math.pow(f32(0.88), wheel), 0.05, 50)
+		if wheel != 0 && in_uv {
+			// Zoom about the point under the cursor.
+			before := screen_to_uv(&app, area_uv, mouse)
+			app.uv_zoom = clamp(app.uv_zoom * math.pow(f32(1.15), wheel), 0.25, 200)
+			after := screen_to_uv(&app, area_uv, mouse)
+			app.uv_pan += before - after
+		}
+
+		rl.BeginDrawing()
+		rl.ClearBackground(BLACK)
+
+		// FILE
+		r := row_start(12, "FILE")
+		if row_button(&r, "Unwrap", app.has_mesh) do start_job(&app)
+		if row_button(&r, "Open...") {
+			if paths, ok := open_files_dialog(); ok {
+				if app.job != nil {
+					for p in app.pending_drop do delete(p)
+					delete(app.pending_drop)
+					app.pending_drop = paths[:]
+				} else {
+					load_paths(&app, paths[:])
+					for p in paths do delete(p)
+					delete(paths)
+				}
+			}
+		}
+		if row_button(&r, "Save", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
+		if row_button(&r, "Save as...", app.has_result) {
+			if path, ok := save_file_dialog(default_out_path(app.mesh_path)); ok {
+				save_output(&app, path)
+				delete(path)
+			}
+		}
+		row_space(&r, 24)
+		row_label(&r, "Seam search", AMBER)
+		{
+			mode := i32(app.params.mode)
+			row_choice(&r, SEAM_MODE_NAMES, &mode)
+			app.params.mode = Seam_Mode(mode)
+		}
+		if app.has_mesh {
+			row_space(&r, 24)
+			row_label(&r, filepath.base(app.mesh_path), AMBER_MID)
+		}
+
+		// UNWRAP
+		r = row_start(12 + (ROW_H + 8), "UNWRAP")
+		row_label(&r, "Size", AMBER)
+		{
+			sel: i32 = 2
+			for v, i in RESOLUTIONS do if v == app.params.resolution do sel = i32(i)
+			row_choice(&r, RESOLUTION_NAMES, &sel)
+			app.params.resolution = RESOLUTIONS[sel]
+		}
+		row_space(&r, 10)
+		{
+			pad := f32(app.params.padding)
+			row_slider(&r, "Padding", fmt.tprintf("%d px", app.params.padding), &pad, 0, 16, 110)
+			app.params.padding = int(math.round(pad))
+		}
+		row_slider(&r, "Fewer seams", "", &app.params.quality, 0, 1, 160)
+		r.x -= text_width("0.00") + GAP + 8 // the slider's own value slot is unused
+		row_label(&r, "Less stretch", AMBER)
+		app.params.quality = math.round(app.params.quality * 20) / 20
+		row_space(&r, 10)
+		row_check(&r, "Rotate charts", &app.params.rotate)
+		row_label(&r, "Flatten", AMBER)
+		{
+			fl := i32(app.params.flatten)
+			row_choice(&r, FLATTEN_NAMES, &fl)
+			app.params.flatten = Flatten(fl)
+		}
+
+		// VIEW
+		r = row_start(12 + 2 * (ROW_H + 8), "VIEW")
+		{
+			v := i32(app.view)
+			if row_choice(&r, VIEW_NAMES, &v) { app.view = View(v); build_gpu(&app) }
+		}
+		row_slider(&r, "Tiles", fmt.tprintf("%dx", int(app.tiles)), &app.tiles, 1, 8, 110, app.view == .Checker || app.view == .Texture)
+		app.tiles = math.round(app.tiles)
+		row_check(&r, "Wireframe", &app.wire)
+		row_check(&r, "Seams", &app.show_seams)
+		if app.view == .Texture && !app.has_user_tex do row_label(&r, "drop a texture (e.g. a tileit result)", AMBER_DIM)
+		if app.view == .Stretch do row_label(&r, "blue = squashed  white = even  red = stretched", AMBER_MID)
+		rl.DrawRectangleRec({12, bar - 8, sw - 24, 1}, AMBER_DARK)
+
+		// Views
+		draw_view_3d(&app, area3)
+		draw_view_uv(&app, area_uv)
+		rl.DrawRectangleLinesEx(area3, 1, AMBER_DARK)
+		rl.DrawRectangleLinesEx(area_uv, 1, AMBER_DARK)
+		draw_text("MODEL", area3.x + 10, area3.y + 8, 15, AMBER_MID)
+		uv_title := app.has_result ? "UV" : app.has_original ? "UV  (the file's own)" : "UV"
+		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, 15, AMBER_MID)
+		if !app.has_mesh {
+			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, AMBER_MID)
+		} else {
+			draw_text("drag: orbit   right-drag: pan   wheel: zoom   F: reset", area3.x + 10, area3.y + area3.height - 24, 15, AMBER_DIM)
+			draw_text("drag: pan   wheel: zoom   C: next view   W: wireframe", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, AMBER_DIM)
+		}
+		if app.job != nil {
+			rl.DrawRectangleRec(area_uv, {0, 0, 0, 190})
+			cx, cy := area_uv.x + area_uv.width / 2, area_uv.y + area_uv.height / 2
+			draw_text_centred("Unwrapping...", cx, cy - 30, 24, AMBER)
+			p := sync.atomic_load(&unwrap_progress)
+			bw: f32 = 320
+			rl.DrawRectangleLinesEx({cx - bw / 2, cy, bw, 18}, 1, AMBER_MID)
+			rl.DrawRectangleRec({cx - bw / 2 + 3, cy + 3, (bw - 6) * clamp(p, 0, 1), 12}, AMBER)
+		}
+
+		// Status bar
+		rl.DrawRectangleRec({0, sh - foot, sw, foot}, PANEL)
+		rl.DrawRectangleRec({0, sh - foot, sw, 1}, AMBER_DARK)
+		draw_text(app.status, 14, sh - foot + (foot - FONT_SIZE) / 2, FONT_SIZE, AMBER)
+		if shot != nil {
+			rlgl.DrawRenderBatchActive()
+			rl.TakeScreenshot(shot)
+		}
+		rl.EndDrawing()
+		if quit do break
+	}
+}

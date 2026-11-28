@@ -1,0 +1,340 @@
+package ozone
+
+// One unwrap: seams + flattening + packing (all by xatlas for now), then the
+// numbers that say how good the result is: charts, seam length, stretch, how
+// much of the square is used.
+//
+// The charted atlas is kept between runs (Atlas_Cache): settings that only
+// affect packing (size, padding, rotation) just pack again, which takes a
+// fraction of a second instead of redoing the seams.
+
+import "core:fmt"
+import "core:math"
+import "core:math/linalg"
+import "core:sync"
+
+// How the seams are searched for. All three give the same kind of charts;
+// see docs/speed-research.md.
+Seam_Mode :: enum i32 {
+	Standard,  // xatlas as published
+	Fast,      // same charts, grown incrementally (A)
+	Multicore, // the mesh split into regions grown in parallel; seams may differ near region borders (C)
+}
+SEAM_MODE_NAMES := []string{"Standard", "Fast", "Multi-core"}
+
+Unwrap_Params :: struct {
+	resolution: int, // atlas size in texels (square)
+	padding:    int, // texels between charts
+	quality:    f32, // 0 = fewest seams .. 1 = least stretch
+	rotate:     bool, // let the packer rotate charts
+	mode:       Seam_Mode,
+	flatten:    Flatten,
+}
+
+// Who flattens the charts: xatlas, or ozone's own LSCM on its own sparse
+// solver (packing is still xatlas's either way).
+Flatten :: enum i32 {
+	Xatlas,
+	Lscm,
+}
+FLATTEN_NAMES := []string{"xatlas", "LSCM"}
+
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Standard, flatten = .Xatlas}
+
+// What decides the charts; anything else only needs packing again.
+@(private = "file")
+Chart_Key :: struct {
+	quality: f32,
+	mode:    Seam_Mode,
+}
+
+// A charted atlas, kept so that packing-only changes skip the seam search.
+// Belongs to one mesh; destroy it when the mesh changes. Not thread-safe:
+// only one unwrap may use it at a time.
+Atlas_Cache :: struct {
+	atlas: ^xatlasAtlas,
+	key:   Chart_Key,
+}
+
+atlas_cache_destroy :: proc(c: ^Atlas_Cache) {
+	if c.atlas != nil do xatlasDestroy(c.atlas)
+	c^ = {}
+}
+
+Unwrap_Result :: struct {
+	uvs:          [][2]f32, // per atlas vertex, 0..1, v up (OBJ/Blender convention)
+	uv_index:     []u32,    // per corner: which atlas vertex
+	xref:         []u32,    // per atlas vertex: which mesh vertex it came from
+	face_chart:   []i32,    // per triangle
+	face_heat:    []f32,    // per triangle: + stretched, - compressed (log2, 0 = ideal)
+	seams:        [][2]u32, // mesh vertex pairs where the surface was cut
+	chart_count:  int,
+	utilization:  f32, // fraction of the square covered by charts
+	stretch_l2:   f32, // area-weighted L2 stretch, 1.0 = no distortion
+	stretch_max:  f32, // worst triangle (how much the texture is stretched on it)
+	distorted:    f32, // fraction of the surface more than 10% off (stretched or squashed)
+	seam_length:  f32, // in model units
+	surface_area: f32,
+	uv_area:      f32, // total area of all triangles in UV space (1 = the square)
+	ms:           f64,
+	repacked:     bool, // charts came from the cache; only packing ran
+	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
+}
+
+unwrap_result_destroy :: proc(r: ^Unwrap_Result) {
+	delete(r.uvs); delete(r.uv_index); delete(r.xref)
+	delete(r.face_chart); delete(r.face_heat); delete(r.seams)
+	r^ = {}
+}
+
+// Progress of the running unwrap, 0..1 (read by the GUI from another thread).
+unwrap_progress: f32
+
+@(private = "file")
+on_progress :: proc "c" (category: xatlasProgressCategory, progress: i32, user: rawptr) -> bool {
+	spans := [xatlasProgressCategory][2]f32{
+		.ADDMESH = {0, 0.05}, .COMPUTECHARTS = {0.05, 0.6}, .PACKCHARTS = {0.6, 0.95}, .BUILDOUTPUTMESHES = {0.95, 1},
+	}
+	s := spans[category]
+	sync.atomic_store(&unwrap_progress, s[0] + (s[1] - s[0]) * f32(progress) / 100)
+	return true
+}
+
+// Quality slider -> xatlas's chart cost limit. Lower cost = smaller, flatter
+// charts (more seams, less stretch). 0.4 gives xatlas's default of 2.
+quality_to_max_cost :: proc(q: f32) -> f32 {
+	return math.exp(math.lerp(math.ln(f32(8)), math.ln(f32(0.25)), clamp(q, 0, 1)))
+}
+
+// One-off unwrap (CLI, tests): nothing is kept.
+unwrap :: proc(m: Mesh, params: Unwrap_Params) -> (r: Unwrap_Result, err: string) {
+	cache: Atlas_Cache
+	defer atlas_cache_destroy(&cache)
+	return unwrap_cached(&cache, m, params)
+}
+
+unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params) -> (r: Unwrap_Result, err: string) {
+	sync.atomic_store(&unwrap_progress, 0)
+	key := Chart_Key{params.quality, params.mode}
+	if cache.atlas == nil || cache.key != key {
+		atlas_cache_destroy(cache)
+		atlas := xatlasCreate()
+		xatlasSetProgressCallback(atlas, on_progress, nil)
+
+		decl: xatlasMeshDecl
+		xatlasMeshDeclInit(&decl)
+		decl.vertexPositionData = raw_data(m.positions)
+		decl.vertexPositionStride = size_of([3]f32)
+		decl.vertexCount = u32(len(m.positions))
+		decl.indexData = raw_data(m.indices)
+		decl.indexCount = u32(len(m.indices))
+		decl.indexFormat = .UINT32
+		regions: []u32
+		defer delete(regions)
+		if params.mode == .Multicore {
+			// Each region becomes its own chart group, and xatlas grows the
+			// groups on separate threads.
+			regions = split_into_regions(m)
+			decl.faceMaterialData = raw_data(regions)
+		}
+		if e := xatlasAddMesh(atlas, &decl, 1); e != .SUCCESS {
+			xatlasDestroy(atlas)
+			return {}, fmt.tprintf("xatlas could not take the mesh: %s", xatlasAddMeshErrorString(e))
+		}
+		chart: xatlasChartOptions
+		xatlasChartOptionsInit(&chart)
+		chart.maxCost = quality_to_max_cost(params.quality)
+		chart.incrementalGrowing = params.mode != .Standard
+		xatlasComputeCharts(atlas, &chart)
+		cache.atlas, cache.key = atlas, key
+	} else {
+		r.repacked = true
+	}
+	atlas := cache.atlas
+
+	pack: xatlasPackOptions
+	xatlasPackOptionsInit(&pack)
+	pack.resolution = u32(params.resolution)
+	pack.padding = u32(params.padding)
+	pack.bilinear = true
+	pack.rotateCharts = params.rotate
+	pack.rotateChartsToAxis = params.rotate
+	xatlasPackCharts(atlas, &pack)
+
+	if atlas.meshCount != 1 || atlas.width == 0 do return {}, "xatlas produced no atlas"
+	out := atlas.meshes[0]
+	if int(out.indexCount) != len(m.indices) do return {}, "xatlas changed the triangle count"
+
+	r.chart_count = int(atlas.chartCount)
+	if atlas.atlasCount > 0 do r.utilization = atlas.utilization[0]
+	w, h := f32(atlas.width), f32(atlas.height)
+	r.uvs = make([][2]f32, out.vertexCount)
+	r.xref = make([]u32, out.vertexCount)
+	for i in 0 ..< int(out.vertexCount) {
+		v := out.vertexArray[i]
+		r.uvs[i] = {v.uv.x / w, 1 - v.uv.y / h}
+		r.xref[i] = v.xref
+	}
+	r.uv_index = make([]u32, len(m.indices))
+	for i in 0 ..< len(m.indices) do r.uv_index[i] = out.indexArray[i]
+	r.face_chart = make([]i32, triangle_count(m))
+	for t in 0 ..< len(r.face_chart) do r.face_chart[t] = out.vertexArray[out.indexArray[3 * t]].chartIndex
+
+	measure(m, &r)
+	if params.flatten == .Lscm {
+		failed, lerr := reflatten_with_lscm(m, &r, params)
+		if lerr != "" do return r, lerr
+		r.lscm_failed = failed
+	}
+	return r, ""
+}
+
+// The file's own UVs as a result, so they can be shown and measured the same
+// way (and compared with a fresh unwrap). Corners share an atlas vertex when
+// they share both the mesh vertex and the UV.
+result_from_mesh_uvs :: proc(m: Mesh) -> (r: Unwrap_Result, ok: bool) {
+	if len(m.uvs) != len(m.indices) || len(m.indices) == 0 do return
+	Key :: struct { v: u32, uv: [2]f32 }
+	ids := make(map[Key]u32, context.temp_allocator)
+	uvs: [dynamic][2]f32
+	xref: [dynamic]u32
+	r.uv_index = make([]u32, len(m.indices))
+	for c in 0 ..< len(m.indices) {
+		k := Key{m.indices[c], m.uvs[c]}
+		id, found := ids[k]
+		if !found {
+			id = u32(len(uvs))
+			ids[k] = id
+			append(&uvs, m.uvs[c])
+			append(&xref, m.indices[c])
+		}
+		r.uv_index[c] = id
+	}
+	r.uvs = uvs[:]
+	r.xref = xref[:]
+
+	// Charts: atlas vertices connected through triangles (union-find).
+	parent := make([]u32, len(uvs), context.temp_allocator)
+	for &p, i in parent do p = u32(i)
+	find :: proc(parent: []u32, x: u32) -> u32 {
+		x := x
+		for parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }
+		return x
+	}
+	for t in 0 ..< triangle_count(m) {
+		a := find(parent, r.uv_index[3 * t])
+		for k in 1 ..< 3 {
+			b := find(parent, r.uv_index[3 * t + k])
+			if a != b do parent[b] = a
+		}
+	}
+	chart_of := make(map[u32]i32, context.temp_allocator)
+	r.face_chart = make([]i32, triangle_count(m))
+	for t in 0 ..< len(r.face_chart) {
+		root := find(parent, r.uv_index[3 * t])
+		id, found := chart_of[root]
+		if !found { id = i32(len(chart_of)); chart_of[root] = id }
+		r.face_chart[t] = id
+	}
+	r.chart_count = len(chart_of)
+	measure(m, &r)
+	if r.uv_area < 1e-9 {
+		// All UVs on one spot (placeholder UVs): treat as having none.
+		unwrap_result_destroy(&r)
+		return {}, false
+	}
+	r.utilization = min(r.uv_area, 1) // overlapping charts count twice: only a rough figure
+	return r, true
+}
+
+// Distortion per triangle and seams.
+measure :: proc(m: Mesh, r: ^Unwrap_Result) {
+	n := triangle_count(m)
+	r.face_heat = make([]f32, n)
+
+	area3 := make([]f32, n, context.temp_allocator)
+	area_uv := make([]f32, n, context.temp_allocator)
+	total3, total_uv: f32
+	for t in 0 ..< n {
+		p0, p1, p2 := m.positions[m.indices[3 * t]], m.positions[m.indices[3 * t + 1]], m.positions[m.indices[3 * t + 2]]
+		q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+		area3[t] = linalg.length(linalg.cross(p1 - p0, p2 - p0)) / 2
+		area_uv[t] = abs(linalg.cross(q1 - q0, q2 - q0)) / 2
+		total3 += area3[t]
+		total_uv += area_uv[t]
+	}
+	r.surface_area = total3
+	r.uv_area = total_uv
+	g := total3 > 0 ? math.sqrt(total_uv / total3) : 1 // UV length per model length, on average
+
+	sum_l2: f32
+	for t in 0 ..< n {
+		if area3[t] <= 1e-20 do continue // degenerate in 3D: nothing to measure
+		p0, p1, p2 := m.positions[m.indices[3 * t]], m.positions[m.indices[3 * t + 1]], m.positions[m.indices[3 * t + 2]]
+		q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+		if area_uv[t] <= 1e-14 * total_uv {
+			// Collapsed in UV: the texture is infinitely stretched over it.
+			r.face_heat[t] = 1
+			r.stretch_max = max(r.stretch_max, 100)
+			sum_l2 += area3[t] * 100 * 100
+			continue
+		}
+		// Triangle in its own plane: p0 at the origin, p1 on the x axis.
+		e1, e2 := p1 - p0, p2 - p0
+		x := linalg.normalize(e1)
+		y := linalg.normalize(linalg.cross(linalg.cross(e1, e2), e1))
+		a := [2]f32{linalg.length(e1), 0}
+		b := [2]f32{linalg.dot(e2, x), linalg.dot(e2, y)}
+		// Jacobian J with J [a b] = [q1-q0 q2-q0], so J = Q P^-1.
+		P := matrix[2, 2]f32{a.x, b.x, a.y, b.y}
+		Q := matrix[2, 2]f32{(q1.x - q0.x) / g, (q2.x - q0.x) / g, (q1.y - q0.y) / g, (q2.y - q0.y) / g}
+		J := Q * linalg.inverse(P)
+		s1, s2 := singular_values_2x2(J)
+		// Sander's L2 stretch of the texture on the surface (inverse map).
+		l2 := math.sqrt((1 / (s1 * s1) + 1 / (s2 * s2)) / 2)
+		sum_l2 += area3[t] * l2 * l2
+		stretched, compressed := 1 / s2, s1 // >= 1 each when off
+		r.stretch_max = max(r.stretch_max, stretched)
+		r.face_heat[t] = stretched >= compressed ? math.log2(stretched) : -math.log2(compressed)
+	}
+	r.stretch_l2 = total3 > 0 ? math.sqrt(sum_l2 / total3) : 1
+	off: f32
+	for h, t in r.face_heat do if abs(h) > 0.1375 do off += area3[t] // log2(1.1)
+	r.distorted = total3 > 0 ? off / total3 : 0
+
+	// Seams: an edge whose two triangles use different atlas vertices.
+	Side :: struct { uva, uvb: u32 } // atlas vertices at the edge's min and max mesh vertex
+	first := make(map[[2]u32]Side, context.temp_allocator)
+	seams: [dynamic][2]u32
+	for t in 0 ..< n do for k in 0 ..< 3 {
+		c0, c1 := 3 * t + k, 3 * t + (k + 1) % 3
+		va, vb := m.indices[c0], m.indices[c1]
+		ua, ub := r.uv_index[c0], r.uv_index[c1]
+		if va > vb { va, vb = vb, va; ua, ub = ub, ua }
+		key := [2]u32{va, vb}
+		if s, found := first[key]; found {
+			if s.uva != ua || s.uvb != ub {
+				append(&seams, key)
+				r.seam_length += linalg.length(m.positions[va] - m.positions[vb])
+			}
+		} else {
+			first[key] = {ua, ub}
+		}
+	}
+	r.seams = seams[:]
+}
+
+// Singular values of a 2x2 matrix, largest first.
+singular_values_2x2 :: proc(m: matrix[2, 2]f32) -> (s1, s2: f32) {
+	a, b, c, d := m[0, 0], m[0, 1], m[1, 0], m[1, 1]
+	e, f := (a + d) / 2, (a - d) / 2
+	g, h := (c + b) / 2, (c - b) / 2
+	q := math.sqrt(e * e + h * h)
+	r := math.sqrt(f * f + g * g)
+	return q + r, abs(q - r)
+}
+
+describe_result :: proc(r: Unwrap_Result, allocator := context.temp_allocator) -> string {
+	return fmt.aprintf("%d charts  seams %.3g  stretch %.3f, %.0f%% over 10%%, worst %.2f  packed %.0f%%  %.2fs",
+		r.chart_count, r.seam_length, r.stretch_l2, r.distorted * 100, r.stretch_max, r.utilization * 100, r.ms / 1000, allocator = allocator)
+}

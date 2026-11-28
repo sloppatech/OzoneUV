@@ -1,0 +1,300 @@
+package ozone
+
+// Triangle meshes: loading (OBJ, glTF/GLB), welding, normals, OBJ export.
+//
+// One Mesh holds the whole model: every glTF node/primitive is transformed
+// into world space and appended, so the atlas covers everything that was in
+// the file. Positions are welded (one vertex per distinct position), because
+// glTF and many OBJ exporters split vertices at old UV seams, and the
+// unwrapper must see the surface as connected to place its own seams.
+
+import "core:fmt"
+import "core:math"
+import "core:math/linalg"
+import "core:os"
+import "core:path/filepath"
+import "core:strconv"
+import "core:strings"
+
+Mesh :: struct {
+	positions: [dynamic][3]f32, // welded: one per distinct position
+	indices:   [dynamic]u32,    // 3 per triangle, into positions
+	normals:   [dynamic][3]f32, // per corner (len == len(indices)); hard edges survive
+	uvs:       [dynamic][2]f32, // per corner, the file's own UVs; empty if it had none
+}
+
+mesh_destroy :: proc(m: ^Mesh) {
+	delete(m.positions)
+	delete(m.indices)
+	delete(m.normals)
+	delete(m.uvs)
+	m^ = {}
+}
+
+triangle_count :: proc(m: Mesh) -> int { return len(m.indices) / 3 }
+
+mesh_load_error: string // why the last load failed (static or temp-allocated text)
+
+mesh_load :: proc(path: string) -> (m: Mesh, ok: bool) {
+	ext := strings.to_lower(filepath.ext(path), context.temp_allocator)
+	switch ext {
+	case ".obj":
+		m, ok = load_obj(path)
+	case ".gltf", ".glb":
+		m, ok = load_gltf(path)
+	case:
+		mesh_load_error = "unsupported file type (use .obj, .gltf or .glb)"
+		return
+	}
+	if !ok do return
+	if triangle_count(m) == 0 {
+		mesh_destroy(&m)
+		mesh_load_error = "no triangles in the file"
+		return {}, false
+	}
+	if len(m.normals) != len(m.indices) do compute_smooth_normals(&m)
+	return m, true
+}
+
+// ---------------------------------------------------------------------------
+// Welding
+
+// Builds a mesh from unwelded corners: positions per corner are merged when
+// they are bitwise equal.
+Builder :: struct {
+	mesh:  Mesh,
+	index: map[[3]f32]u32,
+}
+
+builder_add :: proc(b: ^Builder, p: [3]f32) -> u32 {
+	key := p
+	for &k in key do if k == 0 do k = 0 // -0 and +0 are the same position
+	if i, found := b.index[key]; found do return i
+	i := u32(len(b.mesh.positions))
+	append(&b.mesh.positions, p)
+	b.index[key] = i
+	return i
+}
+
+// ---------------------------------------------------------------------------
+// OBJ
+
+@(private = "file")
+obj_index :: proc(s: string, count: int) -> (int, bool) {
+	if s == "" do return -1, true
+	v, ok := strconv.parse_int(s)
+	if !ok || v == 0 do return 0, false
+	i := v > 0 ? v - 1 : count + v // negative = relative to the end
+	if i < 0 || i >= count do return 0, false
+	return i, true
+}
+
+load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
+	data, read_err := os.read_entire_file(path, context.allocator)
+	if read_err != nil {
+		mesh_load_error = "cannot read the file"
+		return
+	}
+	defer delete(data)
+
+	pos: [dynamic][3]f32
+	tex: [dynamic][2]f32
+	nrm: [dynamic][3]f32
+	defer { delete(pos); delete(tex); delete(nrm) }
+	b: Builder
+	defer delete(b.index)
+
+	// Each face corner: position, texcoord, normal indices (-1 = absent).
+	Corner :: struct { v, t, n: int }
+	face: [dynamic]Corner
+	defer delete(face)
+	all_have_uv, all_have_normal := true, true
+	corner_uv: [dynamic][2]f32
+	corner_n: [dynamic][3]f32 // zero vector = "compute it"
+	corner_v: [dynamic]int
+	defer { delete(corner_uv); delete(corner_n); delete(corner_v) }
+
+	text := string(data)
+	line_no := 0
+	for line_raw in strings.split_lines_iterator(&text) {
+		line_no += 1
+		line := strings.trim_space(line_raw)
+		if len(line) < 2 || line[0] == '#' do continue
+		// Split without allocating (a face with more than 64 corners is cut short).
+		field_buf: [64]string
+		nf := 0
+		rest := line
+		for f in strings.fields_iterator(&rest) {
+			if nf < len(field_buf) { field_buf[nf] = f; nf += 1 }
+		}
+		fields := field_buf[:nf]
+		switch fields[0] {
+		case "v":
+			if len(fields) < 4 do continue
+			p: [3]f32
+			for k in 0 ..< 3 do p[k], _ = strconv.parse_f32(fields[1 + k])
+			append(&pos, p)
+		case "vt":
+			if len(fields) < 3 do continue
+			t: [2]f32
+			for k in 0 ..< 2 do t[k], _ = strconv.parse_f32(fields[1 + k])
+			append(&tex, t)
+		case "vn":
+			if len(fields) < 4 do continue
+			n: [3]f32
+			for k in 0 ..< 3 do n[k], _ = strconv.parse_f32(fields[1 + k])
+			append(&nrm, n)
+		case "f":
+			clear(&face)
+			for f in fields[1:] {
+				part_buf: [3]string
+				nparts := 0
+				f_rest := f
+				for p in strings.split_iterator(&f_rest, "/") {
+					if nparts < 3 { part_buf[nparts] = p; nparts += 1 }
+				}
+				parts := part_buf[:nparts]
+				c := Corner{-1, -1, -1}
+				good: bool
+				c.v, good = obj_index(parts[0], len(pos))
+				if !good || c.v < 0 {
+					mesh_load_error = fmt.tprintf("bad face index on line %d", line_no)
+					mesh_destroy(&b.mesh)
+					return {}, false
+				}
+				if len(parts) > 1 do c.t, good = obj_index(parts[1], len(tex))
+				if good && len(parts) > 2 do c.n, good = obj_index(parts[2], len(nrm))
+				if !good {
+					mesh_load_error = fmt.tprintf("bad face index on line %d", line_no)
+					mesh_destroy(&b.mesh)
+					return {}, false
+				}
+				append(&face, c)
+			}
+			// Fan triangulation (fine for the convex polygons OBJ files hold).
+			for k in 1 ..< len(face) - 1 {
+				for c in ([3]Corner{face[0], face[k], face[k + 1]}) {
+					append(&corner_v, c.v)
+					if c.t >= 0 do append(&corner_uv, tex[c.t])
+					else { append(&corner_uv, [2]f32{}); all_have_uv = false }
+					if c.n >= 0 do append(&corner_n, nrm[c.n])
+					else { append(&corner_n, [3]f32{}); all_have_normal = false }
+				}
+			}
+		}
+	}
+
+	// OBJ positions are already shared by index; weld them anyway, since some
+	// exporters write duplicates at UV seams.
+	for v in corner_v do append(&b.mesh.indices, builder_add(&b, pos[v]))
+	if all_have_uv do for t in corner_uv do append(&b.mesh.uvs, t)
+	if all_have_normal do for n in corner_n do append(&b.mesh.normals, linalg.normalize0(n))
+	return b.mesh, true
+}
+
+// Writes the mesh with a new set of UVs. `uv_index` gives, per corner, which
+// entry of `uvs` it uses (so corners on both sides of a seam can differ).
+save_obj :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool {
+	sb := strings.builder_make()
+	defer strings.builder_destroy(&sb)
+	fmt.sbprintln(&sb, "# Written by ozone (UV unwrapper)")
+	for p in m.positions do fmt.sbprintf(&sb, "v %.6f %.6f %.6f\n", p.x, p.y, p.z)
+	for t in uvs do fmt.sbprintf(&sb, "vt %.6f %.6f\n", t.x, t.y)
+	// Normals deduplicated, so hard edges survive without a normal per corner.
+	normal_ids := make(map[[3]f32]int)
+	defer delete(normal_ids)
+	nidx := make([]int, len(m.normals))
+	defer delete(nidx)
+	for n, i in m.normals {
+		id, found := normal_ids[n]
+		if !found {
+			id = len(normal_ids)
+			normal_ids[n] = id
+			fmt.sbprintf(&sb, "vn %.5f %.5f %.5f\n", n.x, n.y, n.z)
+		}
+		nidx[i] = id
+	}
+	for t in 0 ..< triangle_count(m) {
+		fmt.sbprint(&sb, "f")
+		for k in 0 ..< 3 {
+			c := 3 * t + k
+			fmt.sbprintf(&sb, " %d/%d/%d", m.indices[c] + 1, uv_index[c] + 1, nidx[c] + 1)
+		}
+		fmt.sbprintln(&sb)
+	}
+	return os.write_entire_file(path, sb.buf[:]) == nil
+}
+
+
+// ---------------------------------------------------------------------------
+// Normals
+
+// Area-weighted smooth normals, one per corner.
+compute_smooth_normals :: proc(m: ^Mesh) {
+	acc := make([][3]f32, len(m.positions))
+	defer delete(acc)
+	for t in 0 ..< triangle_count(m^) {
+		a, b, c := m.positions[m.indices[3 * t]], m.positions[m.indices[3 * t + 1]], m.positions[m.indices[3 * t + 2]]
+		n := linalg.cross(b - a, c - a) // length = 2 * area
+		for k in 0 ..< 3 do acc[m.indices[3 * t + k]] += n
+	}
+	clear(&m.normals)
+	for v in m.indices do append(&m.normals, linalg.normalize0(acc[v]))
+}
+
+face_normal :: proc(m: Mesh, t: int) -> [3]f32 {
+	a, b, c := m.positions[m.indices[3 * t]], m.positions[m.indices[3 * t + 1]], m.positions[m.indices[3 * t + 2]]
+	return linalg.normalize0(linalg.cross(b - a, c - a))
+}
+
+mesh_bounds :: proc(m: Mesh) -> (lo, hi: [3]f32) {
+	lo, hi = math.F32_MAX, -math.F32_MAX
+	for p in m.positions { lo = linalg.min(lo, p); hi = linalg.max(hi, p) }
+	return
+}
+
+// ---------------------------------------------------------------------------
+// Test meshes (selftest, --make-test)
+
+// A UV sphere-like closed surface: subdivided cube projected onto a sphere.
+make_test_sphere :: proc(n: int, radius: f32 = 1) -> Mesh {
+	m := make_test_cube(n)
+	for &p in m.positions do p = linalg.normalize(p) * radius
+	compute_smooth_normals(&m)
+	return m
+}
+
+// A cube with each face split into n x n quads; shared edges are welded.
+make_test_cube :: proc(n: int) -> Mesh {
+	b: Builder
+	defer delete(b.index)
+	axes := [6][3][3]f32{
+		{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {{-1, 0, 0}, {0, 1, 0}, {0, 0, -1}},
+		{{0, 1, 0}, {0, 0, 1}, {1, 0, 0}}, {{0, -1, 0}, {0, 0, 1}, {-1, 0, 0}},
+		{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}, {{0, 0, -1}, {1, 0, 0}, {0, -1, 0}},
+	}
+	for ax in axes {
+		normal, u, v := ax[0], ax[1], ax[2]
+		pt :: proc(normal, u, v: [3]f32, i, j, n: int) -> [3]f32 {
+			s := f32(i) / f32(n) * 2 - 1
+			t := f32(j) / f32(n) * 2 - 1
+			return normal + u * s + v * t
+		}
+		for i in 0 ..< n do for j in 0 ..< n {
+			p00, p10 := pt(normal, u, v, i, j, n), pt(normal, u, v, i + 1, j, n)
+			p01, p11 := pt(normal, u, v, i, j + 1, n), pt(normal, u, v, i + 1, j + 1, n)
+			for p in ([6][3]f32{p00, p10, p11, p00, p11, p01}) do append(&b.mesh.indices, builder_add(&b, p))
+		}
+	}
+	// Faces must face outwards: flip any triangle whose normal points inwards.
+	for t in 0 ..< len(b.mesh.indices) / 3 {
+		i := b.mesh.indices[3 * t:][:3]
+		a, bb, c := b.mesh.positions[i[0]], b.mesh.positions[i[1]], b.mesh.positions[i[2]]
+		if linalg.dot(linalg.cross(bb - a, c - a), a + bb + c) < 0 do i[1], i[2] = i[2], i[1]
+	}
+	for t in 0 ..< len(b.mesh.indices) / 3 {
+		n := face_normal(b.mesh, t)
+		for _ in 0 ..< 3 do append(&b.mesh.normals, n)
+	}
+	return b.mesh
+}

@@ -1,0 +1,6 @@
+ozone.exe
+ozone.pdb
+release/
+out/
+*.obj.bak
+test_assets/
