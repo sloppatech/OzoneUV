@@ -7,10 +7,10 @@ single executable: nothing to install beyond the Visual C++ runtime that
 Windows already has (the same as tileit).
 
 **Status: build step 2** of the plan in `../TileIT/UnwrapIT-design.md`.
-ozone places the seams itself (`docs/cutting.md`) and flattens with SLIM on its
-own sparse solver (`docs/solver-research.md`), all in pure Odin. xatlas is left
-for packing (and as an alternative seam search). AO-aware seams, the seam brush,
-our own packer and the Tileable mode come next.
+ozone places the seams itself (`docs/cutting.md`), flattens with SLIM on its
+own sparse solver (`docs/solver-research.md`) and packs with its own packer
+(`docs/packing.md`), all in pure Odin. xatlas is left only as an alternative
+seam search and packer, for comparison.
 
 ## Building
 
@@ -46,6 +46,7 @@ or use **Open…**:
 | Padding | Texels between charts, so mipmaps don't bleed |
 | Fewer seams ↔ Less stretch | How much distortion a piece may keep before it is split: fewer, larger charts or more, flatter ones |
 | Rotate | Let the packer rotate charts to fit tighter |
+| Upright | Turn charts so the model's up points up in the UV map (bricks, wood grain, text). Flat-lying charts (tops, floors) still turn freely. Costs some packing density |
 | Hide seams (0..1) | Pulls Ozone's seams into occluded and downward-facing places (ambient occlusion + facing). Default 0.6 |
 | Up: Y / Z | Which axis points up: for "facing down", and to stand Z-up files upright in the view |
 | Seam search: xatlas / xatlas fast / Ozone | Who places the seams. **Ozone** (default): ozone's own cutting, few seams in creases, round objects one seam or two mirrored halves (`docs/cutting.md`). xatlas: many small charts; "fast" is our quicker patch of it |
@@ -57,7 +58,9 @@ or use **Open…**:
 | 3D view | Drag: orbit. Right-drag: pan. Wheel: zoom. F: reset |
 | UV view | Drag: pan. Wheel: zoom at the cursor |
 
-Changing a setting re-runs the unwrap when you let go of the control.
+Changing a setting re-runs the unwrap when you let go of the control. After a
+brush stroke, the charts that didn't change keep their place in the square,
+so a texture you've already painted still fits them.
 
 The status line shows, for example:
 `8 charts  seams 22.2  stretch 1.003, 0% over 10%, worst 1.08  packed 67%  0.71s`
@@ -65,7 +68,8 @@ The status line shows, for example:
 - **stretch**: Sander's L2 stretch, where 1.000 means no distortion.
 - **over 10%**: share of the surface stretched or squashed by more than 10%.
 - **worst**: the most stretched triangle.
-- **packed**: how much of the square the charts cover.
+- **packed**: how much of the square the charts' triangles cover. Every chart
+  has the same texel density, so this is also how sharp the texture can be.
 
 **CLI**:
 
@@ -76,6 +80,8 @@ ozone IN OUT [options]        unwrap IN (.obj .gltf .glb .fbx .dae, or via a con
   --padding P      texels between charts (default 4)
   --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
   --no-rotate      keep charts unrotated when packing
+  --upright        turn charts so the model's up points up in the UV map
+  --pack P         ozone (default) | xatlas
   --layout PNG     also write the UV layout as an image
   --seams M        ozone (default) | standard | fast
   --flatten F      xatlas | lscm | slim
@@ -96,9 +102,9 @@ ozone --make-test OUT.obj [cube|sphere] [N]
   back yet. FBX export reads back correctly in ufbx; check it in your DCC.
 - **Converters:** a .blend or USD file is converted by Blender, which takes a
   few seconds and blocks the window meanwhile.
-- **Very large models** (e.g. a 2-million-triangle car with 4000 parts):
-  xatlas's packer shrinks the very largest charts relative to the rest, so
-  texel density is uneven. Our own packer is the planned fix.
+- **Long thin charts** (a band around a lid, a hose) can be as long as the
+  square is wide; at one texel density for all charts they then limit the
+  scale of everything else. Splitting such charts is a later step.
 - **Materials:** OBJ materials are not written back. The mesh is welded by
   position, so the original vertex order is not kept.
 - **glTF:** Draco and meshopt compression are not supported.

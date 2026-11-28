@@ -562,3 +562,117 @@ converter_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, a
 	os.remove(glb)
 	os.remove(ini)
 }
+
+// ozone's packer: charts inside the square, apart by the padding, all at
+// one texel density; upright charts; a stable layout after painting a seam.
+packer_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("own packer")
+	cube := make_test_cube(6)
+	defer mesh_destroy(&cube)
+	p := DEFAULT_UNWRAP
+	p.mode, p.packer, p.resolution, p.padding = .Ozone, .Ozone, 512, 4
+
+	// UV direction of the model's up on triangle t: J * up.
+	up_in_uv :: proc(m: Mesh, r: Unwrap_Result, t: int) -> [2]f64 {
+		p0 := linalg.array_cast(m.positions[m.indices[3 * t]], f64)
+		e1 := linalg.array_cast(m.positions[m.indices[3 * t + 1]], f64) - p0
+		e2 := linalg.array_cast(m.positions[m.indices[3 * t + 2]], f64) - p0
+		q0 := linalg.array_cast(r.uvs[r.uv_index[3 * t]], f64)
+		f1 := linalg.array_cast(r.uvs[r.uv_index[3 * t + 1]], f64) - q0
+		f2 := linalg.array_cast(r.uvs[r.uv_index[3 * t + 2]], f64) - q0
+		a, b, d := linalg.dot(e1, e1), linalg.dot(e1, e2), linalg.dot(e2, e2)
+		det := a * d - b * b
+		r1, r2 := e1.y, e2.y
+		return f1 * ((d * r1 - b * r2) / det) + f2 * ((a * r2 - b * r1) / det)
+	}
+
+	{
+		r, err := unwrap(cube, p)
+		defer unwrap_result_destroy(&r)
+		inside := true
+		for uv in r.uvs do if uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1 do inside = false
+		// Texel density: UV area per 3D area, the same for every chart.
+		a3 := make([]f64, r.chart_count, context.temp_allocator)
+		auv := make([]f64, r.chart_count, context.temp_allocator)
+		for t in 0 ..< triangle_count(cube) {
+			ch := r.face_chart[t]
+			p0, p1, p2 := cube.positions[cube.indices[3 * t]], cube.positions[cube.indices[3 * t + 1]], cube.positions[cube.indices[3 * t + 2]]
+			q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+			a3[ch] += f64(linalg.length(linalg.cross(p1 - p0, p2 - p0))) / 2
+			auv[ch] += abs(f64(linalg.cross(q1 - q0, q2 - q0))) / 2
+		}
+		lo, hi := max(f64), 0.0
+		for ch in 0 ..< r.chart_count do if a3[ch] > 0 { d := math.sqrt(auv[ch] / a3[ch]); lo = min(lo, d); hi = max(hi, d) }
+		// Overlap and padding: owner chart per texel (triangle centres sampled
+		// finely); no texel of another chart within padding - 1 texels.
+		res := p.resolution
+		owner := make([]i32, res * res, context.temp_allocator)
+		for &o in owner do o = -1
+		clash := 0
+		for t in 0 ..< triangle_count(cube) {
+			q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+			STEPS :: 24
+			for i in 0 ..= STEPS do for j in 0 ..= STEPS - i {
+				u, v := f32(i) / STEPS, f32(j) / STEPS
+				q := q0 + (q1 - q0) * u + (q2 - q0) * v
+				x, y := clamp(int(q.x * f32(res)), 0, res - 1), clamp(int(q.y * f32(res)), 0, res - 1)
+				o := &owner[y * res + x]
+				if o^ >= 0 && o^ != r.face_chart[t] do clash += 1
+				o^ = r.face_chart[t]
+			}
+		}
+		near := 0
+		reach := p.padding - 1
+		for y in 0 ..< res do for x in 0 ..< res {
+			o := owner[y * res + x]
+			if o < 0 do continue
+			for dy in -reach ..= reach do for dx in -reach ..= reach {
+				xx, yy := x + dx, y + dy
+				if xx < 0 || yy < 0 || xx >= res || yy >= res do continue
+				if w := owner[yy * res + xx]; w >= 0 && w != o do near += 1
+			}
+		}
+		check(failures, err == "" && inside && hi / lo < 1.001 && clash == 0 && near == 0,
+			"cube: inside 0..1 %v, texel density spread %.4f (1 = even), %d overlapping texels, %d texels closer than the padding, packed %.0f%%",
+			inside, hi / lo, clash, near, r.utilization * 100)
+	}
+	{
+		// Upright: on the four side faces, the model's up points to +V.
+		q := p
+		q.upright = true
+		r, err := unwrap(cube, q)
+		defer unwrap_result_destroy(&r)
+		worst := 1.0
+		for t in 0 ..< triangle_count(cube) {
+			if abs(face_normal(cube, t).y) > 0.1 do continue
+			d := linalg.normalize0(up_in_uv(cube, r, t))
+			worst = min(worst, d.y)
+		}
+		check(failures, err == "" && worst > 0.999, "upright: the model's up points up in the UV map on every side face (worst cos %.4f)", worst)
+	}
+	{
+		// Stable layout: paint a slit into the top face; the other five
+		// charts keep their place exactly.
+		cache: Atlas_Cache
+		defer atlas_cache_destroy(&cache)
+		marks := Seam_Marks{cut = make([]bool, len(cube.indices)), keep = make([]bool, triangle_count(cube)), version = 1}
+		defer seam_marks_destroy(&marks)
+		r1, err1 := unwrap_cached(&cache, cube, p, &marks)
+		defer unwrap_result_destroy(&r1)
+		for c in 0 ..< len(cube.indices) {
+			a := cube.positions[cube.indices[c]]
+			b := cube.positions[cube.indices[c - c % 3 + (c + 1) % 3]]
+			if abs(a.y - 1) < 1e-5 && abs(b.y - 1) < 1e-5 && abs(a.x) < 1e-5 && abs(b.x) < 1e-5 && abs(a.z) < 0.7 && abs(b.z) < 0.7 do marks.cut[c] = true
+		}
+		marks.version = 2
+		r2, err2 := unwrap_cached(&cache, cube, p, &marks)
+		defer unwrap_result_destroy(&r2)
+		moved := 0
+		for c in 0 ..< len(cube.indices) {
+			if face_normal(cube, c / 3).y > 0.9 do continue
+			if r1.uvs[r1.uv_index[c]] != r2.uvs[r2.uv_index[c]] do moved += 1
+		}
+		check(failures, err1 == "" && err2 == "" && r2.kept_charts == 5 && moved == 0,
+			"stable layout: after painting a seam on the top face, %d charts kept their place, %d corners elsewhere moved", r2.kept_charts, moved)
+	}
+}

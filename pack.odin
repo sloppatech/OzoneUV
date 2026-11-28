@@ -1,8 +1,8 @@
 package ozone
 
-// Packing flattened charts into the square. For now this hands the charts to
-// xatlas's packer in UV-mesh mode (the charts are taken as given); our own
-// packer (skyline + TABI-style compaction) is a later step.
+// Packing flattened charts into the square: ozone's own packer (packer.odin),
+// or, for comparison, xatlas's packer in UV-mesh mode (the charts are taken
+// as given).
 
 import "core:fmt"
 import "core:math"
@@ -25,7 +25,14 @@ uv_charts_destroy :: proc(c: ^Uv_Charts) {
 }
 
 // Packs the charts and fills the UV parts of `r` (then measures it).
-pack_uv_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result) -> string {
+// `layout` (may be nil) keeps the layout for stable repacks (ozone packer).
+pack_uv_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result, layout: ^Pack_Layout = nil, stable := false) -> string {
+	if params.packer == .Ozone do return pack_ozone(m, c, params, r, layout, stable)
+	return pack_xatlas(m, c, params, r)
+}
+
+@(private = "file")
+pack_xatlas :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result) -> string {
 	uvs := make([][2]f32, len(c.uvs))
 	defer delete(uvs)
 	copy(uvs, c.uvs[:])
@@ -202,7 +209,9 @@ pack_uv_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_
 		}
 	}
 	r.chart_count = int(atlas.chartCount)
-	if atlas.atlasCount > 0 do r.utilization = atlas.utilization[0]
 	measure(m, r)
+	// Same figure as ozone's packer: the charts' share of the whole square
+	// (xatlas's own utilization is relative to its cropped atlas).
+	r.utilization = r.uv_area
 	return ""
 }

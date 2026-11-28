@@ -29,6 +29,10 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
   --padding P      texels between charts (default 4)
   --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
   --no-rotate      keep charts unrotated when packing
+  --upright        turn charts so the model's up points up in the UV map
+                   (bricks, wood grain, text); flat-lying charts turn freely
+  --pack P         ozone (default: own packer, one texel density for all
+                   charts) or xatlas (xatlas's packer, for comparison)
   --seams M        seam search: standard (xatlas as published), fast (xatlas,
                    grown incrementally) or ozone (own cutting: few seams in
                    creases, round objects one seam or two halves; SLIM)
@@ -82,6 +86,15 @@ cli :: proc(args: []string) -> int {
 			q, _ := strconv.parse_f32(next(args, &i))
 			params.quality = q
 		case "--no-rotate": params.rotate = false
+		case "--upright":   params.upright = true
+		case "--pack":
+			switch next(args, &i) {
+			case "ozone":  params.packer = .Ozone
+			case "xatlas": params.packer = .Xatlas
+			case:
+				fmt.eprintln("--pack takes ozone or xatlas")
+				return 2
+			}
 		case "--seams":
 			switch next(args, &i) {
 			case "standard":  params.mode = .Standard
@@ -269,6 +282,7 @@ selftest :: proc() -> int {
 	lscm_selftest(check, &failures)
 	slim_selftest(check, &failures)
 	cut_selftest(check, &failures)
+	packer_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

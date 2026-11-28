@@ -31,6 +31,8 @@ Unwrap_Params :: struct {
 	flatten:    Flatten,
 	hide:       f32,     // 0..1: how strongly seams are pulled into hidden places (Ozone)
 	up:         Up_Axis, // which way is up (for "hidden" undersides, and the view)
+	packer:     Packer,  // who packs the charts (Ozone mode)
+	upright:    bool,    // turn charts so the model's up points up in the UV map
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -46,7 +48,7 @@ Flatten :: enum i32 {
 }
 FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
-DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y}
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false}
 
 // The artist's own marks, painted with the seam brush (brush.odin):
 // edges that must be seams, faces where no seam may go.
@@ -86,11 +88,13 @@ Atlas_Cache :: struct {
 	key:   Chart_Key,
 	ozone: Uv_Charts, // Ozone mode: our own charts, flattened, before packing
 	has_ozone: bool,
+	layout: Pack_Layout, // the last packing (Ozone mode), for stable repacks
 }
 
 atlas_cache_destroy :: proc(c: ^Atlas_Cache) {
 	if c.atlas != nil do xatlasDestroy(c.atlas)
 	if c.has_ozone do uv_charts_destroy(&c.ozone)
+	pack_layout_destroy(&c.layout)
 	c^ = {}
 }
 
@@ -111,6 +115,7 @@ Unwrap_Result :: struct {
 	uv_area:      f32, // total area of all triangles in UV space (1 = the square)
 	ms:           f64,
 	repacked:     bool, // charts came from the cache; only packing ran
+	kept_charts:  int,  // charts that kept their place from the last layout (stable repack)
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts
 	slim_tutte:      int, // charts where SLIM had to start from Tutte (LSCM had flips)
@@ -152,14 +157,21 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 	sync.atomic_store(&unwrap_progress, 0)
 	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
+		// Only the painted seams changed: unchanged charts keep their place
+		// (a texture already painted for them still fits).
+		old := cache.key
+		stable := cache.has_ozone && old.marks != key.marks && old.quality == key.quality && old.mode == key.mode && old.hide == key.hide && old.up == key.up
 		if !cache.has_ozone || cache.key != key {
+			layout := cache.layout
+			cache.layout = {}
 			atlas_cache_destroy(cache)
+			cache.layout = layout
 			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), marks)
 			cache.has_ozone, cache.key = true, key
 		} else {
 			r.repacked = true
 		}
-		err = pack_uv_charts(m, cache.ozone, params, &r)
+		err = pack_uv_charts(m, cache.ozone, params, &r, &cache.layout, stable)
 		return
 	}
 	if cache.atlas == nil || cache.key != key {
@@ -315,6 +327,11 @@ measure :: proc(m: Mesh, r: ^Unwrap_Result) {
 		// measure; such slivers only give numerical noise.
 		if area3[t] <= 1e-6 * total3 / f32(max(n, 1)) do continue
 		p0, p1, p2 := m.positions[m.indices[3 * t]], m.positions[m.indices[3 * t + 1]], m.positions[m.indices[3 * t + 2]]
+		// Needles (more than 10,000 times longer than wide, e.g. crack
+		// fillers in CAD models): their width is far below a texel, so any
+		// "stretch" across it can't be seen; only float noise is measured.
+		longest := max(linalg.length(p1 - p0), linalg.length(p2 - p1), linalg.length(p0 - p2))
+		if 2 * area3[t] / longest < 1e-4 * longest do continue
 		q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
 		if area_uv[t] <= 1e-14 * total_uv {
 			// Collapsed in UV: the texture is infinitely stretched over it.

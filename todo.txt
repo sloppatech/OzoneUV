@@ -2,6 +2,8 @@ DONE
 - [done] support for *.fbx, *.blend, *.usd/*.usdz, *.dae (fbx and dae built in; blend and usd through Blender; export glb/gltf/fbx/obj)
 - [done] UI theme in complimentary blue but keep contrast high so is easy to use / view
 - [done] simple interface for additional file types (so that people can program their own filetypes into it) -> converters.ini next to ozone.exe
+- [done] own packer (docs/packing.md): one texel density for every chart, grid packing with
+  several strategies on all cores, "Upright" toggle, stable layout after painting seams
 
 OPEN (artist's list)
 - drag and drop textures onto individual surfaces / uv maps, should work both in 3D-Preview and 2D UV Map
@@ -14,19 +16,14 @@ OPEN (artist's list)
 - Remove the line bug (top left corner sunshine preview bug)
     (probably fixed: needle faces were left at UV 0,0; please check in the GUI)
 - brush should not cause unwrap to retrigger
-    (goes together with "stable layout" below)
+    (unchanged charts now keep their place after a stroke; the re-unwrap itself still runs)
 - if seems are already pre-existing within the mesh files, utilize those (make it a toggle)
 
 NEXT, IN THIS ORDER (from the research, 2026-11-28)
-1. Own packer (replaces the last part of xatlas)
-   - one texel density for every chart (fixes the uneven density on big models like the Datsun)
-   - grid packing: chart masks drawn with the padding added, largest first, several rotations,
-     coarse-to-fine grid to make the rotation search fast
-   - "Keep charts upright" toggle: the model's up axis points up in the UV map
-     (brick, wood grain, text, trim sheets); hard-surface charts only turn 0/180 degrees
-   - stable layout: when only some charts change (seam brush), the others stay where they were,
-     so a texture that is already painted still fits
+1. Packer, what is left
    - charts that share a seam are placed next to each other, in matching orientation
+   - long thin charts (bands, hoses) as long as the square limit everything else's scale:
+     split them, or let the artist allow them a lower density
 2. Smoother seams: distance fields by the heat method ("Geodesics in Heat") instead of
    edge-hopping shortest paths, so seams on organic models are cleaner and shorter
 3. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
@@ -42,3 +39,5 @@ SMALLER FIXES
 - cap single badly stretched slivers (worst triangle on the lion is still 10x or more)
 - weld cracked meshes on load (duplicate vertices make a closed sphere look open)
 - save seam-brush marks with the mesh
+- cutting is not fully deterministic on big models: the Lion gave 41 charts once and 40 the next
+  time (same file, same settings); find the order-dependent step (merge pass?)

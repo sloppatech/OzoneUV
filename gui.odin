@@ -388,6 +388,7 @@ poll_job :: proc(app: ^App) {
 	build_gpu(app)
 	before := app.has_original ? fmt.tprintf("   (file's own UVs: %s)", describe_uvs(app.original)) : ""
 	again := app.result.repacked ? "  (packed again, seams kept)" : ""
+	if app.result.kept_charts > 0 do again = fmt.tprintf("  (%d of %d charts kept their place)", app.result.kept_charts, app.result.chart_count)
 	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
 	if app.rerun || app.params != app.last_params || app.marks.version != app.last_marks do start_job(app)
 }
@@ -809,6 +810,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		app.params.quality = math.round(app.params.quality * 20) / 20
 		row_space(&r, 10)
 		row_check(&r, "Rotate", &app.params.rotate)
+		row_check(&r, "Upright", &app.params.upright, app.params.rotate)
 
 		// SEAMS: who places them, and how hard they are pushed out of sight.
 		r = row_start(12 + 2 * (ROW_H + 8), "SEAMS")
