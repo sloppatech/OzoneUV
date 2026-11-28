@@ -1,22 +1,25 @@
 package ozone
 
-// Amber-on-black look (old monochrome terminal) and a tiny auto-layout for
-// the toolbar. Contrast first: text is bright amber on black, the active
-// choice is inverted (black on amber), and disabled controls stay readable in
-// a dimmer amber instead of fading to grey.
+// Blue on near-black (the complement of tileit's amber) and a tiny auto-layout
+// for the toolbar. Contrast first, checked against WCAG: text is bright blue
+// on near-black (9.7:1), the active choice is inverted (black on blue,
+// 9.9:1), values and borders stay above 4.5:1, and disabled controls stay
+// readable (5:1) instead of fading to grey. Seams keep a warm orange, which
+// stands out against the blue interface.
 
 import "core:strings"
 import rl "vendor:raylib"
 
-// Palette.
-AMBER        :: rl.Color{255, 176, 0, 255}   // main text, active fill
-AMBER_BRIGHT :: rl.Color{255, 208, 110, 255} // hover text
-AMBER_MID    :: rl.Color{200, 130, 0, 255}   // borders, values
-AMBER_DIM    :: rl.Color{175, 115, 0, 255}   // disabled text, faint outlines (≈4.8:1 on black)
-AMBER_DARK   :: rl.Color{70, 46, 0, 255}     // disabled borders, faint lines
-PANEL        :: rl.Color{14, 10, 4, 255}     // control and pane background
-PANEL_HOVER  :: rl.Color{40, 27, 4, 255}
-BLACK        :: rl.Color{0, 0, 0, 255}
+// Palette (contrast on BLACK in brackets).
+ACCENT        :: rl.Color{100, 185, 255, 255} // main text, active fill (9.7:1)
+ACCENT_BRIGHT :: rl.Color{185, 225, 255, 255} // hover text (14.9:1)
+ACCENT_MID    :: rl.Color{70, 140, 220, 255}  // borders, values (5.9:1)
+ACCENT_DIM    :: rl.Color{95, 130, 180, 255}  // disabled text, faint outlines (5.2:1)
+ACCENT_DARK   :: rl.Color{28, 52, 88, 255}    // disabled borders, faint lines
+PANEL         :: rl.Color{7, 12, 22, 255}     // control and pane background
+PANEL_HOVER   :: rl.Color{18, 34, 60, 255}
+BLACK         :: rl.Color{2, 4, 10, 255}      // window background (near-black navy)
+SEAM          :: rl.Color{255, 150, 40, 255}  // seams and chart outlines (9.4:1)
 WHITE        :: rl.Color{255, 255, 255, 255}
 
 FONT_SIZE  :: 18
@@ -52,22 +55,22 @@ theme_apply :: proc() {
 
 	S :: proc(p: rl.GuiControlProperty, v: i32) { rl.GuiSetStyle(.DEFAULT, i32(p), v) }
 	D :: proc(p: rl.GuiDefaultProperty, v: i32) { rl.GuiSetStyle(.DEFAULT, i32(p), v) }
-	S(.BORDER_COLOR_NORMAL, col(AMBER_MID))
+	S(.BORDER_COLOR_NORMAL, col(ACCENT_MID))
 	S(.BASE_COLOR_NORMAL, col(PANEL))
-	S(.TEXT_COLOR_NORMAL, col(AMBER))
-	S(.BORDER_COLOR_FOCUSED, col(AMBER_BRIGHT))
+	S(.TEXT_COLOR_NORMAL, col(ACCENT))
+	S(.BORDER_COLOR_FOCUSED, col(ACCENT_BRIGHT))
 	S(.BASE_COLOR_FOCUSED, col(PANEL_HOVER))
-	S(.TEXT_COLOR_FOCUSED, col(AMBER_BRIGHT))
-	S(.BORDER_COLOR_PRESSED, col(AMBER))
-	S(.BASE_COLOR_PRESSED, col(AMBER))
+	S(.TEXT_COLOR_FOCUSED, col(ACCENT_BRIGHT))
+	S(.BORDER_COLOR_PRESSED, col(ACCENT))
+	S(.BASE_COLOR_PRESSED, col(ACCENT))
 	S(.TEXT_COLOR_PRESSED, col(BLACK))
-	S(.BORDER_COLOR_DISABLED, col(AMBER_DARK))
+	S(.BORDER_COLOR_DISABLED, col(ACCENT_DARK))
 	S(.BASE_COLOR_DISABLED, col(BLACK))
-	S(.TEXT_COLOR_DISABLED, col(AMBER_DIM))
+	S(.TEXT_COLOR_DISABLED, col(ACCENT_DIM))
 	S(.BORDER_WIDTH, 1)
 	D(.TEXT_SIZE, FONT_SIZE)
 	D(.TEXT_SPACING, 0)
-	D(.LINE_COLOR, col(AMBER_MID))
+	D(.LINE_COLOR, col(ACCENT_MID))
 	D(.BACKGROUND_COLOR, col(BLACK))
 	// Slider: a solid amber bar on black reads better than a thin handle.
 	rl.GuiSetStyle(.SLIDER, i32(rl.GuiSliderProperty.SLIDER_WIDTH), 12)
@@ -86,11 +89,11 @@ text_width :: proc(text: string, size: f32 = FONT_SIZE) -> f32 {
 	return rl.MeasureTextEx(ui_font, strings.clone_to_cstring(text, context.temp_allocator), size, 0).x
 }
 
-draw_text :: proc(text: string, x, y: f32, size: f32 = FONT_SIZE, color := AMBER) {
+draw_text :: proc(text: string, x, y: f32, size: f32 = FONT_SIZE, color := ACCENT) {
 	rl.DrawTextEx(ui_font, strings.clone_to_cstring(text, context.temp_allocator), {x, y}, size, 0, color)
 }
 
-draw_text_centred :: proc(text: string, cx, cy: f32, size: f32 = FONT_SIZE, color := AMBER) {
+draw_text_centred :: proc(text: string, cx, cy: f32, size: f32 = FONT_SIZE, color := ACCENT) {
 	w := text_width(text, size)
 	draw_text(text, cx - w / 2, cy - size / 2, size, color)
 }
@@ -106,7 +109,7 @@ Row :: struct {
 GAP :: f32(10)
 
 row_start :: proc(y: f32, tag: string) -> Row {
-	draw_text(tag, 14, y + (ROW_H - 15) / 2, 15, AMBER_MID)
+	draw_text(tag, 14, y + (ROW_H - 15) / 2, 15, ACCENT_MID)
 	return {x = 74, y = y}
 }
 
@@ -146,14 +149,14 @@ row_check :: proc(r: ^Row, label: string, value: ^bool, enabled := true) {
 // Label on the left, bar, value on the right.
 row_slider :: proc(r: ^Row, label, value_text: string, value: ^f32, lo, hi: f32, bar_w: f32 = 150, enabled := true) {
 	lw := text_width(label)
-	draw_text(label, r.x, r.y + (ROW_H - FONT_SIZE) / 2, FONT_SIZE, enabled ? AMBER : AMBER_DIM)
+	draw_text(label, r.x, r.y + (ROW_H - FONT_SIZE) / 2, FONT_SIZE, enabled ? ACCENT : ACCENT_DIM)
 	x := r.x + lw + 10
 	if !enabled do rl.GuiDisable()
 	before := value^
 	rl.GuiSliderBar({x, r.y + 7, bar_w, ROW_H - 14}, nil, nil, value, lo, hi) // filled bar: reads better than a handle
 	rl.GuiEnable()
 	if !enabled do value^ = before
-	draw_text(value_text, x + bar_w + 8, r.y + (ROW_H - FONT_SIZE) / 2, FONT_SIZE, enabled ? AMBER_BRIGHT : AMBER_DIM)
+	draw_text(value_text, x + bar_w + 8, r.y + (ROW_H - FONT_SIZE) / 2, FONT_SIZE, enabled ? ACCENT_BRIGHT : ACCENT_DIM)
 	r.x = x + bar_w + 8 + max(text_width(value_text), text_width("0.00")) + GAP + 8
 }
 
@@ -161,7 +164,7 @@ row_slider :: proc(r: ^Row, label, value_text: string, value: ^f32, lo, hi: f32,
 // finish. The value only counts once editing ends; returns true then, so the
 // caller can apply it without re-running on every keystroke.
 row_value :: proc(r: ^Row, label: string, value: ^i32, lo, hi: i32, editing: ^bool, w: f32 = 120, enabled := true) -> (committed: bool) {
-	draw_text(label, r.x, r.y + (ROW_H - FONT_SIZE) / 2, FONT_SIZE, enabled ? AMBER : AMBER_DIM)
+	draw_text(label, r.x, r.y + (ROW_H - FONT_SIZE) / 2, FONT_SIZE, enabled ? ACCENT : ACCENT_DIM)
 	x := r.x + text_width(label) + 10
 	if !enabled {
 		rl.GuiDisable()
@@ -176,7 +179,7 @@ row_value :: proc(r: ^Row, label: string, value: ^i32, lo, hi: i32, editing: ^bo
 	return
 }
 
-row_label :: proc(r: ^Row, text: string, color := AMBER_MID) {
+row_label :: proc(r: ^Row, text: string, color := ACCENT_MID) {
 	draw_text(text, r.x, r.y + (ROW_H - FONT_SIZE) / 2, FONT_SIZE, color)
 	r.x += text_width(text) + GAP
 }

@@ -498,7 +498,7 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 		for s in app.seam_lines {
 			a := s[0] + (eye - s[0]) * 0.004
 			b := s[1] + (eye - s[1]) * 0.004
-			rl.DrawLine3D(a, b, AMBER)
+			rl.DrawLine3D(a, b, SEAM)
 		}
 	}
 	// Painted seams (magenta) and the brush cursor.
@@ -556,17 +556,17 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 	rl.DrawTriangle3D({0, 0, -1}, {1, 1, -1}, {0, 1, -1}, BLACK)
 	for i in 1 ..< 8 {
 		f := f32(i) / 8
-		rl.DrawLine3D({f, 0, -0.5}, {f, 1, -0.5}, AMBER_DARK)
-		rl.DrawLine3D({0, f, -0.5}, {1, f, -0.5}, AMBER_DARK)
+		rl.DrawLine3D({f, 0, -0.5}, {f, 1, -0.5}, ACCENT_DARK)
+		rl.DrawLine3D({0, f, -0.5}, {1, f, -0.5}, ACCENT_DARK)
 	}
 	rlgl.DrawRenderBatchActive() // the square is batched; DrawMesh is not, so flush first
 	_, has_uv := displayed(app)
 	if has_uv {
 		draw_mesh_with(app, app.gpu_uv, {0, 0, 1}, 1, app.wire)
-		for e in app.outline do rl.DrawLine3D({e[0].x, e[0].y, 0.5}, {e[1].x, e[1].y, 0.5}, AMBER)
+		for e in app.outline do rl.DrawLine3D({e[0].x, e[0].y, 0.5}, {e[1].x, e[1].y, 0.5}, SEAM)
 	}
 	sq := [5][3]f32{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {0, 0, 1}}
-	for i in 0 ..< 4 do rl.DrawLine3D(sq[i], sq[i + 1], AMBER_MID)
+	for i in 0 ..< 4 do rl.DrawLine3D(sq[i], sq[i + 1], ACCENT_MID)
 	end_view()
 }
 
@@ -785,12 +785,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 		if app.has_mesh {
 			row_space(&r, 24)
-			row_label(&r, filepath.base(app.mesh_path), AMBER_MID)
+			row_label(&r, filepath.base(app.mesh_path), ACCENT_MID)
 		}
 
 		// UNWRAP
 		r = row_start(12 + (ROW_H + 8), "UNWRAP")
-		row_label(&r, "Size", AMBER)
+		row_label(&r, "Size", ACCENT)
 		{
 			sel: i32 = 2
 			for v, i in RESOLUTIONS do if v == app.params.resolution do sel = i32(i)
@@ -805,7 +805,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 		row_slider(&r, "Fewer seams", "", &app.params.quality, 0, 1, 160)
 		r.x -= text_width("0.00") + GAP + 8 // the slider's own value slot is unused
-		row_label(&r, "Less stretch", AMBER)
+		row_label(&r, "Less stretch", ACCENT)
 		app.params.quality = math.round(app.params.quality * 20) / 20
 		row_space(&r, 10)
 		row_check(&r, "Rotate", &app.params.rotate)
@@ -821,7 +821,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		ozone := app.params.mode == .Ozone
 		row_slider(&r, "Hide seams", fmt.tprintf("%.2f", app.params.hide), &app.params.hide, 0, 1, 110, ozone)
 		app.params.hide = math.round(app.params.hide * 20) / 20
-		row_label(&r, "Up", AMBER)
+		row_label(&r, "Up", ACCENT)
 		{
 			u := i32(app.params.up)
 			if row_choice(&r, UP_NAMES, &u) {
@@ -830,7 +830,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			}
 		}
 		row_space(&r, 10)
-		row_label(&r, "Flatten", ozone ? AMBER_DIM : AMBER)
+		row_label(&r, "Flatten", ozone ? ACCENT_DIM : ACCENT)
 		{
 			fl := i32(app.params.flatten)
 			// Ozone cutting always flattens with SLIM.
@@ -849,46 +849,46 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		row_check(&r, "Wireframe", &app.wire)
 		row_check(&r, "Seams", &app.show_seams)
 		row_space(&r, 6)
-		row_label(&r, "Brush", AMBER)
+		row_label(&r, "Brush", ACCENT)
 		{
 			bm := i32(app.brush.mode)
 			row_choice(&r, BRUSH_NAMES, &bm, app.has_mesh)
 			app.brush.mode = Brush_Mode(bm)
 		}
-		if app.view == .Texture && !app.has_user_tex do row_label(&r, "drop a texture (e.g. a tileit result)", AMBER_DIM)
-		if app.view == .Stretch do row_label(&r, "blue = squashed  white = even  red = stretched", AMBER_MID)
-		if app.view == .Hidden do row_label(&r, "dark = hidden (occluded or facing down): seams are cheap there", AMBER_MID)
-		rl.DrawRectangleRec({12, bar - 8, sw - 24, 1}, AMBER_DARK)
+		if app.view == .Texture && !app.has_user_tex do row_label(&r, "drop a texture (e.g. a tileit result)", ACCENT_DIM)
+		if app.view == .Stretch do row_label(&r, "blue = squashed  white = even  red = stretched", ACCENT_MID)
+		if app.view == .Hidden do row_label(&r, "dark = hidden (occluded or facing down): seams are cheap there", ACCENT_MID)
+		rl.DrawRectangleRec({12, bar - 8, sw - 24, 1}, ACCENT_DARK)
 
 		// Views
 		draw_view_3d(&app, area3)
 		draw_view_uv(&app, area_uv)
-		rl.DrawRectangleLinesEx(area3, 1, AMBER_DARK)
-		rl.DrawRectangleLinesEx(area_uv, 1, AMBER_DARK)
-		draw_text("MODEL", area3.x + 10, area3.y + 8, 15, AMBER_MID)
+		rl.DrawRectangleLinesEx(area3, 1, ACCENT_DARK)
+		rl.DrawRectangleLinesEx(area_uv, 1, ACCENT_DARK)
+		draw_text("MODEL", area3.x + 10, area3.y + 8, 15, ACCENT_MID)
 		uv_title := app.has_result ? "UV" : app.has_original ? "UV  (the file's own)" : "UV"
-		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, 15, AMBER_MID)
+		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, 15, ACCENT_MID)
 		if !app.has_mesh {
-			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, AMBER_MID)
+			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
 		} else {
 			hint := brushing ? "drag: paint   right-drag: orbit   [ ]: size   Ctrl+Z: undo   Esc: brush off" : "drag: orbit   right-drag: pan   wheel: zoom   F: reset   S/P/E: brush"
-			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, 15, AMBER_DIM)
-			draw_text("drag: pan   wheel: zoom   C: next view   W: wireframe", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, AMBER_DIM)
+			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, 15, ACCENT_DIM)
+			draw_text("drag: pan   wheel: zoom   C: next view   W: wireframe", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, ACCENT_DIM)
 		}
 		if app.job != nil {
 			rl.DrawRectangleRec(area_uv, {0, 0, 0, 190})
 			cx, cy := area_uv.x + area_uv.width / 2, area_uv.y + area_uv.height / 2
-			draw_text_centred("Unwrapping...", cx, cy - 30, 24, AMBER)
+			draw_text_centred("Unwrapping...", cx, cy - 30, 24, ACCENT)
 			p := sync.atomic_load(&unwrap_progress)
 			bw: f32 = 320
-			rl.DrawRectangleLinesEx({cx - bw / 2, cy, bw, 18}, 1, AMBER_MID)
-			rl.DrawRectangleRec({cx - bw / 2 + 3, cy + 3, (bw - 6) * clamp(p, 0, 1), 12}, AMBER)
+			rl.DrawRectangleLinesEx({cx - bw / 2, cy, bw, 18}, 1, ACCENT_MID)
+			rl.DrawRectangleRec({cx - bw / 2 + 3, cy + 3, (bw - 6) * clamp(p, 0, 1), 12}, ACCENT)
 		}
 
 		// Status bar
 		rl.DrawRectangleRec({0, sh - foot, sw, foot}, PANEL)
-		rl.DrawRectangleRec({0, sh - foot, sw, 1}, AMBER_DARK)
-		draw_text(app.status, 14, sh - foot + (foot - FONT_SIZE) / 2, FONT_SIZE, AMBER)
+		rl.DrawRectangleRec({0, sh - foot, sw, 1}, ACCENT_DARK)
+		draw_text(app.status, 14, sh - foot + (foot - FONT_SIZE) / 2, FONT_SIZE, ACCENT)
 		if shot != nil {
 			rlgl.DrawRenderBatchActive()
 			rl.TakeScreenshot(shot)
