@@ -96,8 +96,43 @@ are the same: Ozone seams at Quality 0.4, at 2048 with 4 texels of padding.
 - xatlas's packer (`--pack xatlas`) now reports "packed" the same way, as
   triangle area over the square.
 
+## Cuts to pack tighter (Box Cutter), added 2026-11-29
+
+`boxcut.odin`, after Limper, Vining & Sheffer, *Box Cutter*, SIGGRAPH 2018.
+
+- **What a cut does:** it only splits a chart. Every triangle keeps its UVs,
+  so distortion is exactly the same.
+- **Where cuts come from:** each round finds the largest empty boxes in the
+  packed square and inside each chart's own box. The sides of those boxes are
+  cut lines, moved within 5% to where the cut is cheapest (creases, hidden
+  places).
+- **Choosing a cut:** the candidates are packed, and the best one by
+  fill × (seam cost ratio)^−0.2 is kept.
+- **Long charts** (our addition): a chart longer than half the square gets a
+  cut across its middle.
+- **Round objects:** only that one mirrored cut.
+- **Settings:** Off / Few (default, +30% seam cost at most) / More (+50%).
+  Not run above 600 charts.
+- **Final check:** the result is packed in full with and without the cuts,
+  and the cuts are kept only if they still win.
+
+Every decision and how to undo it: `docs/decisions.md`.
+
+| Model | Charts | Packed, no cuts | **With cuts (Few)** | Extra time |
+|---|---|---|---|---|
+| Luger | 245 → 255 | 28% | **82%** | +14 s |
+| Kompass | 37 → 43 | 30% | **72%** | +4.5 s |
+| Lion | 40 → 48 (seams +5%) | 69% | **73%** | +26 s |
+| Spyglass, Hammer, Teapot, Monster, Laterne, Furry dog | same | same | same | +1 to +8 s |
+| Poulpe, Reloj (over 600 charts) | not run | | | |
+
+Test (`--selftest`): a long strip next to a square goes from 6% to 85%
+packed, with identical distortion.
+
 ## Next
 
 - Place charts that share a seam next to each other, in matching orientation.
-- Long thin charts: split them, or let the artist give them a lower density.
+- Speed of the cuts: each candidate is a full coarse pack (most of the Lion's
+  26 s). The paper's hierarchical buffers or packing only the changed charts
+  would help.
 - Diosa: confirm fewer strategies at full size when every full pack is slow.

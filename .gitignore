@@ -4,3 +4,4 @@ release/
 out/
 *.obj.bak
 test_assets/
+*.pdf

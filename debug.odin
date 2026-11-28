@@ -110,3 +110,27 @@ debug_edges :: proc(m: Mesh, r: Unwrap_Result) {
 	if has_normals do fmt.printfln("  hard edges in the file (split normals): length %.4g (%.1f%% of all), %.1f%% of it on seams", hard_len, 100 * hard_len / max(all_len, 1e-30), 100 * hard_seam / max(hard_len, 1e-30))
 	else do fmt.println("  the file has no normals: no hard edges to read")
 }
+
+// Charts that are mirrored in UV (their triangles wound the other way than
+// on the model: textures and text would read mirrored there).
+debug_mirrored :: proc(m: Mesh, r: Unwrap_Result) {
+	area := make([]f64, r.chart_count + 1); defer delete(area)
+	neg := make([]f64, r.chart_count + 1); defer delete(neg)
+	for t in 0 ..< triangle_count(m) {
+		ch := r.face_chart[t]
+		if ch < 0 || int(ch) >= r.chart_count do continue
+		q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+		s := f64(linalg.cross(q1 - q0, q2 - q0)) / 2
+		area[ch] += abs(s)
+		if s < 0 do neg[ch] += -s
+	}
+	mirrored, total := 0, 0
+	m_area, t_area: f64
+	for ch in 0 ..< r.chart_count {
+		if area[ch] <= 0 do continue
+		total += 1
+		t_area += area[ch]
+		if neg[ch] > area[ch] / 2 { mirrored += 1; m_area += area[ch] }
+	}
+	fmt.printfln("mirrored charts: %d of %d (%.1f%% of the UV area)", mirrored, total, 100 * m_area / max(t_area, 1e-30))
+}

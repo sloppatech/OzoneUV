@@ -676,3 +676,35 @@ packer_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 			"stable layout: after painting a seam on the top face, %d charts kept their place, %d corners elsewhere moved", r2.kept_charts, moved)
 	}
 }
+
+// Box Cutter: a long strip next to a small square. With cuts the strip is
+// split and the packing improves; every triangle keeps its shape (the same
+// distortion), and nothing leaves the square.
+boxcut_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("cuts to pack tighter (Box Cutter)")
+	b: Builder
+	defer delete(b.index)
+	quad :: proc(b: ^Builder, x0, y0, x1, y1: f32) {
+		p00, p10, p11, p01 := [3]f32{x0, y0, 0}, [3]f32{x1, y0, 0}, [3]f32{x1, y1, 0}, [3]f32{x0, y1, 0}
+		for p in ([6][3]f32{p00, p10, p11, p00, p11, p01}) do append(&b.mesh.indices, builder_add(b, p))
+	}
+	for i in 0 ..< 40 do for j in 0 ..< 2 do quad(&b, f32(i) * 0.5, f32(j) * 0.25, f32(i + 1) * 0.5, f32(j + 1) * 0.25) // 20 x 0.5 strip
+	for i in 0 ..< 4 do for j in 0 ..< 4 do quad(&b, 30 + f32(i), f32(j), 31 + f32(i), f32(j + 1))           // 4 x 4 square
+	m := b.mesh
+	defer mesh_destroy(&m)
+	for t in 0 ..< triangle_count(m) { n := face_normal(m, t); for _ in 0 ..< 3 do append(&m.normals, n) }
+	p := DEFAULT_UNWRAP
+	p.mode, p.resolution = .Ozone, 512
+	p.pack_cuts = .Off
+	r0, e0 := unwrap(m, p)
+	defer unwrap_result_destroy(&r0)
+	p.pack_cuts = .Few
+	r1, e1 := unwrap(m, p)
+	defer unwrap_result_destroy(&r1)
+	inside := true
+	for uv in r1.uvs do if uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1 do inside = false
+	check(failures, e0 == "" && e1 == "" && r1.pack_cuts > 0 && r1.utilization > 1.3 * r0.utilization && inside,
+		"strip: %d cut(s), packed %.0f%% -> %.0f%%, charts %d -> %d, inside 0..1 %v", r1.pack_cuts, r0.utilization * 100, r1.utilization * 100, r0.chart_count, r1.chart_count, inside)
+	check(failures, abs(r1.stretch_l2 - r0.stretch_l2) < 1e-4 && abs(r1.stretch_max - r0.stretch_max) < 1e-3,
+		"same distortion after cutting: stretch %.5f vs %.5f, worst %.4f vs %.4f", r0.stretch_l2, r1.stretch_l2, r0.stretch_max, r1.stretch_max)
+}

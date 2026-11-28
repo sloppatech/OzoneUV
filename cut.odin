@@ -953,6 +953,12 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 		piece_mesh_destroy(&pc.pm)
 	}
 	delete(sh.pieces)
+	// For cuts made later to pack tighter (boxcut.odin): what a seam costs on
+	// each edge, and the faces of round objects, which keep their one seam.
+	charts.edge_cost = make([]f32, 3 * nf)
+	for c in 0 ..< 3 * nf do charts.edge_cost[c] = cu.topo.length[c] * cu.topo.cost[c]
+	charts.no_cut = make([]bool, nf)
+	for f in 0 ..< nf do charts.no_cut[f] = cu.round[cu.root_of[f]]
 	return
 }
 

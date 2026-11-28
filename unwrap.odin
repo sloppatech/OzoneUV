@@ -33,6 +33,7 @@ Unwrap_Params :: struct {
 	up:         Up_Axis, // which way is up (for "hidden" undersides, and the view)
 	packer:     Packer,  // who packs the charts (Ozone mode)
 	upright:    bool,    // turn charts so the model's up points up in the UV map
+	pack_cuts:  Pack_Cuts, // cut charts that hold the packing back (boxcut.odin)
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -48,7 +49,7 @@ Flatten :: enum i32 {
 }
 FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
-DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false}
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few}
 
 // The artist's own marks, painted with the seam brush (brush.odin):
 // edges that must be seams, faces where no seam may go.
@@ -116,6 +117,7 @@ Unwrap_Result :: struct {
 	ms:           f64,
 	repacked:     bool, // charts came from the cache; only packing ran
 	kept_charts:  int,  // charts that kept their place from the last layout (stable repack)
+	pack_cuts:    int,  // cuts made to pack tighter (boxcut.odin)
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts
 	slim_tutte:      int, // charts where SLIM had to start from Tutte (LSCM had flips)

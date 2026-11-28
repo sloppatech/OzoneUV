@@ -31,6 +31,9 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
   --no-rotate      keep charts unrotated when packing
   --upright        turn charts so the model's up points up in the UV map
                    (bricks, wood grain, text); flat-lying charts turn freely
+  --pack-cuts C    off, few (default) or more: cut charts that hold the
+                   packing back (Box Cutter); seams grow by at most 30%
+                   (few) or 50% (more)
   --pack P         ozone (default: own packer, one texel density for all
                    charts) or xatlas (xatlas's packer, for comparison)
   --seams M        seam search: standard (xatlas as published), fast (xatlas,
@@ -87,6 +90,15 @@ cli :: proc(args: []string) -> int {
 			params.quality = q
 		case "--no-rotate": params.rotate = false
 		case "--upright":   params.upright = true
+		case "--pack-cuts":
+			switch next(args, &i) {
+			case "off":  params.pack_cuts = .Off
+			case "few":  params.pack_cuts = .Few
+			case "more": params.pack_cuts = .More
+			case:
+				fmt.eprintln("--pack-cuts takes off, few or more")
+				return 2
+			}
 		case "--pack":
 			switch next(args, &i) {
 			case "ozone":  params.packer = .Ozone
@@ -152,6 +164,7 @@ cli :: proc(args: []string) -> int {
 	fmt.println(describe_result(r))
 	if os.get_env("OZONE_WORST", context.temp_allocator) != "" do debug_worst_faces(m, r)
 	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" do debug_edges(m, r)
+	if os.get_env("OZONE_MIRROR", context.temp_allocator) != "" do debug_mirrored(m, r)
 	if os.get_env("OZONE_SCALES", context.temp_allocator) != "" do debug_chart_scales(m, r)
 	{
 		// How visible the seams are: their length-weighted visibility (1 = all
@@ -260,6 +273,7 @@ selftest :: proc() -> int {
 		defer atlas_cache_destroy(&cache)
 		p := DEFAULT_UNWRAP
 		p.mode = .Standard
+		p.pack_cuts = .Off // cuts made to pack tighter depend on the size; they have their own test
 		t0 := time.tick_now()
 		r1, _ := unwrap_cached(&cache, m, p)
 		full := time.duration_milliseconds(time.tick_since(t0))
@@ -284,6 +298,7 @@ selftest :: proc() -> int {
 	slim_selftest(check, &failures)
 	cut_selftest(check, &failures)
 	packer_selftest(check, &failures)
+	boxcut_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

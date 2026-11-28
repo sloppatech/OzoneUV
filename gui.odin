@@ -389,6 +389,7 @@ poll_job :: proc(app: ^App) {
 	before := app.has_original ? fmt.tprintf("   (file's own UVs: %s)", describe_uvs(app.original)) : ""
 	again := app.result.repacked ? "  (packed again, seams kept)" : ""
 	if app.result.kept_charts > 0 do again = fmt.tprintf("  (%d of %d charts kept their place)", app.result.kept_charts, app.result.chart_count)
+	if app.result.pack_cuts > 0 do again = fmt.tprintf("%s  (%d cuts to pack tighter)", again, app.result.pack_cuts)
 	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
 	if app.rerun || app.params != app.last_params || app.marks.version != app.last_marks do start_job(app)
 }
@@ -811,6 +812,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		row_space(&r, 10)
 		row_check(&r, "Rotate", &app.params.rotate)
 		row_check(&r, "Upright", &app.params.upright, app.params.rotate)
+		row_label(&r, "Cuts", app.params.mode == .Ozone ? ACCENT : ACCENT_DIM)
+		{
+			pc := i32(app.params.pack_cuts)
+			row_choice(&r, PACK_CUT_NAMES, &pc, app.params.mode == .Ozone)
+			app.params.pack_cuts = Pack_Cuts(pc)
+		}
 
 		// SEAMS: who places them, and how hard they are pushed out of sight.
 		r = row_start(12 + 2 * (ROW_H + 8), "SEAMS")

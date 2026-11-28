@@ -47,6 +47,7 @@ or use **Open…**:
 | Fewer seams ↔ Less stretch | How much distortion a piece may keep before it is split: fewer, larger charts or more, flatter ones |
 | Rotate | Let the packer rotate charts to fit tighter |
 | Upright | Turn charts so the model's up points up in the UV map (bricks, wood grain, text). Flat-lying charts (tops, floors) still turn freely. Costs some packing density |
+| Cuts: Off / Few / More | Cut charts that hold the packing back (after Box Cutter, SIGGRAPH 2018): long bands and charts that leave big empty spaces. Every triangle keeps its UVs, so distortion stays the same. Seam cost grows by at most 30% (Few, the default) or 50% (More). Round objects get at most one cut, mirroring their seam |
 | Hide seams (0..1) | Pulls Ozone's seams into occluded and downward-facing places (ambient occlusion + facing). Default 0.6 |
 | Up: Y / Z | Which axis points up: for "facing down", and to stand Z-up files upright in the view |
 | Seam search: xatlas / xatlas fast / Ozone | Who places the seams. **Ozone** (default): ozone's own cutting, few seams in creases, round objects one seam or two mirrored halves (`docs/cutting.md`). xatlas: many small charts; "fast" is our quicker patch of it |
@@ -81,6 +82,7 @@ ozone IN OUT [options]        unwrap IN (.obj .gltf .glb .fbx .dae, or via a con
   --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
   --no-rotate      keep charts unrotated when packing
   --upright        turn charts so the model's up points up in the UV map
+  --pack-cuts C    off | few (default) | more: cut charts to pack tighter
   --pack P         ozone (default) | xatlas
   --layout PNG     also write the UV layout as an image
   --seams M        ozone (default) | standard | fast
@@ -102,9 +104,8 @@ ozone --make-test OUT.obj [cube|sphere] [N]
   back yet. FBX export reads back correctly in ufbx; check it in your DCC.
 - **Converters:** a .blend or USD file is converted by Blender, which takes a
   few seconds and blocks the window meanwhile.
-- **Long thin charts** (a band around a lid, a hose) can be as long as the
-  square is wide; at one texel density for all charts they then limit the
-  scale of everything else. Splitting such charts is a later step.
+- **Cuts to pack tighter** run only up to 600 charts and take a few
+  seconds on small models (each candidate cut is packed to judge it).
 - **Materials:** OBJ materials are not written back. The mesh is welded by
   position, so the original vertex order is not kept.
 - **glTF:** Draco and meshopt compression are not supported.

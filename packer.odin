@@ -511,83 +511,37 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 // `layout` (may be nil) receives the layout; with `stable`, the charts it
 // already holds keep their place.
 pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result, layout: ^Pack_Layout, stable: bool) -> string {
-	res := i32(max(params.resolution, 16))
-	pad := i32(clamp(params.padding, 0, 64))
+	// Charts that hold the scale down are cut first (boxcut.odin). Not on a
+	// stable repack: that keeps the charts as they were.
+	if params.pack_cuts != .Off && !stable {
+		refined, n_cuts, seam_ratio := box_cut(m, c, params)
+		if n_cuts > 0 {
+			defer uv_charts_destroy(&refined)
+			// The cuts were chosen with the quick estimate. Pack both versions
+			// with the full search and keep the cuts only if they still win on
+			// the same score (fill x seam ratio^-0.2).
+			plain := params
+			plain.pack_cuts = .Off
+			uncut: Unwrap_Result
+			err0 := pack_ozone(m, c, plain, &uncut, nil, false)
+			err1 := pack_ozone(m, refined, plain, r, layout, false)
+			if err1 == "" && (err0 != "" || f64(r.utilization) * math.pow(seam_ratio, -0.2) > f64(uncut.utilization)) {
+				unwrap_result_destroy(&uncut)
+				r.pack_cuts = n_cuts
+				return ""
+			}
+			unwrap_result_destroy(&uncut)
+			if os.get_env("OZONE_TRACE", context.temp_allocator) != "" do fmt.printfln("box cut: the full packing without the cuts is as good; cuts dropped")
+			unwrap_result_destroy(r)
+			return pack_ozone(m, c, plain, r, layout, false)
+		}
+	}
+	p := prepare_charts(m, c, params)
+	res, pad, infos, orders, total_area := p.res, p.pad, p.infos, p.orders, p.total_area
 	n := c.chart_count
 	nf := len(c.face_chart)
 
-	// Faces and vertices per chart.
-	face_count := make([]i32, n + 1, context.temp_allocator)
-	for ch in c.face_chart do if ch >= 0 && int(ch) < n do face_count[ch + 1] += 1
-	for i in 1 ..= n do face_count[i] += face_count[i - 1]
-	faces := make([]i32, nf, context.temp_allocator)
-	fill := make([]i32, n, context.temp_allocator)
-	for ch, f in c.face_chart do if ch >= 0 && int(ch) < n {
-		faces[face_count[ch] + fill[ch]] = i32(f)
-		fill[ch] += 1
-	}
-	chart_of_vertex := make([]i32, len(c.uvs), context.temp_allocator)
-	for &v in chart_of_vertex do v = -1
-	for ch, f in c.face_chart do if ch >= 0 && int(ch) < n do for k in 0 ..< 3 do chart_of_vertex[c.uv_index[3 * f + k]] = ch
-	vert_count := make([]i32, n + 1, context.temp_allocator)
-	for ch in chart_of_vertex do if ch >= 0 do vert_count[ch + 1] += 1
-	for i in 1 ..= n do vert_count[i] += vert_count[i - 1]
-	verts := make([]u32, len(c.uvs), context.temp_allocator)
-	for &x in fill do x = 0
-	for ch, v in chart_of_vertex do if ch >= 0 {
-		verts[vert_count[ch] + fill[ch]] = u32(v)
-		fill[ch] += 1
-	}
 
-	up := up_vector(params.up)
-	infos := make([]Chart_Info, n, context.temp_allocator)
-	total_area: f64
-	for ch in 0 ..< n {
-		info := &infos[ch]
-		info.faces = faces[face_count[ch]:face_count[ch + 1]]
-		info.verts = verts[vert_count[ch]:vert_count[ch + 1]]
-		info.key = chart_key(c, info.faces)
-		for f in info.faces {
-			q0, q1, q2 := c.uvs[c.uv_index[3 * int(f)]], c.uvs[c.uv_index[3 * int(f) + 1]], c.uvs[c.uv_index[3 * int(f) + 2]]
-			a := abs(f64(linalg.cross(q1 - q0, q2 - q0))) / 2
-			if finite(a) do info.area += a
-		}
-		total_area += info.area
-		base, box, side := min_box_angle(c, info.verts)
-		info.order, info.side = box, side
-		if !params.rotate {
-			info.angles[0], info.n_angles = 0, 1
-			continue
-		}
-		if params.upright {
-			dir, clarity := chart_up(m, c, info.faces, up)
-			if clarity > 0.5 {
-				// Turn dir to +V: rotate by (pi/2 - angle of dir).
-				info.angles[0], info.n_angles = math.PI / 2 - math.atan2(dir.y, dir.x), 1
-				continue
-			}
-		}
-		for k in 0 ..< 4 do info.angles[k] = base + f64(k) * math.PI / 2
-		info.n_angles = 4
-	}
-
-	// Sort orders to try, biggest first by different measures; chart index
-	// breaks ties (same order every run).
-	Keyed :: struct { key: f64, id: int }
-	make_order :: proc(infos: []Chart_Info, which: int) -> []int {
-		keyed := make([]Keyed, len(infos), context.temp_allocator)
-		for info, i in infos {
-			k := info.order
-			if which == 1 do k = info.side
-			if which == 2 do k = info.area
-			keyed[i] = {k, i}
-		}
-		slice.sort_by(keyed, proc(a, b: Keyed) -> bool { return a.key > b.key || (a.key == b.key && a.id < b.id) })
-		order := make([]int, len(infos), context.temp_allocator)
-		for k, i in keyed do order[i] = k.id
-		return order
-	}
-	orders := [3][]int{make_order(infos, 0), make_order(infos, 1), make_order(infos, 2)}
 
 	new_attempt :: proc(n: int) -> Attempt {
 		return {placed = make([]Placed_Chart, n), shapes_lo = make([][2]f64, n)}
@@ -829,4 +783,171 @@ next_random :: proc(state: ^u64) -> u64 {
 	x ~= x >> 12; x ~= x << 25; x ~= x >> 27
 	state^ = x
 	return x * 0x2545f4914f6cdd1d
+}
+
+@(private = "file")
+Prepared :: struct {
+	res, pad:   i32,
+	infos:      []Chart_Info,
+	orders:     [3][]int,
+	total_area: f64,
+}
+
+// Per chart: its faces and vertices, area, smallest bounding box and the
+// orientations to try; and the sort orders. Temp-allocated.
+@(private = "file")
+prepare_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> Prepared {
+	res := i32(max(params.resolution, 16))
+	pad := i32(clamp(params.padding, 0, 64))
+	n := c.chart_count
+	nf := len(c.face_chart)
+
+	// Faces and vertices per chart.
+	face_count := make([]i32, n + 1, context.temp_allocator)
+	for ch in c.face_chart do if ch >= 0 && int(ch) < n do face_count[ch + 1] += 1
+	for i in 1 ..= n do face_count[i] += face_count[i - 1]
+	faces := make([]i32, nf, context.temp_allocator)
+	fill := make([]i32, n, context.temp_allocator)
+	for ch, f in c.face_chart do if ch >= 0 && int(ch) < n {
+		faces[face_count[ch] + fill[ch]] = i32(f)
+		fill[ch] += 1
+	}
+	chart_of_vertex := make([]i32, len(c.uvs), context.temp_allocator)
+	for &v in chart_of_vertex do v = -1
+	for ch, f in c.face_chart do if ch >= 0 && int(ch) < n do for k in 0 ..< 3 do chart_of_vertex[c.uv_index[3 * f + k]] = ch
+	vert_count := make([]i32, n + 1, context.temp_allocator)
+	for ch in chart_of_vertex do if ch >= 0 do vert_count[ch + 1] += 1
+	for i in 1 ..= n do vert_count[i] += vert_count[i - 1]
+	verts := make([]u32, len(c.uvs), context.temp_allocator)
+	for &x in fill do x = 0
+	for ch, v in chart_of_vertex do if ch >= 0 {
+		verts[vert_count[ch] + fill[ch]] = u32(v)
+		fill[ch] += 1
+	}
+
+	up := up_vector(params.up)
+	infos := make([]Chart_Info, n, context.temp_allocator)
+	total_area: f64
+	for ch in 0 ..< n {
+		info := &infos[ch]
+		info.faces = faces[face_count[ch]:face_count[ch + 1]]
+		info.verts = verts[vert_count[ch]:vert_count[ch + 1]]
+		info.key = chart_key(c, info.faces)
+		for f in info.faces {
+			q0, q1, q2 := c.uvs[c.uv_index[3 * int(f)]], c.uvs[c.uv_index[3 * int(f) + 1]], c.uvs[c.uv_index[3 * int(f) + 2]]
+			a := abs(f64(linalg.cross(q1 - q0, q2 - q0))) / 2
+			if finite(a) do info.area += a
+		}
+		total_area += info.area
+		base, box, side := min_box_angle(c, info.verts)
+		info.order, info.side = box, side
+		if !params.rotate {
+			info.angles[0], info.n_angles = 0, 1
+			continue
+		}
+		if params.upright {
+			dir, clarity := chart_up(m, c, info.faces, up)
+			if clarity > 0.5 {
+				// Turn dir to +V: rotate by (pi/2 - angle of dir).
+				info.angles[0], info.n_angles = math.PI / 2 - math.atan2(dir.y, dir.x), 1
+				continue
+			}
+		}
+		for k in 0 ..< 4 do info.angles[k] = base + f64(k) * math.PI / 2
+		info.n_angles = 4
+	}
+
+	// Sort orders to try, biggest first by different measures; chart index
+	// breaks ties (same order every run).
+	Keyed :: struct { key: f64, id: int }
+	make_order :: proc(infos: []Chart_Info, which: int) -> []int {
+		keyed := make([]Keyed, len(infos), context.temp_allocator)
+		for info, i in infos {
+			k := info.order
+			if which == 1 do k = info.side
+			if which == 2 do k = info.area
+			keyed[i] = {k, i}
+		}
+		slice.sort_by(keyed, proc(a, b: Keyed) -> bool { return a.key > b.key || (a.key == b.key && a.id < b.id) })
+		order := make([]int, len(infos), context.temp_allocator)
+		for k, i in keyed do order[i] = k.id
+		return order
+	}
+	orders := [3][]int{make_order(infos, 0), make_order(infos, 1), make_order(infos, 2)}
+	return {res = res, pad = pad, infos = infos, orders = orders, total_area = total_area}
+}
+
+// The largest scale at which the charts fit, estimated on the coarse grid
+// with the six plain strategies (no full-size confirmation): quick enough to
+// compare ways of cutting charts (boxcut.odin). 0 if nothing fits.
+pack_estimate :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> f64 {
+	l := pack_estimate_layout(m, c, params, false)
+	defer coarse_layout_destroy(&l)
+	return l.scale
+}
+
+// The estimate's packing on the coarse grid, for finding empty space.
+Coarse_Layout :: struct {
+	scale:  f64,   // estimated largest scale, in full-size texels per chart unit
+	res:    i32,   // side of the coarse grid
+	gscale: f64,   // chart units -> coarse texels
+	owner:  []i32, // per coarse texel (row-major from the bottom): chart, or -1
+	placed: []Placed_Chart, // per chart, in coarse texels
+	lo:     [][2]f64,       // per chart: the shape's min corner, in coarse texels
+}
+
+coarse_layout_destroy :: proc(l: ^Coarse_Layout) {
+	delete(l.owner); delete(l.placed); delete(l.lo)
+	l^ = {}
+}
+
+pack_estimate_layout :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, want_layout := true) -> (out: Coarse_Layout) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+	p := prepare_charts(m, c, params)
+	n := c.chart_count
+	if n == 0 || p.total_area <= 0 do return
+	strategies: [6]Strategy
+	for &st, i in strategies {
+		st = {c = c, infos = p.infos, order = p.orders[i % 3], criterion = i / 3, res = p.res, pad = p.pad, total_area = p.total_area, index = i}
+		st.result = {placed = make([]Placed_Chart, n), shapes_lo = make([][2]f64, n)}
+	}
+	threads: [6]^thread.Thread
+	for i in 1 ..< 6 do threads[i] = thread.create_and_start_with_poly_data(&strategies[i], run_strategy)
+	run_strategy(&strategies[0])
+	for i in 1 ..< 6 { thread.join(threads[i]); thread.destroy(threads[i]) }
+	win := -1
+	for st, i in strategies {
+		v := st.coarse > 0 ? st.coarse : st.scale
+		if v > 0 && (win < 0 || v > out.scale) { win, out.scale = i, v }
+	}
+	for &st in strategies { delete(st.result.placed); delete(st.result.shapes_lo) }
+	if win < 0 || !want_layout do return
+	// Pack again at the winner's coarse scale to get its layout.
+	f := p.res >= 512 ? i32(4) : 1
+	out.res = p.res / f
+	cpad := (p.pad + f - 1) / f
+	out.gscale = out.scale / f64(f)
+	att := Attempt{placed = make([]Placed_Chart, n), shapes_lo = make([][2]f64, n)}
+	st := strategies[win]
+	if !pack_at(c, p.infos, st.order, st.criterion, out.gscale, out.res, cpad, nil, &att) {
+		delete(att.placed); delete(att.shapes_lo)
+		out.scale = 0
+		return
+	}
+	out.placed, out.lo = att.placed, att.shapes_lo
+	out.owner = make([]i32, int(out.res) * int(out.res))
+	for &o in out.owner do o = -1
+	for ch in 0 ..< n {
+		pl := out.placed[ch]
+		s := make_shape(c, p.infos[ch], pl.angle, out.gscale, 0)
+		for run in s.raw {
+			y := pl.y + run.row
+			if y < 0 || y >= out.res do continue
+			for x in max(pl.x + run.start, 0) ..< min(pl.x + run.start + run.len, out.res) do out.owner[int(y) * int(out.res) + int(x)] = i32(ch)
+		}
+	}
+	return
 }

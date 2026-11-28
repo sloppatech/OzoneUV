@@ -82,6 +82,7 @@ The file has five sections:
 | D. S. Johnson. *Near-Optimal Bin Packing Algorithms.* PhD thesis, MIT, 1973. | Largest pieces first (the "decreasing" orders) |
 | H. Freeman, R. Shapira. *Determining the Minimum-Area Encasing Rectangle for an Arbitrary Closed Curve.* Communications of the ACM 18(7), 409–413, 1975. A. M. Andrew. *Another Efficient Algorithm for Convex Hulls in Two Dimensions.* Information Processing Letters 9(5), 1979. | Each chart's smallest bounding box, found on its convex hull (monotone chain), gives the four orientations tried |
 | T. A. Feo, M. G. C. Resende. *Greedy Randomized Adaptive Search Procedures.* Journal of Global Optimization 6, 109–133, 1995. | Multi-start: several greedy packings with randomised choices; the best is kept. OzoneUV seeds them, so the result is the same on every run |
+| M. Limper, N. Vining, A. Sheffer. *Box Cutter: Atlas Refinement for Efficient Packing via Void Elimination.* ACM Transactions on Graphics 37(4), Article 153, SIGGRAPH 2018. | Cuts to pack tighter (`boxcut.odin`). The loop of cutting and repacking, void boxes in the atlas and in each chart's L1-aligned box, cut lines moved within 5% to the shortest cut, cuts along mesh edges, every candidate packed before one is chosen, pieces under 1% not cut off, seam budget +30% or +50%. Distortion is unchanged. Our additions and readings are in `docs/decisions.md` |
 
 OzoneUV's own engineering, not taken from a paper:
 - **Run-jumping search:** a mask is stored as runs, and the search jumps between free runs in the grid's bit rows.
@@ -132,7 +133,7 @@ atlases and from industrial nesting (cutting cloth, sheet metal and wood).
 | Source | Idea | What it offers OzoneUV |
 |---|---|---|
 | T. Nöll, D. Stricker. *Efficient Packing of Arbitrarily Shaped Charts for Automatic Texture Atlas Generation.* Computer Graphics Forum 30(4), 1309–1317, EGSR 2011. | "Modulo valid packings": charts may wrap around the atlas edges, because texture coordinates repeat | A few percent more fill, but only for textures sampled with wrap-around. An option at most |
-| M. Limper, N. Vining, A. Sheffer. *Box Cutter: Atlas Refinement for Efficient Packing via Void Elimination.* ACM Transactions on Graphics 37(4), SIGGRAPH 2018. | Cut charts further in UV space where they leave empty space, without changing distortion. On average 68% better packing efficiency, with seam length allowed to grow by at most 50% | **The answer to long thin charts** (Kompass band, Luger): cut them where they block the scale. Candidate for the next packer step |
+| M. Limper, N. Vining, A. Sheffer. *Box Cutter: Atlas Refinement for Efficient Packing via Void Elimination.* ACM Transactions on Graphics 37(4), SIGGRAPH 2018. | Cut charts further in UV space where they leave empty space, without changing distortion. On average 68% better packing efficiency, with seam length allowed to grow by at most 50% | **Implemented** (section 1, `boxcut.odin`) |
 | H.-Y. Liu, X.-M. Fu, C. Ye, S. Chai, L. Liu. *Atlas Refinement with Bounded Packing Efficiency.* ACM Transactions on Graphics 38(4), SIGGRAPH 2019. | Make chart boundaries axis-aligned (motorcycle graphs), so packing becomes rectangle packing; a guaranteed efficiency bound (80% in their tests, with about 79% longer seams) | Goes with the planned straightening of hard-surface charts |
 | F. Gu, N. Vining, A. Sheffer. *TABI: Tight and Balanced Interactive Atlas Packing.* Computer Graphics Forum, 2026, arXiv 2602.07782. | GPU packing in rows: empty space between irregular charts is compacted horizontally and vertically, and row widths and orientations are balanced for varying chart heights. 464 times faster than the fastest offline packer, with 48% less of the downscaling other real-time packers cause | The compaction step (sliding charts together after the greedy pass) also works on the CPU, as a finishing pass |
 | N. Vining et al. *FastAtlas: Real-Time Compact Atlases for Texture Space Shading.* Computer Graphics Forum, Eurographics 2025. | Real-time atlasing on the GPU | Shows that live repacking while editing is feasible |
@@ -142,7 +143,7 @@ atlases and from industrial nesting (cutting cloth, sheet metal and wood).
 
 **Conclusion:**
 - **Where OzoneUV stands:** its packer belongs to the established family, raster bottom-left-fill with multi-start.
-- **Box Cutter:** cutting charts that block the scale fixes OzoneUV's one clear weakness, long thin charts.
+- **Box Cutter:** cutting charts that block the scale fixes OzoneUV's one clear weakness, long thin charts. Now implemented.
 - **Compression or compaction pass** (sparrow, TABI): this is the best known way to gain the last few percent of fill.
 
 ## 5. Edge-guided seams (reviewed 2026-11-28)
