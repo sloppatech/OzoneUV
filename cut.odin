@@ -161,6 +161,7 @@ Cutter :: struct {
 Accepted_Piece :: struct {
 	pm:  Piece_Mesh,
 	uvs: [][2]f32, // per local vertex, model units; nil until flattened
+	energy: f64,   // symmetric Dirichlet of the flattening (inf if projected)
 }
 
 // Marks `faces` as the current set (for membership tests), returns its stamp.
@@ -288,7 +289,8 @@ Piece_Graph :: struct {
 }
 
 @(private = "file")
-piece_graph :: proc(cu: ^Cutter, p: Piece_Mesh, edges: []Piece_Edge) -> (g: Piece_Graph) {
+// `geometric`: plain edge lengths (distances) instead of seam costs.
+piece_graph :: proc(cu: ^Cutter, p: Piece_Mesh, edges: []Piece_Edge, geometric := false) -> (g: Piece_Graph) {
 	n := len(p.mesh.positions)
 	deg := make([]i32, n + 1, context.temp_allocator)
 	for e in edges { deg[e.a + 1] += 1; deg[e.b + 1] += 1 }
@@ -301,7 +303,7 @@ piece_graph :: proc(cu: ^Cutter, p: Piece_Mesh, edges: []Piece_Edge) -> (g: Piec
 	copy(fill, deg[:n])
 	for e, i in edges {
 		gc := 3 * int(p.faces[e.c0 / 3]) + int(e.c0) % 3
-		w := f64(cu.topo.length[gc]) * (0.05 + f64(cu.topo.cost[gc]))
+		w := f64(cu.topo.length[gc]) * (geometric ? 1 : 0.05 + f64(cu.topo.cost[gc]))
 		g.adj[fill[e.a]], g.edge[fill[e.a]], g.w[fill[e.a]] = e.b, i32(i), w
 		fill[e.a] += 1
 		g.adj[fill[e.b]], g.edge[fill[e.b]], g.w[fill[e.b]] = e.a, i32(i), w
@@ -596,22 +598,50 @@ split_piece :: proc(cu: ^Cutter, faces: []i32) -> (a, b: []i32, ok: bool) {
 		append(&fields, f)
 	}
 	if n >= 8 && n <= 400_000 do append(&fields, fiedler(cu, p, edges, fields[3]))
+	// Distance from the piece's extremities (farthest-point sampling): level
+	// sets are rings around protrusions (legs, tail, head), and the best ring
+	// is a short one at a narrow place. These may cut off a small part, so
+	// they get a wider range of split fractions.
+	first_extremity := len(fields)
+	if n >= 8 {
+		gg := piece_graph(cu, p, edges, geometric = true)
+		sources := make([dynamic]i32, context.temp_allocator)
+		_, _, e0 := dijkstra(gg, n, {0})
+		if e0 >= 0 do append(&sources, e0)
+		for len(sources) > 0 && len(sources) < 4 {
+			dist, _, _ := dijkstra(gg, n, sources[len(sources) - 1:])
+			f := make([]f64, n, context.temp_allocator)
+			finite := true
+			for d, i in dist { f[i] = d; if math.is_inf(d) do finite = false }
+			if !finite do break
+			append(&fields, f)
+			// Next extremity: farthest from all chosen so far.
+			_, _, far := dijkstra(gg, n, sources[:])
+			if far < 0 do break
+			dup := false
+			for s in sources do if s == far do dup = true
+			if dup do break
+			append(&sources, far)
+		}
+	}
 
 	// Interior edges with their seam cost (for scoring).
 	face_val := make([]f64, nf, context.temp_allocator)
 	side := make([]u8, nf, context.temp_allocator)
 	best_side := make([]u8, nf, context.temp_allocator)
 	best_score := math.inf_f64(1)
-	for field in fields {
+	for field, fi in fields {
+		extremity := fi >= first_extremity
+		lo_frac, hi_frac := extremity ? 0.1 : 0.3, extremity ? 0.9 : 0.7
 		for i in 0 ..< nf {
 			face_val[i] = (field[p.mesh.indices[3 * i]] + field[p.mesh.indices[3 * i + 1]] + field[p.mesh.indices[3 * i + 2]]) / 3
 		}
 		sorted := sort_indices_by(face_val)
 		acc: f64
-		next_target := 0.3
+		next_target := lo_frac
 		for idx in sorted {
 			acc += cu.topo.area[faces[idx]]
-			for next_target <= 0.7 + 1e-9 && acc >= next_target * total {
+			for next_target <= hi_frac + 1e-9 && acc >= next_target * total {
 				thr := face_val[idx]
 				for i in 0 ..< nf do side[i] = face_val[i] <= thr ? 0 : 1
 				score := split_score(cu, p, edges, side, total)
@@ -808,7 +838,7 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}) 
 	}
 	defer { corner_topo_destroy(&cu.topo); delete(cu.cut); delete(cu.piece_of); delete(cu.in_set); delete(cu.local_of); delete(cu.root_of); delete(cu.round); delete(cu.splits) }
 	for f in 0 ..< nf { cu.piece_of[f] = -1; cu.total_area += cu.topo.area[f] }
-	for c in 0 ..< 3 * nf do if cu.topo.angle[c] > SHARP_ANGLE do cu.cut[c] = true
+	cut_feature_lines(&cu)
 
 	// Face sets waiting to be cut, and the accepted pieces, shared by the
 	// worker threads. Pieces never share an edge, so the seam flags they set
@@ -823,6 +853,15 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}) 
 		context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 		all := make([]i32, nf, context.temp_allocator)
 		for &f, i in all do f = i32(i)
+		if trace {
+			sizes := make([dynamic]int, context.temp_allocator)
+			for comp in components(&cu, all) do append(&sizes, len(comp))
+			small_shells := 0
+			for s in sizes do if s < 200 do small_shells += 1
+			sharp := 0
+			for c in 0 ..< 3 * nf do if cu.cut[c] do sharp += 1
+			fmt.eprintfln("start: %d components after sharp cuts (%d under 200 faces), %d sharp half-edges", len(sizes), small_shells, sharp)
+		}
 		for comp in components(&cu, all) {
 			root := i32(len(cu.round))
 			for f in comp do cu.root_of[f] = root
@@ -850,6 +889,11 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}) 
 	cut_worker(&data[0])
 	for i in 1 ..< n_workers { thread.join(threads[i]); thread.destroy(threads[i]) }
 	for &d in data { delete(d.cu.in_set); delete(d.cu.local_of) }
+
+	for _ in 0 ..< 3 {
+		// Rounds, so chains (a joins b, b joins c) resolve one step at a time.
+		if merge_small_pieces(&cu, &sh, trace) == 0 do break
+	}
 
 	// Same order every run, whatever the threads did: by each piece's first face.
 	first_face :: proc(p: Accepted_Piece) -> i32 {
@@ -985,6 +1029,7 @@ process_faces :: proc(cu: ^Cutter, sh: ^Shared_Work, faces: []i32, trace: bool) 
 		if split_ok do sync.atomic_add(&cu.splits[root], 1)
 	}
 	if trace do fmt.eprintfln("[%5.0f ms] piece %d faces  disk %v  energy %.4f  disk %.0f ms  flatten %.0f ms  split %.0f ms -> %s", time.duration_milliseconds(time.tick_since(cu.t0)), len(faces), disk, energy, ms_disk, ms_flat, time.duration_milliseconds(time.tick_since(t_split)), split_ok ? "split" : "accepted")
+	if trace && len(faces) < 200 do fmt.eprintfln("small piece %d faces  disk %v  energy %.4f  why: %s", len(faces), disk, energy, small ? "too small to split" : energy <= cu.max_energy ? "good enough" : capped ? "round cap" : "split failed")
 	if !split_ok {
 		// Accept: good enough, too small to split, or not splittable.
 		if uvs == nil do uvs = project_piece(p)
@@ -997,7 +1042,7 @@ process_faces :: proc(cu: ^Cutter, sh: ^Shared_Work, faces: []i32, trace: bool) 
 		copy(kept, faces)
 		p.faces = kept
 		sync.mutex_lock(&sh.mutex)
-		append(&sh.pieces, Accepted_Piece{pm = p, uvs = uvs})
+		append(&sh.pieces, Accepted_Piece{pm = p, uvs = uvs, energy = energy})
 		sh.area_done += area
 		done := sh.area_done
 		sync.mutex_unlock(&sh.mutex)
@@ -1182,4 +1227,226 @@ refine_split :: proc(cu: ^Cutter, faces: []i32, side: []u8) {
 		}
 	}
 	for i in 0 ..< nf do if node[i] >= 0 do side[i] = reach[node[i]] ? 0 : 1
+}
+
+// Sharp edges are cut from the start only where they form a feature line:
+// a connected chain of sharp edges at least 3% of the model's size long
+// (box edges, panel lines). Short sharp bits on sculpted surfaces (spikes in
+// a mane) would otherwise fence off tiny islands; they still attract seams
+// through their low seam cost.
+@(private = "file")
+cut_feature_lines :: proc(cu: ^Cutter) {
+	nc := len(cu.topo.opp)
+	lo, hi := mesh_bounds(cu.m)
+	min_length := 0.03 * f64(linalg.length(hi - lo))
+	// Union-find over vertices joined by sharp edges; chain length per root.
+	nv := len(cu.m.positions)
+	parent := make([]i32, nv, context.temp_allocator)
+	for &p, i in parent do p = i32(i)
+	find :: proc(parent: []i32, x: i32) -> i32 {
+		x := x
+		for parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }
+		return x
+	}
+	sharp :: proc(cu: ^Cutter, c: int) -> bool {
+		o := cu.topo.opp[c]
+		return o >= 0 && int(o) > c && cu.topo.angle[c] > SHARP_ANGLE // each edge once
+	}
+	for c in 0 ..< nc do if sharp(cu, c) {
+		a := find(parent, i32(cu.m.indices[c]))
+		b := find(parent, i32(cu.m.indices[next_corner(c)]))
+		if a != b do parent[b] = a
+	}
+	length := make(map[i32]f64, context.temp_allocator)
+	for c in 0 ..< nc do if sharp(cu, c) {
+		length[find(parent, i32(cu.m.indices[c]))] += f64(cu.topo.length[c])
+	}
+	for c in 0 ..< nc do if sharp(cu, c) {
+		if length[find(parent, i32(cu.m.indices[c]))] < min_length do continue
+		cu.cut[c] = true
+		cu.cut[cu.topo.opp[c]] = true
+	}
+}
+
+MERGE_FACES :: 200 // pieces smaller than this try to join a neighbour
+
+// Small islands are a nuisance in a UV layout (hard to paint, waste
+// padding). Each small piece is assigned to the neighbouring piece it shares
+// the longest seam with; every group (neighbour + its small pieces) is merged
+// and flattened again, and kept only if the result is a disk whose distortion
+// stays within the bound (or within 2% of the neighbour's own). Groups never
+// share faces, so they are merged in parallel.
+@(private = "file")
+merge_small_pieces :: proc(cu: ^Cutter, sh: ^Shared_Work, trace: bool) -> (absorbed: int) {
+	n := len(sh.pieces)
+	if n < 2 do return
+	nf := len(cu.piece_of)
+	for f in 0 ..< nf do cu.piece_of[f] = -1
+	for p, id in sh.pieces do for f in p.pm.faces do cu.piece_of[f] = i32(id)
+
+	// Best neighbour (longest shared seam) of every small piece.
+	target := make([]i32, n)
+	defer delete(target)
+	for &t in target do t = -1
+	for p, id in sh.pieces {
+		if len(p.pm.faces) >= MERGE_FACES do continue
+		shared := make(map[i32]f64, context.temp_allocator)
+		for f in p.pm.faces do for k in 0 ..< 3 {
+			c := 3 * int(f) + k
+			o := cu.topo.opp[c]
+			if o < 0 do continue
+			q := cu.piece_of[int(o) / 3]
+			if q < 0 || q == i32(id) do continue
+			// Not across long feature lines (hard-surface edges stay seams).
+			if cu.topo.angle[c] > SHARP_ANGLE do continue
+			shared[q] += f64(cu.topo.length[c])
+		}
+		best, best_len := i32(-1), 0.0
+		for q, l in shared do if l > best_len || (l == best_len && q < best) { best, best_len = q, l }
+		// A small piece joins a bigger one (two small ones: the bigger takes it).
+		if best >= 0 && (len(sh.pieces[best].pm.faces) >= MERGE_FACES || len(sh.pieces[best].pm.faces) > len(p.pm.faces)) do target[id] = best
+	}
+	// Chains (a -> b -> c) are cut: a piece that receives others stays put.
+	for id in 0 ..< n do if target[id] >= 0 && target[target[id]] >= 0 do target[target[id]] = -1
+	groups := make([][dynamic]i32, n)
+	defer { for g in groups do delete(g); delete(groups) }
+	for id in 0 ..< n do if target[id] >= 0 do append(&groups[target[id]], i32(id))
+
+	Merge_Job :: struct {
+		cu:       Cutter,
+		sh:       ^Shared_Work,
+		owners:   []i32,      // pieces receiving small ones
+		groups:   [][dynamic]i32,
+		next:     ^int,       // shared counter into owners
+		results:  []Accepted_Piece,
+		merged:   []bool,
+	}
+	owners := make([dynamic]i32)
+	defer delete(owners)
+	for id in 0 ..< n do if len(groups[id]) > 0 do append(&owners, i32(id))
+	if len(owners) == 0 do return
+	results := make([]Accepted_Piece, n)
+	defer delete(results)
+	merged := make([]bool, n)
+	defer delete(merged)
+	counter := 0
+	run :: proc(j: ^Merge_Job) {
+		arena: mem.Dynamic_Arena
+		mem.dynamic_arena_init(&arena)
+		defer mem.dynamic_arena_destroy(&arena)
+		context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+		for {
+			i := sync.atomic_add(j.next, 1)
+			if i >= len(j.owners) do return
+			owner := j.owners[i]
+			merge_group(&j.cu, j.sh, owner, j.groups[owner][:], &j.results[owner], j.merged)
+			free_all(context.temp_allocator)
+		}
+	}
+	workers := clamp(os.get_processor_core_count(), 1, 32)
+	if s := os.get_env("OZONE_THREADS", context.temp_allocator); s != "" { v, _ := strconv.parse_int(s); workers = clamp(v, 1, 64) }
+	jobs := make([]Merge_Job, workers)
+	defer delete(jobs)
+	threads := make([]^thread.Thread, workers)
+	defer delete(threads)
+	for i in 0 ..< workers {
+		jobs[i] = {cu = cu^, sh = sh, owners = owners[:], groups = groups, next = &counter, results = results, merged = merged}
+		jobs[i].cu.in_set = make([]i32, nf)
+		jobs[i].cu.local_of = make([]i32, nf)
+		jobs[i].cu.stamp = 0
+	}
+	for i in 1 ..< workers do threads[i] = thread.create_and_start_with_poly_data(&jobs[i], run)
+	run(&jobs[0])
+	for i in 1 ..< workers { thread.join(threads[i]); thread.destroy(threads[i]) }
+	for &jb in jobs { delete(jb.cu.in_set); delete(jb.cu.local_of) }
+
+	// Replace owners by their merged pieces; drop the absorbed ones.
+	kept := make([dynamic]Accepted_Piece)
+	for p, id in sh.pieces {
+		if merged[id] {
+			// Either an owner (replaced) or absorbed into one.
+			if results[id].pm.faces != nil {
+				delete(p.uvs); delete(p.pm.faces)
+				pp := p
+				piece_mesh_destroy(&pp.pm)
+				append(&kept, results[id])
+			} else {
+				delete(p.uvs); delete(p.pm.faces)
+				pp := p
+				piece_mesh_destroy(&pp.pm)
+				absorbed += 1
+			}
+			continue
+		}
+		append(&kept, p)
+	}
+	if trace {
+		small_left, shells := 0, 0
+		for p in kept do if len(p.pm.faces) < MERGE_FACES {
+			small_left += 1
+			seamless := true // no neighbouring piece at all: a separate shell
+			for f in p.pm.faces do for k in 0 ..< 3 do if o := cu.topo.opp[3 * int(f) + k]; o >= 0 && cu.cut[3 * int(f) + k] do seamless = false
+			if seamless do shells += 1
+		}
+		fmt.eprintfln("after merge: %d small pieces left, %d of them separate shells of the mesh", small_left, shells)
+	}
+	if trace do fmt.eprintfln("merge: %d small pieces absorbed, %d pieces left", absorbed, len(kept))
+	delete(sh.pieces)
+	sh.pieces = kept
+	return
+}
+
+// Tries one group: the owner plus its small pieces as one piece.
+@(private = "file")
+merge_group :: proc(cu: ^Cutter, sh: ^Shared_Work, owner: i32, small: []i32, out: ^Accepted_Piece, merged: []bool) {
+	own := sh.pieces[owner]
+	faces := make([dynamic]i32, context.temp_allocator)
+	append(&faces, ..own.pm.faces)
+	for s in small do append(&faces, ..sh.pieces[s].pm.faces)
+	// Open the seams between the owner and its small pieces (and between
+	// small pieces of the group); remember them to restore on failure.
+	member := make(map[i32]bool, len(small) + 1, context.temp_allocator)
+	member[owner] = true
+	for s in small do member[s] = true
+	opened := make([dynamic]int, context.temp_allocator)
+	for f in faces do for k in 0 ..< 3 {
+		c := 3 * int(f) + k
+		o := cu.topo.opp[c]
+		if o < 0 || !cu.cut[c] do continue
+		q := cu.piece_of[int(o) / 3]
+		if q == cu.piece_of[f] || !(q in member) do continue
+		if cu.topo.angle[c] > SHARP_ANGLE do continue
+		cu.cut[c] = false
+		append(&opened, c)
+	}
+	restore :: proc(cu: ^Cutter, opened: []int) { for c in opened do cu.cut[c] = true }
+	if len(components(cu, faces[:])) != 1 { restore(cu, opened[:]); merge_note(owner, len(small), "not connected"); return }
+	extra, disk := make_disk(cu, faces[:])
+	if !disk { restore(cu, opened[:]); merge_note(owner, len(small), "no disk"); return }
+	p := build_piece(cu, faces[:], extra)
+	uvs, energy, ok := flatten_piece(p, 30)
+	limit := max(cu.max_energy, own.energy * 1.02)
+	if !ok || energy > limit do merge_note(owner, len(small), fmt.tprintf("energy %.4f > %.4f", energy, limit))
+	if !ok || energy > limit {
+		delete(uvs)
+		piece_mesh_destroy(&p)
+		restore(cu, opened[:])
+		return
+	}
+	for f, i in faces do for k in 0 ..< 3 do if extra[3 * i + k] {
+		c := 3 * int(f) + k
+		cu.cut[c] = true
+		if o := cu.topo.opp[c]; o >= 0 do cu.cut[o] = true
+	}
+	kept := make([]i32, len(faces))
+	copy(kept, faces[:])
+	p.faces = kept
+	out^ = Accepted_Piece{pm = p, uvs = uvs, energy = energy}
+	merged[owner] = true
+	for s in small do merged[s] = true
+}
+
+@(private = "file")
+merge_note :: proc(owner: i32, small: int, why: string) {
+	if os.get_env("OZONE_TRACE", context.temp_allocator) != "" do fmt.eprintfln("merge into piece %d (%d small) refused: %s", owner, small, why)
 }

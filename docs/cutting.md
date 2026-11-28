@@ -74,6 +74,22 @@ length at Quality 0.7.
 - **Cracked meshes** (unwelded duplicate vertices) look open, so a cracked
   sphere is not "round". Load-time welding with a tolerance would fix this.
   The test sphere had exactly this problem until its generator was fixed.
+- **Fewer islands (added):**
+  - Sharp edges are pre-cut only where they form feature lines (chains at
+    least 3% of the model size), not on sculpted spikes.
+  - A merge pass (up to three rounds, in parallel) joins every piece under
+    200 triangles to the neighbour it shares the longest seam with. A merge
+    is kept only if the result is a disk within the distortion bound (or 2%
+    of the neighbour's own).
+  - Lion: 57 → 38 charts, 55 → 17 small pieces. About 5 of those are separate
+    shells in the mesh; the rest would add much distortion if merged.
+- **Smarter split fields (added):** besides the axes and the Fiedler vector,
+  each split tries distance fields from up to four extremities of the piece
+  (farthest-point sampling). Their level sets are rings around protrusions,
+  allowed to cut off 10–90% of the piece, so the best seam is a short ring at
+  a narrow place. Lion: 40 charts in recognisable parts (head and mane, body,
+  base, serpent); seam length 383 → 364; exposure 0.43 → 0.37 (surface
+  0.62); packing 68% → 74%; distortion a little higher (53% → 62% over 10%).
 - **Hiding seams (added):** per-vertex ambient occlusion (BVH, 48 fixed
   rays, all cores) times a facing term (downward surfaces count as hidden)
   scales each edge's seam cost by (0.05 + 0.95·visibility)^(2·Hide). Each
