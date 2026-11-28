@@ -32,6 +32,12 @@ NEXT, IN THIS ORDER (from the research, 2026-11-28)
 3. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
    hard-surface charts get straight edges (Boundary First Flattening)
 
+FROM THE GAME UV RULES (docs/uv-rules.md)
+- hard edges in the file (split normals / smoothing groups) become seams, toggle together with
+  "use pre-existing seams"
+- Lightmap: a "Lightmap" preset (low resolution, larger padding, no overlaps) written as a second UV set
+- mirrored / stacked charts: offset mirrored copies by one UV unit for baking; don't stack charts that touch
+
 SMALLER FIXES
 - cap single badly stretched slivers (worst triangle on the lion is still 10x or more)
 - weld cracked meshes on load (duplicate vertices make a closed sphere look open)
