@@ -532,7 +532,9 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 			}
 			unwrap_result_destroy(&uncut)
 			if os.get_env("OZONE_TRACE", context.temp_allocator) != "" do fmt.printfln("box cut: the full packing without the cuts is as good; cuts dropped")
+			repacked := r.repacked // set by unwrap_cached; keep it
 			unwrap_result_destroy(r)
+			r.repacked = repacked
 			return pack_ozone(m, c, plain, r, layout, false)
 		}
 	}
