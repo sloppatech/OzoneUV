@@ -476,6 +476,7 @@ flatten_piece :: proc(p: Piece_Mesh, iterations: int) -> (uvs: [][2]f32, energy:
 	for &f, i in faces do f = i32(i)
 	verts, luv, lok := lscm_flatten(p.mesh, faces, context.temp_allocator)
 	suv, st, sok := slim_flatten(p.mesh, verts, faces, lok ? luv : nil, iterations)
+	if !sok && os.get_env("OZONE_TRACE", context.temp_allocator) != "" do fmt.eprintfln("flatten failed: %d faces, %d vertices, LSCM ok %v", nf, len(p.mesh.positions), lok)
 	if !sok do return nil, math.inf_f64(1), false
 	defer delete(suv)
 	uvs = make([][2]f32, len(p.mesh.positions))
@@ -487,6 +488,21 @@ flatten_piece :: proc(p: Piece_Mesh, iterations: int) -> (uvs: [][2]f32, energy:
 @(private = "file")
 project_piece :: proc(p: Piece_Mesh) -> [][2]f32 {
 	n := len(p.mesh.positions)
+	if len(p.mesh.indices) == 3 && n == 3 {
+		// A lone triangle: lay it out in its own plane, exactly.
+		a, b, d := p.mesh.positions[p.mesh.indices[0]], p.mesh.positions[p.mesh.indices[1]], p.mesh.positions[p.mesh.indices[2]]
+		e1, e2 := b - a, d - a
+		l1 := linalg.length(e1)
+		if l1 > 0 {
+			x := e1 / l1
+			y := linalg.normalize0(linalg.cross(linalg.cross(e1, e2), e1))
+			uvs := make([][2]f32, 3)
+			uvs[p.mesh.indices[0]] = {0, 0}
+			uvs[p.mesh.indices[1]] = {l1, 0}
+			uvs[p.mesh.indices[2]] = {linalg.dot(e2, x), linalg.dot(e2, y)}
+			return uvs
+		}
+	}
 	c: [3]f64
 	for q in p.mesh.positions do c += {f64(q.x), f64(q.y), f64(q.z)}
 	c /= f64(max(n, 1))

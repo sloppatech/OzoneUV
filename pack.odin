@@ -4,6 +4,9 @@ package ozone
 // xatlas's packer in UV-mesh mode (the charts are taken as given); our own
 // packer (skyline + TABI-style compaction) is a later step.
 
+import "core:fmt"
+import "core:math"
+import "core:os"
 import "core:math/linalg"
 
 // Flattened charts in model units (each chart keeps its 3D area), not yet
@@ -26,6 +29,48 @@ pack_uv_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_
 	uvs := make([][2]f32, len(c.uvs))
 	defer delete(uvs)
 	copy(uvs, c.uvs[:])
+	if os.get_env("OZONE_PREPACK", context.temp_allocator) != "" do debug_prepack(m, c)
+	// One scale for all charts (texel density stays even) so that the total
+	// area is about 1e4: xatlas drops triangles whose UV area is below its
+	// epsilon, which happens on small models (a 5 cm compass in metres).
+	{
+		total: f64
+		for t in 0 ..< len(c.face_chart) {
+			q0, q1, q2 := uvs[c.uv_index[3 * t]], uvs[c.uv_index[3 * t + 1]], uvs[c.uv_index[3 * t + 2]]
+			total += abs(f64(linalg.cross(q1 - q0, q2 - q0))) / 2
+		}
+		if total > 0 {
+			s := f32(math.sqrt(1e4 / total))
+			for &uv in uvs do uv *= s
+		}
+	}
+
+	// Charts smaller than a few texels (bolts, wires on a big model) get that
+	// minimum size: xatlas drops charts with a tiny area altogether, and below
+	// a texel their texel density does not matter anyway.
+	{
+		res := f32(max(params.resolution, 64))
+		min_area := f64(1e4 / (res * res) * 16) // ~16 texels
+		n := c.chart_count
+		area := make([]f64, n, context.temp_allocator)
+		centre := make([][2]f64, n, context.temp_allocator)
+		count := make([]int, n, context.temp_allocator)
+		for t in 0 ..< len(c.face_chart) {
+			ch := c.face_chart[t]
+			q0, q1, q2 := uvs[c.uv_index[3 * t]], uvs[c.uv_index[3 * t + 1]], uvs[c.uv_index[3 * t + 2]]
+			area[ch] += abs(f64(linalg.cross(q1 - q0, q2 - q0))) / 2
+		}
+		chart_of_vertex := make([]i32, len(uvs), context.temp_allocator)
+		for ch, t in c.face_chart do for k in 0 ..< 3 do chart_of_vertex[c.uv_index[3 * t + k]] = ch
+		for uv, v in uvs { ch := chart_of_vertex[v]; centre[ch] += {f64(uv.x), f64(uv.y)}; count[ch] += 1 }
+		for &uv, v in uvs {
+			ch := chart_of_vertex[v]
+			if area[ch] <= 0 || area[ch] >= min_area do continue
+			m := centre[ch] / f64(max(count[ch], 1))
+			s := math.sqrt(min_area / area[ch])
+			uv = {f32(m.x + (f64(uv.x) - m.x) * s), f32(m.y + (f64(uv.y) - m.y) * s)}
+		}
+	}
 
 	// Charts side by side: xatlas joins UV vertices at identical coordinates,
 	// and flattened charts all start near the origin.
@@ -43,12 +88,22 @@ pack_uv_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_
 			hi[ch] = linalg.max(hi[ch], uvs[v])
 			used[ch] = true
 		}
+		// Rows of about sqrt(n) charts (one long row would put far charts at
+		// coordinates where floats are too coarse for small charts).
 		shift := make([][2]f32, n, context.temp_allocator)
-		cursor: f32 = 0
+		per_row := max(1, int(math.sqrt(f64(n))))
+		x, y, row_h: f32
+		count := 0
+		gap: f32 = 0
+		for i in 0 ..< n do if used[i] do gap = max(gap, max(hi[i].x - lo[i].x, hi[i].y - lo[i].y))
+		gap = gap * 0.02 + 1e-6
 		for i in 0 ..< n {
 			if !used[i] do continue
-			shift[i] = {cursor - lo[i].x, -lo[i].y}
-			cursor += (hi[i].x - lo[i].x) * 1.1 + 1e-3
+			if count > 0 && count % per_row == 0 { x = 0; y += row_h + gap; row_h = 0 }
+			shift[i] = {x - lo[i].x, y - lo[i].y}
+			x += hi[i].x - lo[i].x + gap
+			row_h = max(row_h, hi[i].y - lo[i].y)
+			count += 1
 		}
 		for &uv, v in uvs do uv += shift[chart_of_vertex[v]]
 	}
@@ -79,19 +134,63 @@ pack_uv_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_
 	if atlas.meshCount != 1 || atlas.width == 0 do return "packing the charts failed"
 
 	out := atlas.meshes[0]
-	w, h := f32(atlas.width), f32(atlas.height)
+	// One scale for both axes: xatlas may return a non-square atlas, and
+	// dividing u and v by different sizes would stretch every chart.
+	side := f32(max(atlas.width, atlas.height))
 	unwrap_result_destroy_uvs(r)
 	r.uvs = make([][2]f32, out.vertexCount)
 	r.xref = make([]u32, out.vertexCount)
 	for i in 0 ..< int(out.vertexCount) {
 		v := out.vertexArray[i]
-		r.uvs[i] = {v.uv.x / w, 1 - v.uv.y / h}
+		r.uvs[i] = {v.uv.x / side, 1 - v.uv.y / side}
 		r.xref[i] = c.src[v.xref]
 	}
 	r.uv_index = make([]u32, len(m.indices))
 	for i in 0 ..< len(m.indices) do r.uv_index[i] = out.indexArray[i]
 	r.face_chart = make([]i32, triangle_count(m))
 	for t in 0 ..< len(r.face_chart) do r.face_chart[t] = out.vertexArray[out.indexArray[3 * t]].chartIndex
+	if os.get_env("OZONE_PREPACK", context.temp_allocator) != "" {
+		dropped := make(map[i32]int, context.temp_allocator)
+		kept_charts := make(map[i32]bool, context.temp_allocator)
+		for t in 0 ..< len(r.face_chart) {
+			if r.face_chart[t] < 0 do dropped[c.face_chart[t]] += 1
+			else do kept_charts[c.face_chart[t]] = true
+		}
+		whole := 0
+		area_of := make([]f64, c.chart_count, context.temp_allocator)
+		for t in 0 ..< len(c.face_chart) {
+			q0, q1, q2 := uvs[c.uv_index[3 * t]], uvs[c.uv_index[3 * t + 1]], uvs[c.uv_index[3 * t + 2]]
+			area_of[c.face_chart[t]] += abs(f64(linalg.cross(q1 - q0, q2 - q0))) / 2
+		}
+		largest: f64
+		for a in area_of do largest = max(largest, a)
+		for ch, _ in dropped do if !(ch in kept_charts) {
+			whole += 1
+			if whole <= 4 do fmt.printfln("dropped chart %d: area %.3e (largest chart %.3e)", ch, area_of[ch], largest)
+		}
+		fmt.printfln("xatlas dropped %d whole charts, faces in %d charts", whole, len(dropped))
+	}
+	// xatlas leaves needle-thin triangles out of every chart; their corners keep
+	// UV (0, 0) and would stretch to the corner of the atlas (the "lines from
+	// the top-left corner"). Give each such corner the packed UV of the same
+	// vertex of the same chart, so the needle stays a needle in its chart.
+	{
+		packed_of := make([]i32, len(uvs), context.temp_allocator)
+		for &p in packed_of do p = -1
+		for t in 0 ..< len(r.face_chart) do if r.face_chart[t] >= 0 {
+			for k in 0 ..< 3 do packed_of[c.uv_index[3 * t + k]] = i32(r.uv_index[3 * t + k])
+		}
+		for t in 0 ..< len(r.face_chart) do if r.face_chart[t] < 0 {
+			fallback: i32 = -1
+			for k in 0 ..< 3 do if p := packed_of[c.uv_index[3 * t + k]]; p >= 0 do fallback = p
+			if fallback < 0 do continue // an isolated needle: nothing to attach to
+			for k in 0 ..< 3 {
+				p := packed_of[c.uv_index[3 * t + k]]
+				r.uv_index[3 * t + k] = u32(p >= 0 ? p : fallback)
+			}
+			r.face_chart[t] = out.vertexArray[r.uv_index[3 * t]].chartIndex
+		}
+	}
 	r.chart_count = int(atlas.chartCount)
 	if atlas.atlasCount > 0 do r.utilization = atlas.utilization[0]
 	measure(m, r)

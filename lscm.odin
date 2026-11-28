@@ -171,7 +171,10 @@ lscm_flatten :: proc(m: Mesh, faces: []i32, allocator := context.allocator) -> (
 reflatten_with_lscm :: proc(m: Mesh, r: ^Unwrap_Result, params: Unwrap_Params) -> (failed: int, err: string) {
 	slim_iterations, slim_tutte := 0, 0
 	defer { r.slim_iterations = slim_iterations; r.slim_tutte = slim_tutte }
-	// Faces per chart.
+	// Faces per chart. xatlas leaves faces it considers degenerate out of every
+	// chart (index -1); they go into one extra chart at the end.
+	for c in r.face_chart do if c < 0 { r.chart_count += 1; break }
+	for &c in r.face_chart do if c < 0 do c = i32(r.chart_count - 1)
 	chart_faces := make([][dynamic]i32, r.chart_count, context.temp_allocator)
 	for c, t in r.face_chart do append(&chart_faces[c], i32(t))
 

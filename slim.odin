@@ -74,6 +74,13 @@ build_chart :: proc(m: Mesh, verts: []u32, faces: []i32) -> (c: Slim_Chart) {
 		c.area[t] = a2 / 2
 		c.total += a2 / 2
 	}
+	// Needle triangles (a millionth of the average area) are left out of the
+	// energy: their Jacobian is numerically degenerate, and one of them would
+	// make the whole chart's energy infinite.
+	if len(faces) > 0 {
+		mean := c.total / f64(len(faces))
+		for t in 0 ..< len(faces) do if c.area[t] > 0 && c.area[t] < 1e-6 * mean { c.total -= c.area[t]; c.area[t] = 0 }
+	}
 	return
 }
 
@@ -389,6 +396,16 @@ slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_it
 		converged := (e - e_new) < tolerance * e
 		e = e_new
 		if converged do break
+	}
+	// Same texel density for every chart: scale to the chart's 3D area (SLIM's
+	// own optimum can be a little larger or smaller on curved charts).
+	{
+		area_uv := 0.0
+		for t in 0 ..< len(c.tris) do if c.area[t] > 0 do area_uv += abs(signed_area(uv[c.tris[t][0]], uv[c.tris[t][1]], uv[c.tris[t][2]])) / 2
+		if area_uv > 0 {
+			s := math.sqrt(c.total / area_uv)
+			for &p in uv do p *= s
+		}
 	}
 	stats.energy_end = e
 	uvs = make([][2]f32, n)

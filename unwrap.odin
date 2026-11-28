@@ -205,12 +205,14 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 
 	r.chart_count = int(atlas.chartCount)
 	if atlas.atlasCount > 0 do r.utilization = atlas.utilization[0]
-	w, h := f32(atlas.width), f32(atlas.height)
+	// One scale for both axes: xatlas may return a non-square atlas, and
+	// dividing u and v by different sizes would stretch every chart.
+	side := f32(max(atlas.width, atlas.height))
 	r.uvs = make([][2]f32, out.vertexCount)
 	r.xref = make([]u32, out.vertexCount)
 	for i in 0 ..< int(out.vertexCount) {
 		v := out.vertexArray[i]
-		r.uvs[i] = {v.uv.x / w, 1 - v.uv.y / h}
+		r.uvs[i] = {v.uv.x / side, 1 - v.uv.y / side}
 		r.xref[i] = v.xref
 	}
 	r.uv_index = make([]u32, len(m.indices))
@@ -303,7 +305,9 @@ measure :: proc(m: Mesh, r: ^Unwrap_Result) {
 	}
 	r.surface_area = total3
 	r.uv_area = total_uv
-	g := total3 > 0 ? math.sqrt(total_uv / total3) : 1 // UV length per model length, on average
+	// UV length per model length, from the totals (Sander's normalisation:
+	// stretch_l2 >= 1, and 1 only for a perfect map).
+	g := total3 > 0 ? math.sqrt(total_uv / total3) : 1
 
 	sum_l2: f32
 	for t in 0 ..< n {
