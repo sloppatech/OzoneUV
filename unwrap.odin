@@ -11,6 +11,7 @@ package ozone
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:mem"
 import "core:sync"
 
 // How the seams are searched for. All three give the same kind of charts;
@@ -34,6 +35,7 @@ Unwrap_Params :: struct {
 	packer:     Packer,  // who packs the charts (Ozone mode)
 	upright:    bool,    // turn charts so the model's up points up in the UV map
 	pack_cuts:  Pack_Cuts, // cut charts that hold the packing back (boxcut.odin)
+	texture_edges: f32,   // 0..1: pull seams onto colour edges of the model's own texture (texedges.odin)
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -79,6 +81,7 @@ Chart_Key :: struct {
 	mode:    Seam_Mode,
 	hide:    f32,
 	up:      Up_Axis,
+	texture_edges: f32,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -157,18 +160,27 @@ unwrap :: proc(m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: 
 
 unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, marks = marks != nil ? marks.version : 0}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).
 		old := cache.key
-		stable := cache.has_ozone && old.marks != key.marks && old.quality == key.quality && old.mode == key.mode && old.hide == key.hide && old.up == key.up
+		stable := cache.has_ozone && old.marks != key.marks && old.quality == key.quality && old.mode == key.mode && old.hide == key.hide && old.up == key.up && old.texture_edges == key.texture_edges
 		if !cache.has_ozone || cache.key != key {
 			layout := cache.layout
 			cache.layout = {}
 			atlas_cache_destroy(cache)
 			cache.layout = layout
-			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), marks)
+			guide: []f32
+			if params.texture_edges > 0 {
+				arena: mem.Dynamic_Arena
+				mem.dynamic_arena_init(&arena)
+				defer mem.dynamic_arena_destroy(&arena)
+				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+				guide = texture_edge_strength(m)
+			}
+			defer delete(guide)
+			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), marks, guide, params.texture_edges)
 			cache.has_ozone, cache.key = true, key
 		} else {
 			r.repacked = true

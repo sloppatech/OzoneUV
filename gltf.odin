@@ -24,6 +24,9 @@ Gltf :: struct {
 	accessors:          []Gltf_Accessor,
 	bufferViews:        []Gltf_View,
 	buffers:            []struct { uri: string, byteLength: int },
+	materials:          []struct { pbrMetallicRoughness: struct { baseColorTexture: Maybe(struct { index: int }) } },
+	textures:           []struct { source: Maybe(int) },
+	images:             []struct { uri: string, bufferView: Maybe(int) },
 	extensionsRequired: []string,
 }
 
@@ -42,6 +45,7 @@ Gltf_Primitive :: struct {
 	attributes: map[string]int,
 	indices:    Maybe(int),
 	mode:       Maybe(int),
+	material:   Maybe(int),
 }
 
 @(private = "file")
@@ -244,7 +248,9 @@ load_gltf :: proc(path: string) -> (m: Mesh, ok: bool) {
 				if indexed && idx_i < len(doc.accessors) do idx_acc = doc.accessors[idx_i]
 				count := indexed ? idx_acc.count : p_acc.count
 				order := flip ? [3]int{0, 2, 1} : [3]int{0, 1, 2}
+				mat := i32(prim.material.? or_else -1)
 				for c0 := 0; c0 + 2 < count; c0 += 3 {
+					append(&ctx.b.mesh.face_material, mat)
 					for k in order {
 						vi := c0 + k
 						if indexed {
@@ -287,6 +293,35 @@ load_gltf :: proc(path: string) -> (m: Mesh, ok: bool) {
 		mesh_load_error = "glTF data is missing or compressed (Draco/meshopt are not supported)"
 		return {}, false
 	}
+	// Base colour textures, one per material (from the GLB chunk, a data URI
+	// or a file next to the .gltf), for seams along colour edges.
+	for mat in doc.materials {
+		img: Material_Image
+		tex, has_tex := mat.pbrMetallicRoughness.baseColorTexture.?
+		if has_tex && tex.index >= 0 && tex.index < len(doc.textures) {
+			if s, has_s := doc.textures[tex.index].source.?; has_s && s >= 0 && s < len(doc.images) {
+				im := doc.images[s]
+				if vi, has_v := im.bufferView.?; has_v && vi >= 0 && vi < len(doc.bufferViews) {
+					v := doc.bufferViews[vi]
+					if v.buffer >= 0 && v.buffer < len(r.buffers) && v.byteOffset + v.byteLength <= len(r.buffers[v.buffer]) {
+						img = image_from_bytes(r.buffers[v.buffer][v.byteOffset:][:v.byteLength])
+					}
+				} else if strings.has_prefix(im.uri, "data:") {
+					if comma := strings.index_byte(im.uri, ','); comma >= 0 {
+						decoded, derr := base64.decode(im.uri[comma + 1:], allocator = alloc)
+						if derr == nil do img = image_from_bytes(decoded)
+					}
+				} else if im.uri != "" {
+					uri, _ := strings.replace_all(im.uri, "%20", " ", alloc)
+					p, _ := filepath.join({dir, uri}, alloc)
+					img = image_from_file(p)
+				}
+			}
+		}
+		append(&b.mesh.images, img)
+	}
+	for &fm in b.mesh.face_material do if int(fm) >= len(b.mesh.images) do fm = -1
+
 	if !has_uv do clear(&b.mesh.uvs)
 	if !normals_ok do clear(&b.mesh.normals) // computed by mesh_load
 	return b.mesh, true

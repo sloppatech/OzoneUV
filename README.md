@@ -15,7 +15,8 @@ seam search and packer, for comparison.
 ## Building
 
 Needs an Odin compiler (any recent nightly). raylib and stb ship with Odin.
-`lib\xatlas.lib` is prebuilt and kept in the repository.
+`lib\xatlas.lib`, `lib\ufbx.lib` and `lib\ozone_image.lib` are prebuilt and
+kept in the repository.
 
 ```
 odin build . -o:speed          # or build_release.bat
@@ -49,6 +50,7 @@ or use **Open…**:
 | Upright | Turn charts so the model's up points up in the UV map (bricks, wood grain, text). Flat-lying charts (tops, floors) still turn freely. Costs some packing density |
 | Cuts: Off / Few / More | Cut charts that hold the packing back (after Box Cutter, SIGGRAPH 2018): long bands and charts that leave big empty spaces. Every triangle keeps its UVs, so distortion stays the same. Seam cost grows by at most 30% (Few, the default) or 50% (More). Round objects get at most one cut, mirroring their seam |
 | Hide seams (0..1) | Pulls Ozone's seams into occluded and downward-facing places (ambient occlusion + facing). Default 0.6 |
+| Texture edges (0..1) | Pulls Ozone's seams onto colour edges of the model's own texture (skin against cloth, paint against metal), where the colour change hides them. Needs a base colour texture (glTF/GLB, or OBJ with `map_Kd`) and the file's UVs. Default 0 (off); 0.5 works well. See `docs/texture-edges.md` |
 | Up: Y / Z | Which axis points up: for "facing down", and to stand Z-up files upright in the view |
 | Seam search: xatlas / xatlas fast / Ozone | Who places the seams. **Ozone** (default): ozone's own cutting, few seams in creases, round objects one seam or two mirrored halves (`docs/cutting.md`). xatlas: many small charts; "fast" is our quicker patch of it |
 | Flatten: xatlas / LSCM / SLIM | Who flattens the charts: xatlas, ozone's own LSCM (keeps angles), or SLIM (keeps angles *and* areas, never flips; the best quality) |
@@ -83,6 +85,7 @@ ozone IN OUT [options]        unwrap IN (.obj .gltf .glb .fbx .dae, or via a con
   --no-rotate      keep charts unrotated when packing
   --upright        turn charts so the model's up points up in the UV map
   --pack-cuts C    off | few (default) | more: cut charts to pack tighter
+  --texture-edges T  0..1: seams onto colour edges of the model's texture
   --pack P         ozone (default) | xatlas
   --layout PNG     also write the UV layout as an image
   --seams M        ozone (default) | standard | fast

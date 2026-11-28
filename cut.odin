@@ -63,7 +63,7 @@ corner_topo_destroy :: proc(t: ^Corner_Topo) {
 // `vis` (per vertex, may be nil) and `hide` make seams cheaper where they are
 // hard to see: an edge's cost is scaled by (0.05 + 0.95 visibility)^(2 hide),
 // so at hide = 1 a hidden edge is up to ~8x cheaper than one in plain view.
-corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0, marks: ^Seam_Marks = nil) -> (t: Corner_Topo) {
+corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0) -> (t: Corner_Topo) {
 	nc := len(m.indices)
 	nf := nc / 3
 	t.opp = make([]i32, nc)
@@ -122,6 +122,11 @@ corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0, marks: ^Seam
 	if vis != nil && hide > 0 do for c in 0 ..< nc {
 		ve := (vis[m.indices[c]] + vis[m.indices[next_corner(c)]]) / 2
 		t.cost[c] *= math.pow(0.05 + 0.95 * clamp(ve, 0, 1), 2 * hide)
+	}
+	// Colour edges of the texture (texedges.odin): cheap like hidden places,
+	// in the same form as the visibility factor above.
+	if guide != nil && len(guide) == nc && follow > 0 do for c in 0 ..< nc {
+		t.cost[c] *= math.pow(1 - 0.95 * clamp(guide[c], 0, 1), 2 * follow)
 	}
 	return
 }
@@ -844,7 +849,7 @@ quality_to_max_energy :: proc(q: f32) -> f64 {
 
 // Segments and flattens the mesh. Returns the charts in model units, ready
 // for pack_uv_charts.
-ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, marks: ^Seam_Marks = nil) -> (charts: Uv_Charts) {
+ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0) -> (charts: Uv_Charts) {
 	sync.atomic_store(&unwrap_progress, 0)
 	nf := triangle_count(m)
 	vis: []f32
@@ -852,7 +857,7 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 	defer delete(vis)
 	trace := os.get_env("OZONE_TRACE", context.temp_allocator) != ""
 	cu := Cutter{
-		m = m, topo = corner_topo_build(m, vis, hide, marks),
+		m = m, topo = corner_topo_build(m, vis, hide, marks, guide, follow),
 		cut = make([]bool, 3 * nf), piece_of = make([]i32, nf),
 		root_of = make([]i32, nf),
 		in_set = make([]i32, nf), local_of = make([]i32, nf), // this thread's scratch

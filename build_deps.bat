@@ -32,3 +32,13 @@ lib /nologo /OUT:lib\ufbx.lib lib\ufbx.obj lib\ozone_fbx.obj
 if errorlevel 1 exit /b 1
 del lib\ufbx.obj lib\ozone_fbx.obj
 echo Built lib\ufbx.lib
+
+rem Images: a private copy of stb_image (third_party\stb, public domain / MIT)
+rem behind a small shim (native\ozone_image.c), so JPEG and the rest decode
+rem even though raylib brings its own restricted stb_image.
+cl /nologo /c /O2 /MD /DNDEBUG native\ozone_image.c /Fo:lib\ozone_image.obj
+if errorlevel 1 exit /b 1
+lib /nologo /OUT:lib\ozone_image.lib lib\ozone_image.obj
+if errorlevel 1 exit /b 1
+del lib\ozone_image.obj
+echo Built lib\ozone_image.lib

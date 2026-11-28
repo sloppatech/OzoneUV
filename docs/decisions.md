@@ -98,3 +98,47 @@ user put the PDF into the project folder, and its text was read with
 
 - `*.pdf` is now ignored by git: research papers (the Box Cutter PDF) stay
   in the folder for reading, but are not committed (copyright, and 34 MB).
+
+## Seams along colour edges of the texture, `texedges.odin`
+
+The user found this idea the most interesting of the edge-guided seams. The
+research review (REFERENCES.md, section 5) found no paper that does exactly
+this, so it is built from established parts.
+
+1. **Research parts:**
+   - Canny (1986) for the edges: Gaussian σ = 1.4, non-maximum suppression,
+     hysteresis with high:low = 2.5. Canny recommends 2:1 to 3:1.
+   - Di Zenzo (1986) for the gradient of a colour image: the largest
+     eigenvalue of the summed structure tensor. This is the standard
+     multi-channel gradient; we use it instead of converting to grey first,
+     so a red/green edge of equal brightness is still found.
+   - The cost factor has the same form as the ambient-occlusion factor
+     (Seamster's idea: seams where they are inconspicuous):
+     cost × (1 − 0.95·strength)^(2·setting).
+2. **Our choices:**
+   - **High threshold:** the 85th percentile of the thinned gradient, but at
+     least 0.25. The floor keeps the detector from finding "edges" in smooth
+     or noisy textures.
+   - **Downscaling:** textures larger than 2048 are halved for edge
+     detection.
+   - **Sampling:** each mesh edge is sampled along its own UVs, one sample per
+     pixel (2–256). A sample counts 1 on an edge pixel and 0.5 next to one,
+     so the mesh edge that lies exactly on the colour edge wins. With a plain
+     "within one pixel" test, the tube test put the slit on the neighbouring
+     column.
+   - **Material borders:** edges between two different materials count as
+     colour edges (strength 1).
+   - **Both sides:** an edge takes the stronger value of its two sides.
+3. **Off by default** (`--texture-edges 0`, GUI "Texture edges" 0). It is
+   new and not yet judged by the artist. A wrong default would change every
+   textured model.
+4. **Only glTF/GLB and OBJ** read textures for now: the base colour texture,
+   `TEXCOORD_0` and `map_Kd`. FBX and Collada textures come later.
+5. **Image decoding:** stb_image through the vendor binding read no JPEG
+   ("unknown image type"): the linker resolves the symbols to raylib's built-in
+   copy, which is compiled for PNG only. Odin's own `core:image/jpeg` can't
+   read progressive JPEGs, and the Schooner's textures are progressive. So
+   OzoneUV compiles its own copy of stb_image v2.27 (taken from the Odin
+   installation, not downloaded; public domain / MIT) with every symbol
+   static, behind a three-function shim (`native/ozone_image.c`,
+   `lib/ozone_image.lib`, built by `build_deps.bat`).

@@ -21,6 +21,8 @@ Mesh :: struct {
 	indices:   [dynamic]u32,    // 3 per triangle, into positions
 	normals:   [dynamic][3]f32, // per corner (len == len(indices)); hard edges survive
 	uvs:       [dynamic][2]f32, // per corner, the file's own UVs; empty if it had none
+	face_material: [dynamic]i32,            // per triangle: index into images (-1: none); empty if unknown
+	images:        [dynamic]Material_Image, // per material: its base colour texture (empty if it has none)
 }
 
 mesh_destroy :: proc(m: ^Mesh) {
@@ -28,6 +30,9 @@ mesh_destroy :: proc(m: ^Mesh) {
 	delete(m.indices)
 	delete(m.normals)
 	delete(m.uvs)
+	delete(m.face_material)
+	for &img in m.images do material_image_destroy(&img)
+	delete(m.images)
 	m^ = {}
 }
 
@@ -124,6 +129,14 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 	corner_n: [dynamic][3]f32 // zero vector = "compute it"
 	corner_v: [dynamic]int
 	defer { delete(corner_uv); delete(corner_n); delete(corner_v) }
+	// Materials: "usemtl" per face, base colour textures from the "mtllib" files.
+	mat_names := make(map[string]i32)
+	defer { for k in mat_names do delete(k); delete(mat_names) }
+	mtl_files: [dynamic]string
+	defer { for f in mtl_files do delete(f); delete(mtl_files) }
+	tri_mat: [dynamic]i32
+	defer delete(tri_mat)
+	current_mat: i32 = -1
 
 	text := string(data)
 	line_no := 0
@@ -150,6 +163,11 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 			t: [2]f32
 			for k in 0 ..< 2 do t[k], _ = strconv.parse_f32(fields[1 + k])
 			append(&tex, t)
+		case "usemtl":
+			name := strings.trim_space(line[len("usemtl"):])
+			current_mat = obj_material(&mat_names, &b.mesh, name)
+		case "mtllib":
+			append(&mtl_files, strings.clone(strings.trim_space(line[len("mtllib"):])))
 		case "vn":
 			if len(fields) < 4 do continue
 			n: [3]f32
@@ -184,6 +202,7 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 			}
 			// Fan triangulation (fine for the convex polygons OBJ files hold).
 			for k in 1 ..< len(face) - 1 {
+				append(&tri_mat, current_mat)
 				for c in ([3]Corner{face[0], face[k], face[k + 1]}) {
 					append(&corner_v, c.v)
 					if c.t >= 0 do append(&corner_uv, tex[c.t])
@@ -200,7 +219,47 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 	for v in corner_v do append(&b.mesh.indices, builder_add(&b, pos[v]))
 	if all_have_uv do for t in corner_uv do append(&b.mesh.uvs, t)
 	if all_have_normal do for n in corner_n do append(&b.mesh.normals, linalg.normalize0(n))
+	if len(mat_names) > 0 {
+		for t in tri_mat do append(&b.mesh.face_material, t)
+		load_mtl_textures(path, mtl_files[:], mat_names, &b.mesh)
+	}
 	return b.mesh, true
+}
+
+// Base colour textures ("map_Kd") of the materials the faces use. The file
+// name is the last field (options such as -s come before it); it is looked
+// for next to the .mtl, then by its bare name.
+@(private = "file")
+load_mtl_textures :: proc(obj_path: string, files: []string, names: map[string]i32, m: ^Mesh) {
+	dir := filepath.dir(obj_path)
+	for f in files {
+		mtl_path, _ := filepath.join({dir, f}, context.temp_allocator)
+		data, err := os.read_entire_file(mtl_path, context.temp_allocator)
+		if err != nil do continue
+		text := string(data)
+		current: i32 = -1
+		for line_raw in strings.split_lines_iterator(&text) {
+			line := strings.trim_space(line_raw)
+			switch {
+			case strings.has_prefix(line, "newmtl"):
+				current = names[strings.trim_space(line[len("newmtl"):])] or_else -1
+			case strings.has_prefix(line, "map_Kd") && current >= 0 && m.images[current].w == 0:
+				rest := strings.trim_space(line[len("map_Kd"):])
+				fields := strings.fields(rest, context.temp_allocator)
+				if len(fields) == 0 do continue
+				name := fields[len(fields) - 1]
+				if !strings.has_prefix(fields[0], "-") do name = rest // a plain name may contain spaces
+				name, _ = strings.replace_all(name, "\\", "/", context.temp_allocator)
+				p, _ := filepath.join({dir, name}, context.temp_allocator)
+				img := image_from_file(p)
+				if img.w == 0 {
+					p2, _ := filepath.join({dir, filepath.base(name)}, context.temp_allocator)
+					img = image_from_file(p2)
+				}
+				m.images[current] = img
+			}
+		}
+	}
 }
 
 // Writes the mesh with a new set of UVs. `uv_index` gives, per corner, which

@@ -6,12 +6,12 @@ with thanks.
 
 | Component                                      | Used for                                           | Licence                              |
 | ---------------------------------------------- | -------------------------------------------------- | ------------------------------------ |
-| xatlas, by Jonathan Young (based on thekla_atlas and NVIDIA Texture Tools) | Seams, flattening and packing (for now) | MIT |
+| xatlas, by Jonathan Young (based on thekla_atlas and NVIDIA Texture Tools) | Alternative seam search, flattening and packing, for comparison | MIT |
 | ufbx, by Samuli Raivio | Reading FBX files | MIT (or public domain) |
 | Odin core library, by Ginger Bill              | Language runtime, JSON, threads, file I/O          | zlib                                 |
 | raylib, by Ramon Santamaria (@raysan5)         | Window, input, 3D drawing                          | zlib                                 |
 | raygui, by Ramon Santamaria (@raysan5)         | Buttons, sliders and other controls                | zlib (same terms as raylib)          |
-| stb_image and stb_image_write, by Sean Barrett | Writing the layout PNG                             | Public domain or MIT, at your choice |
+| stb_image and stb_image_write, by Sean Barrett | Writing the layout PNG; reading base colour textures (our own copy of stb_image v2.27 in `third_party/stb`, built into `lib/ozone_image.lib`) | Public domain or MIT, at your choice |
 
 On Windows, ozone also uses system components (the common dialogs for Open
 and Save As) and loads an installed system font (Cascadia Mono or Consolas).

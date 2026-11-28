@@ -830,6 +830,9 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		ozone := app.params.mode == .Ozone
 		row_slider(&r, "Hide seams", fmt.tprintf("%.2f", app.params.hide), &app.params.hide, 0, 1, 110, ozone)
 		app.params.hide = math.round(app.params.hide * 20) / 20
+		tex := ozone && mesh_has_texture(app.mesh)
+		row_slider(&r, "Texture edges", fmt.tprintf("%.2f", app.params.texture_edges), &app.params.texture_edges, 0, 1, 90, tex)
+		app.params.texture_edges = math.round(app.params.texture_edges * 20) / 20
 		row_label(&r, "Up", ACCENT)
 		{
 			u := i32(app.params.up)

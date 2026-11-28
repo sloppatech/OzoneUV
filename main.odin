@@ -43,6 +43,9 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    LSCM followed by SLIM, on its own sparse solver
   --hide H         0..1: pull seams into occluded and downward-facing places
                    (default 0.6; Ozone seam search)
+  --texture-edges T  0..1: pull seams onto colour edges of the model's own
+                   texture (default 0: off; needs a base colour texture and
+                   the file's UVs)
   --up y|z         which axis points up (default y; z for many OBJ exports)
   --layout PNG     also write the UV layout as an image
 ozone --selftest              unwrap test meshes and check the results
@@ -128,6 +131,9 @@ cli :: proc(args: []string) -> int {
 		case "--hide":
 			h, _ := strconv.parse_f32(next(args, &i))
 			params.hide = clamp(h, 0, 1)
+		case "--texture-edges":
+			e, _ := strconv.parse_f32(next(args, &i))
+			params.texture_edges = clamp(e, 0, 1)
 		case "--up":
 			switch next(args, &i) {
 			case "y", "Y": params.up = .Y
@@ -149,6 +155,11 @@ cli :: proc(args: []string) -> int {
 	if !ok { fmt.eprintf("%s: %s\n", in_path, mesh_load_error); return 1 }
 	defer mesh_destroy(&m)
 	fmt.printf("%s: %d vertices, %d triangles\n", filepath.base(in_path), len(m.positions), triangle_count(m))
+	if len(m.images) > 0 {
+		textured := 0
+		for img in m.images do if img.w > 0 do textured += 1
+		fmt.printfln("materials: %d, %d with a base colour texture", len(m.images), textured)
+	}
 	if own, has_own := result_from_mesh_uvs(m); has_own {
 		// The file's own UVs, measured the same way (to compare with an artist's map).
 		fmt.printfln("file's own UVs: %d charts  seams %.3g  stretch %.3f, %.0f%% over 10%%, worst %.2f",
@@ -163,7 +174,7 @@ cli :: proc(args: []string) -> int {
 	r.ms = time.duration_milliseconds(time.tick_since(t0))
 	fmt.println(describe_result(r))
 	if os.get_env("OZONE_WORST", context.temp_allocator) != "" do debug_worst_faces(m, r)
-	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" do debug_edges(m, r)
+	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" { debug_edges(m, r); debug_texture_edges(m, r) }
 	if os.get_env("OZONE_MIRROR", context.temp_allocator) != "" do debug_mirrored(m, r)
 	if os.get_env("OZONE_SCALES", context.temp_allocator) != "" do debug_chart_scales(m, r)
 	{
@@ -299,6 +310,7 @@ selftest :: proc() -> int {
 	cut_selftest(check, &failures)
 	packer_selftest(check, &failures)
 	boxcut_selftest(check, &failures)
+	texture_edges_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

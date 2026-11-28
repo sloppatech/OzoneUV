@@ -134,3 +134,24 @@ debug_mirrored :: proc(m: Mesh, r: Unwrap_Result) {
 	}
 	fmt.printfln("mirrored charts: %d of %d (%.1f%% of the UV area)", mirrored, total, 100 * m_area / max(t_area, 1e-30))
 }
+
+// Colour edges of the texture: their length, and how much of it the seams use.
+debug_texture_edges :: proc(m: Mesh, r: Unwrap_Result) {
+	g := texture_edge_strength(m)
+	defer delete(g)
+	if g == nil { fmt.println("texture edges: no base colour texture with the file's own UVs"); return }
+	seam := make(map[[2]u32]bool); defer delete(seam)
+	for e in r.seams do seam[e] = true
+	col, col_seam, all, seam_len: f64
+	for c in 0 ..< len(m.indices) {
+		va, vb := m.indices[c], m.indices[c - c % 3 + (c + 1) % 3]
+		if va > vb do continue // each edge once (from its lower-to-higher corner)
+		l := f64(linalg.length(m.positions[va] - m.positions[vb]))
+		key := [2]u32{va, vb}
+		all += l
+		on := key in seam
+		if on do seam_len += l
+		if g[c] >= 0.5 { col += l; if on do col_seam += l }
+	}
+	fmt.printfln("texture edges: %.1f%% of edge length lies on colour edges; %.1f%% of the seams lie on them", 100 * col / max(all, 1e-30), 100 * col_seam / max(seam_len, 1e-30))
+}

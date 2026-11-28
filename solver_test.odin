@@ -708,3 +708,68 @@ boxcut_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 	check(failures, abs(r1.stretch_l2 - r0.stretch_l2) < 1e-4 && abs(r1.stretch_max - r0.stretch_max) < 1e-3,
 		"same distortion after cutting: stretch %.5f vs %.5f, worst %.4f vs %.4f", r0.stretch_l2, r1.stretch_l2, r0.stretch_max, r1.stretch_max)
 }
+
+// Seams on colour edges: an open tube whose texture is red between 90° and
+// 225° and blue elsewhere. The tube needs one slit; with "texture edges" it
+// must run along one of the two colour edges.
+texture_edges_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("seams on colour edges of the texture")
+	N, M :: 32, 8
+	b: Builder
+	defer delete(b.index)
+	pos :: proc(j, i: int) -> [3]f32 {
+		a := 2 * math.PI * f32(j % N) / N
+		return {math.cos(a), f32(i) * 3 / M, math.sin(a)}
+	}
+	for i in 0 ..< M do for j in 0 ..< N {
+		c := [4][2]int{{j, i}, {j + 1, i}, {j + 1, i + 1}, {j, i + 1}}
+		for k in ([6]int{0, 2, 1, 0, 3, 2}) { // outward-facing
+			append(&b.mesh.indices, builder_add(&b, pos(c[k][0], c[k][1])))
+			append(&b.mesh.uvs, [2]f32{f32(c[k][0]) / N, f32(c[k][1]) / M})
+		}
+		append(&b.mesh.face_material, 0, 0)
+	}
+	m := b.mesh
+	defer mesh_destroy(&m)
+	for t in 0 ..< triangle_count(m) { n := face_normal(m, t); for _ in 0 ..< 3 do append(&m.normals, n) }
+	img := Material_Image{w = 64, h = 16, rgba = make([]u8, 64 * 16 * 4)}
+	for y in 0 ..< 16 do for x in 0 ..< 64 {
+		u := (f32(x) + 0.5) / 64
+		red := u >= 0.25 && u < 0.625 // columns 8 and 20 of the tube
+		img.rgba[(y * 64 + x) * 4 + 0] = red ? 220 : 30
+		img.rgba[(y * 64 + x) * 4 + 1] = 40
+		img.rgba[(y * 64 + x) * 4 + 2] = red ? 30 : 220
+		img.rgba[(y * 64 + x) * 4 + 3] = 255
+	}
+	append(&m.images, img)
+
+	// Which tube columns the seam's vertical edges lie on.
+	seam_columns :: proc(m: Mesh, r: Unwrap_Result) -> (cols: map[int]bool) {
+		cols = make(map[int]bool, 8, context.temp_allocator)
+		for e in r.seams {
+			a, bb := m.positions[e[0]], m.positions[e[1]]
+			if abs(a.x - bb.x) > 1e-4 || abs(a.z - bb.z) > 1e-4 do continue // not vertical
+			ang := math.atan2(a.z, a.x)
+			if ang < 0 do ang += 2 * math.PI
+			cols[int(math.round(ang / (2 * math.PI) * N)) % N] = true
+		}
+		return
+	}
+	p := DEFAULT_UNWRAP
+	p.mode, p.resolution, p.pack_cuts = .Ozone, 512, .Off
+	r0, e0 := unwrap(m, p)
+	defer unwrap_result_destroy(&r0)
+	p.texture_edges = 1
+	r1, e1 := unwrap(m, p)
+	defer unwrap_result_destroy(&r1)
+	c0, c1 := seam_columns(m, r0), seam_columns(m, r1)
+	on_edge := len(c1) == 1 && (8 in c1 || 20 in c1)
+	cols1 := make([dynamic]int, context.temp_allocator)
+	for k in c1 do append(&cols1, k)
+	cols0 := make([dynamic]int, context.temp_allocator)
+	for k in c0 do append(&cols0, k)
+	g := texture_edge_strength(m)
+	defer delete(g)
+	check(failures, g != nil && e0 == "" && e1 == "" && r1.chart_count == 1 && on_edge,
+		"tube: slit on column(s) %v with texture edges (colour edges at 8 and 20), %v without", cols1[:], cols0[:])
+}
