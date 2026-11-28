@@ -274,3 +274,76 @@ lscm_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: 
 		delete(r.face_heat); delete(r.seams)
 	}
 }
+
+// SLIM: from a bad start (Tutte, forced) to near-isometric on a flat patch,
+// and lower distortion than LSCM on a hemisphere (which cannot be flattened
+// without distortion), never flipping a triangle.
+slim_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("SLIM (own solver)")
+	stretch_of :: proc(m: Mesh, verts: []u32, uvs: [][2]f32) -> (l2, worst: f32, flipped: int) {
+		r: Unwrap_Result
+		r.uvs = uvs
+		r.uv_index = make([]u32, len(m.indices), context.temp_allocator)
+		id := make(map[u32]u32, context.temp_allocator)
+		for v, i in verts do id[v] = u32(i)
+		for c in 0 ..< len(m.indices) do r.uv_index[c] = id[m.indices[c]]
+		r.face_chart = make([]i32, triangle_count(m), context.temp_allocator)
+		r.chart_count = 1
+		measure(m, &r)
+		defer { delete(r.face_heat); delete(r.seams) }
+		for t in 0 ..< triangle_count(m) {
+			a, b, c := uvs[r.uv_index[3 * t]], uvs[r.uv_index[3 * t + 1]], uvs[r.uv_index[3 * t + 2]]
+			if (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) <= 0 do flipped += 1
+		}
+		return r.stretch_l2, r.stretch_max, flipped
+	}
+	// Flat, slightly irregular patch, started from Tutte (a circle).
+	{
+		m: Mesh
+		defer mesh_destroy(&m)
+		W, H := 30, 12
+		for j in 0 ..= H do for i in 0 ..= W {
+			jit := 0.2 * math.sin(f32(i * 5 + j * 11)) / f32(W)
+			append(&m.positions, [3]f32{f32(i) / f32(W) * 3 + jit, f32(j) / f32(H), 0})
+		}
+		for j in 0 ..< H do for i in 0 ..< W {
+			a := u32(j * (W + 1) + i)
+			append(&m.indices, a, a + 1, a + u32(W + 2), a, a + u32(W + 2), a + u32(W + 1))
+		}
+		compute_smooth_normals(&m)
+		faces := make([]i32, triangle_count(m), context.temp_allocator)
+		for &f, i in faces do f = i32(i)
+		verts, _, _ := lscm_flatten(m, faces, context.temp_allocator)
+		uvs, st, ok := slim_flatten(m, verts, faces, nil, 200)
+		defer delete(uvs)
+		l2, worst, flipped := stretch_of(m, verts, uvs)
+		check(failures, ok && st.init == .Tutte && flipped == 0 && worst < 1.05,
+			"flat patch from Tutte: energy %.3f -> %.4f in %d iterations, stretch %.4f, worst %.3f, %d flipped",
+			st.energy_start, st.energy_end, st.iterations, l2, worst, flipped)
+	}
+	// Hemisphere: compare with LSCM.
+	{
+		s := make_test_sphere(16)
+		defer mesh_destroy(&s)
+		faces := make([dynamic]i32, context.temp_allocator)
+		for t in 0 ..< triangle_count(s) {
+			cz := s.positions[s.indices[3 * t]].z + s.positions[s.indices[3 * t + 1]].z + s.positions[s.indices[3 * t + 2]].z
+			if cz > 0.15 do append(&faces, i32(t))
+		}
+		verts, luv, lok := lscm_flatten(s, faces[:], context.temp_allocator)
+		uvs, st, ok := slim_flatten(s, verts, faces[:], luv)
+		defer delete(uvs)
+		// Measure on a mesh made of the hemisphere triangles only.
+		h: Mesh
+		defer mesh_destroy(&h)
+		for p in s.positions do append(&h.positions, p)
+		for t in faces do for k in 0 ..< 3 do append(&h.indices, s.indices[3 * int(t) + k])
+		compute_smooth_normals(&h)
+		l_l2, l_worst, l_flip := stretch_of(h, verts, luv)
+		s_l2, s_worst, s_flip := stretch_of(h, verts, uvs)
+		check(failures, lok && ok && s_flip == 0 && st.energy_end < st.energy_start && s_worst < l_worst,
+			"hemisphere: energy %.4f (LSCM) -> %.4f (SLIM, %d iterations); worst stretch %.3f -> %.3f; flipped %d -> %d",
+			st.energy_start, st.energy_end, st.iterations, l_worst, s_worst, l_flip, s_flip)
+		_ = l_l2; _ = s_l2
+	}
+}

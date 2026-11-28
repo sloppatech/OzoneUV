@@ -91,3 +91,38 @@ next step.
    "two mirrored cuts" on a sphere.
 4. **Packing** of our own (skyline + TABI-style compaction), then xatlas can
    go.
+
+## 5. SLIM (added the same day)
+
+`slim.odin`: SLIM (Rabinovich et al. 2017) on the solver. It works as
+follows:
+- **Start:** LSCM when that has no flipped triangles, otherwise Tutte
+  (Floater 1997).
+- **Each step:** a reweighted as-rigid-as-possible step towards the symmetric
+  Dirichlet energy. The pattern is analysed once and only refactored after
+  that.
+- **Line search:** stops short of the first triangle flip (Smith & Schaefer
+  2015), then halves until the energy drops.
+- **Results are reproducible:** boundaries and pins follow the face order,
+  not hash-map order.
+
+**Tests:**
+- A flat patch started from a circle reaches energy 1.0000 (isometric) in 17
+  iterations.
+- A hemisphere's worst stretch goes from 1.37 (LSCM) to 1.15, with no flips.
+
+**Same seams (Fast seam search), three flatteners.** "Over 10%" is the share
+of surface stretched or squashed by more than 10%; "worst" is the most
+distorted triangle.
+
+| Mesh | xatlas: over 10% / worst | LSCM: over 10% / worst | SLIM: over 10% / worst | SLIM time (total) |
+|---|---|---|---|---|
+| Gazebo, 304 charts | 1% / 1.40 | 4% / 1.77 | **0% / 1.51** | 0.55 s |
+| 30k sphere | 98% / 1.23 | 7% / 1.13 | **4% / 1.08** | 1.05 s |
+| 30k sphere, other cut | 1% / 1.10 | 26% / 1.14 | **1% / 1.07** | 2.2 s |
+| 120k sphere | 100% / 1.18 | 35% / 1.14 | **0% / 1.04** | 13.8 s |
+| Lion, 160k triangles, 1314 charts | 16% / **846** | 16% / 3.29 | **1% / 1.49** | 27 s (xatlas 21 s) |
+
+On the lion, xatlas's own flattening collapses some triangles (worst 846×).
+SLIM never does. The seams are still xatlas's (1314 jagged charts), so our
+own cutting is the next step.

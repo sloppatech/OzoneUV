@@ -36,8 +36,9 @@ Unwrap_Params :: struct {
 Flatten :: enum i32 {
 	Xatlas,
 	Lscm,
+	Slim, // LSCM (or Tutte), then SLIM: balances angles and areas, never flips
 }
-FLATTEN_NAMES := []string{"xatlas", "LSCM"}
+FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
 DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Standard, flatten = .Xatlas}
 
@@ -79,6 +80,8 @@ Unwrap_Result :: struct {
 	ms:           f64,
 	repacked:     bool, // charts came from the cache; only packing ran
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
+	slim_iterations: int, // total SLIM iterations over all charts
+	slim_tutte:      int, // charts where SLIM had to start from Tutte (LSCM had flips)
 }
 
 unwrap_result_destroy :: proc(r: ^Unwrap_Result) {
@@ -181,7 +184,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params) -> (r
 	for t in 0 ..< len(r.face_chart) do r.face_chart[t] = out.vertexArray[out.indexArray[3 * t]].chartIndex
 
 	measure(m, &r)
-	if params.flatten == .Lscm {
+	if params.flatten != .Xatlas {
 		failed, lerr := reflatten_with_lscm(m, &r, params)
 		if lerr != "" do return r, lerr
 		r.lscm_failed = failed

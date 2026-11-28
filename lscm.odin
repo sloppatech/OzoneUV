@@ -45,7 +45,13 @@ lscm_flatten :: proc(m: Mesh, faces: []i32, allocator := context.allocator) -> (
 		half[{a, b}] = true
 	}
 	boundary := make([dynamic][2]i32, context.temp_allocator)
-	for e in half do if !({e[1], e[0]} in half) do append(&boundary, e)
+	// In face order, not map order: the pins (and so the result) must not
+	// change from run to run.
+	for f in faces do for k in 0 ..< 3 {
+		a := local[m.indices[3 * int(f) + k]]
+		b := local[m.indices[3 * int(f) + (k + 1) % 3]]
+		if !({b, a} in half) do append(&boundary, [2]i32{a, b})
+	}
 	if len(boundary) == 0 do return // closed: needs a cut
 
 	// Pins: two boundary vertices far apart (a farthest-point pair).
@@ -163,6 +169,8 @@ lscm_flatten :: proc(m: Mesh, faces: []i32, allocator := context.allocator) -> (
 // xatlas's packer (packing is the next part to replace). Charts that cannot be
 // flattened keep the previous unwrap's shape.
 reflatten_with_lscm :: proc(m: Mesh, r: ^Unwrap_Result, params: Unwrap_Params) -> (failed: int, err: string) {
+	slim_iterations, slim_tutte := 0, 0
+	defer { r.slim_iterations = slim_iterations; r.slim_tutte = slim_tutte }
 	// Faces per chart.
 	chart_faces := make([][dynamic]i32, r.chart_count, context.temp_allocator)
 	for c, t in r.face_chart do append(&chart_faces[c], i32(t))
@@ -174,6 +182,16 @@ reflatten_with_lscm :: proc(m: Mesh, r: ^Unwrap_Result, params: Unwrap_Params) -
 	for faces in chart_faces {
 		if len(faces) == 0 do continue
 		verts, cuv, ok := lscm_flatten(m, faces[:], context.temp_allocator)
+		if params.flatten == .Slim {
+			// SLIM starts from LSCM when that has no flipped triangles, else from Tutte.
+			init := ok ? cuv : nil
+			suv, stats, sok := slim_flatten(m, verts, faces[:], init)
+			if sok {
+				cuv, ok = suv, true
+				slim_iterations += stats.iterations
+				if stats.init == .Tutte do slim_tutte += 1
+			}
+		}
 		base := u32(len(uvs))
 		if ok {
 			id := make(map[u32]u32, len(verts), context.temp_allocator)

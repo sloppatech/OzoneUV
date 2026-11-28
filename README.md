@@ -8,9 +8,9 @@ Windows already has (the same as tileit).
 
 **Status: build step 2** of the plan in `../TileIT/UnwrapIT-design.md`.
 xatlas finds the seams and packs. Flattening can be xatlas's or ozone's own
-LSCM, on ozone's own sparse solver (nested dissection + LDLᵀ, pure Odin; see
-`docs/solver-research.md`). SLIM, our own cutting, AO-aware seams, the seam
-brush and the Tileable mode come next.
+LSCM or SLIM, on ozone's own sparse solver (nested dissection + LDLᵀ, pure
+Odin; see `docs/solver-research.md`). Our own cutting (round objects: one seam
+or two mirrored), AO-aware seams, the seam brush and the Tileable mode come next.
 
 ## Building
 
@@ -44,7 +44,7 @@ or use **Open…**:
 | Fewer seams ↔ Less stretch | Larger charts with more distortion, or smaller charts with less |
 | Rotate charts | Let the packer rotate charts to fit tighter |
 | Seam search: Standard / Fast / Multi-core | How xatlas finds seams. Fast grows charts incrementally (much quicker on big organic meshes; charts can differ slightly). Multi-core is not built yet |
-| Flatten: xatlas / LSCM | Who flattens the charts: xatlas, or ozone's own LSCM on its own sparse solver |
+| Flatten: xatlas / LSCM / SLIM | Who flattens the charts: xatlas, ozone's own LSCM (keeps angles), or SLIM (keeps angles *and* areas, never flips; the best quality) |
 | Checker / Texture / Stretch / Charts (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched |
 | Tiles | How often the checker or texture repeats |
 | Wireframe (W), Seams | Overlays |
@@ -71,7 +71,7 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
   --no-rotate      keep charts unrotated when packing
   --layout PNG     also write the UV layout as an image
   --seams M        standard | fast | multicore
-  --flatten F      xatlas | lscm
+  --flatten F      xatlas | lscm | slim
 ozone --selftest              unwrap test meshes and check the results
 ozone --bench-solver          time the sparse solver on growing meshes
 ozone --make-test OUT.obj [cube|sphere] [N]

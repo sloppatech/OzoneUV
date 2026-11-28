@@ -550,7 +550,7 @@ gui :: proc(initial_file := "", autotest_out := "") {
 				shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); phase = 2
 			case phase == 2:
 				// A packing-only change plus our own flattening: keeps the seams.
-				app.params.padding = 12; app.params.flatten = .Lscm; phase = 3
+				app.params.padding = 12; app.params.flatten = .Slim; phase = 3
 			case phase == 3 && app.job == nil && app.has_result && app.result.repacked:
 				app.view = .Stretch; app.wire = true; build_gpu(&app); phase = 4
 			case phase == 4:

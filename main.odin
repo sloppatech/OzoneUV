@@ -31,8 +31,8 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
   --seams M        seam search: standard (xatlas as published), fast (same
                    charts, grown incrementally) or multicore (regions in
                    parallel; seams may differ near region borders)
-  --flatten F      xatlas (default) or lscm: ozone's own LSCM on its own
-                   sparse solver, applied to the same charts
+  --flatten F      xatlas (default), lscm or slim: ozone's own LSCM, or
+                   LSCM followed by SLIM, on its own sparse solver
   --layout PNG     also write the UV layout as an image
 ozone --selftest              unwrap test meshes and check the results
 ozone --make-test OUT.obj [cube|sphere] [N]
@@ -91,8 +91,9 @@ cli :: proc(args: []string) -> int {
 			switch next(args, &i) {
 			case "xatlas": params.flatten = .Xatlas
 			case "lscm":   params.flatten = .Lscm
+			case "slim":   params.flatten = .Slim
 			case:
-				fmt.eprintln("--flatten takes xatlas or lscm")
+				fmt.eprintln("--flatten takes xatlas, lscm or slim")
 				return 2
 			}
 		case "--layout":    layout = next(args, &i)
@@ -115,6 +116,7 @@ cli :: proc(args: []string) -> int {
 	defer unwrap_result_destroy(&r)
 	r.ms = time.duration_milliseconds(time.tick_since(t0))
 	fmt.println(describe_result(r))
+	if r.slim_iterations > 0 do fmt.printfln("SLIM: %d iterations over all charts, %d started from Tutte", r.slim_iterations, r.slim_tutte)
 	if r.lscm_failed > 0 do fmt.printfln("LSCM could not flatten %d chart(s); they keep xatlas's shape", r.lscm_failed)
 
 	if !save_obj(out_path, m, r.uvs, r.uv_index) { fmt.eprintln("cannot write", out_path); return 1 }
@@ -220,6 +222,7 @@ selftest :: proc() -> int {
 
 	solver_selftest(check, &failures)
 	lscm_selftest(check, &failures)
+	slim_selftest(check, &failures)
 
 	fmt.println("glTF")
 	{
