@@ -7,6 +7,7 @@ with thanks.
 | Component                                      | Used for                                           | Licence                              |
 | ---------------------------------------------- | -------------------------------------------------- | ------------------------------------ |
 | xatlas, by Jonathan Young (based on thekla_atlas and NVIDIA Texture Tools) | Seams, flattening and packing (for now) | MIT |
+| ufbx, by Samuli Raivio | Reading FBX files | MIT (or public domain) |
 | Odin core library, by Ginger Bill              | Language runtime, JSON, threads, file I/O          | zlib                                 |
 | raylib, by Ramon Santamaria (@raysan5)         | Window, input, 3D drawing                          | zlib                                 |
 | raygui, by Ramon Santamaria (@raysan5)         | Buttons, sliders and other controls                | zlib (same terms as raylib)          |
@@ -97,6 +98,34 @@ Used under the MIT alternative (the public-domain alternative also applies):
 
 ```
 Copyright (c) 2017 Sean Barrett
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## ufbx
+
+FBX import. ozone uses it under the MIT licence (Alternative A); the full
+dual-licence text is in `third_party/ufbx/LICENSE`.
+
+```
+MIT License
+Copyright (c) 2020 Samuli Raivio
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in

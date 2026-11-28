@@ -7,6 +7,9 @@ import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:math/rand"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
 import "core:time"
 
 // Triplets of (graph Laplacian of a w x h grid) + shift * I.
@@ -462,5 +465,39 @@ cut_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: .
 		defer unwrap_result_destroy(&r)
 		check(failures, err == "" && r.chart_count == 6 && r.stretch_max < 1.05 && flips(cube, r) == 0,
 			"cube: %d charts (its faces), worst stretch %.3f, %d flipped", r.chart_count, r.stretch_max, flips(cube, r))
+	}
+}
+
+// Export round trips: write the unwrapped sphere as .glb, .gltf and .fbx,
+// read it back (the .fbx through ufbx, an independent reader), and compare
+// triangles, positions and UVs.
+export_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("export round trips")
+	s := make_test_sphere(8)
+	defer mesh_destroy(&s)
+	p := DEFAULT_UNWRAP
+	p.resolution = 512
+	r, err := unwrap(s, p)
+	defer unwrap_result_destroy(&r)
+	if err != "" { check(failures, false, "unwrap for export: %s", err); return }
+	dir := os.temp_directory(context.temp_allocator) or_else "."
+	for ext in ([]string{".glb", ".gltf", ".fbx"}) {
+		path, _ := filepath.join({dir, strings.concatenate({"ozone_export_test", ext}, context.temp_allocator)}, context.temp_allocator)
+		saved := save_mesh(path, s, r.uvs, r.uv_index)
+		m2, loaded := mesh_load(path)
+		defer mesh_destroy(&m2)
+		os.remove(path)
+		same := saved && loaded && triangle_count(m2) == triangle_count(s) && len(m2.uvs) == len(m2.indices)
+		worst_pos, worst_uv: f32
+		if same {
+			// Corner c of triangle t should match (formats may reorder vertices,
+			// not corners).
+			for c in 0 ..< len(s.indices) {
+				worst_pos = max(worst_pos, linalg.length(m2.positions[m2.indices[c]] - s.positions[s.indices[c]]))
+				worst_uv = max(worst_uv, linalg.length(m2.uvs[c] - r.uvs[r.uv_index[c]]))
+			}
+		}
+		check(failures, same && worst_pos < 1e-5 && worst_uv < 1e-5, "%s: saved %v, read back %v, %d triangles, max position error %.1e, max UV error %.1e",
+			ext, saved, loaded, triangle_count(m2), worst_pos, worst_uv)
 	}
 }

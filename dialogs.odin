@@ -15,7 +15,9 @@ ascii_w :: proc(s: string, allocator := context.temp_allocator) -> []u16 {
 	return out
 }
 
-OPEN_FILTER :: "Meshes and textures\x00*.obj;*.gltf;*.glb;*.png;*.jpg;*.jpeg;*.tga;*.bmp\x00Meshes (obj, gltf, glb)\x00*.obj;*.gltf;*.glb\x00Textures (preview)\x00*.png;*.jpg;*.jpeg;*.tga;*.bmp\x00All files\x00*.*\x00"
+OPEN_FILTER :: "Meshes and textures\x00*.obj;*.gltf;*.glb;*.fbx;*.dae;*.blend;*.usd;*.usda;*.usdc;*.usdz;*.png;*.jpg;*.jpeg;*.tga;*.bmp\x00Meshes\x00*.obj;*.gltf;*.glb;*.fbx;*.dae;*.blend;*.usd;*.usda;*.usdc;*.usdz\x00Textures (preview)\x00*.png;*.jpg;*.jpeg;*.tga;*.bmp\x00All files\x00*.*\x00"
+
+SAVE_FILTER :: "glTF binary (.glb)\x00*.glb\x00glTF (.gltf)\x00*.gltf\x00FBX (.fbx)\x00*.fbx\x00Wavefront OBJ (.obj)\x00*.obj\x00"
 
 // Lets the user pick one or more files. Returned paths are allocated.
 open_files_dialog :: proc(filter := OPEN_FILTER, title := "Open a mesh (or a texture to preview on it)") -> (paths: [dynamic]string, ok: bool) {
@@ -55,7 +57,7 @@ open_files_dialog :: proc(filter := OPEN_FILTER, title := "Open a mesh (or a tex
 }
 
 // Asks where to save; `suggested` is the initial file name/path. Allocated.
-save_file_dialog :: proc(suggested: string, filter := "Wavefront OBJ\x00*.obj\x00", defext := "obj", title := "Save unwrapped mesh - the layout PNG goes next to it") -> (path: string, ok: bool) {
+save_file_dialog :: proc(suggested: string, filter := SAVE_FILTER, defext := "glb", title := "Save unwrapped mesh - the layout PNG goes next to it") -> (path: string, ok: bool) {
 	buf := make([]u16, 4096, context.temp_allocator)
 	w := ([^]u16)(rawptr(win.utf8_to_wstring(suggested, context.temp_allocator)))
 	for i := 0; i < len(buf) - 1 && w[i] != 0; i += 1 do buf[i] = w[i]

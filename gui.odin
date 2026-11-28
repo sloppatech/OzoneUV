@@ -392,9 +392,12 @@ poll_job :: proc(app: ^App) {
 	if app.rerun || app.params != app.last_params || app.marks.version != app.last_marks do start_job(app)
 }
 
+// <name>_uv in the format that was loaded when ozone can write it, else GLB.
 default_out_path :: proc(mesh_path: string) -> string {
 	dir, stem := filepath.dir(mesh_path), filepath.stem(mesh_path)
-	p, _ := filepath.join({dir, strings.concatenate({stem, "_uv.obj"}, context.temp_allocator)}, context.temp_allocator)
+	ext := strings.to_lower(filepath.ext(mesh_path), context.temp_allocator)
+	if ext != ".obj" && ext != ".gltf" && ext != ".glb" && ext != ".fbx" do ext = ".glb"
+	p, _ := filepath.join({dir, strings.concatenate({stem, "_uv", ext}, context.temp_allocator)}, context.temp_allocator)
 	return p
 }
 
@@ -402,7 +405,7 @@ default_out_path :: proc(mesh_path: string) -> string {
 save_output :: proc(app: ^App, path: string) {
 	if !app.has_result do return
 	layout := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), "_layout.png"}, context.temp_allocator)
-	ok := save_obj(path, app.mesh, app.result.uvs, app.result.uv_index)
+	ok := save_mesh(path, app.mesh, app.result.uvs, app.result.uv_index)
 	ok_png := ok && save_layout_png(app.mesh, app.result, min(app.params.resolution, 4096), layout)
 	if ok && ok_png do set_status(app, "Saved %s and %s", filepath.base(path), filepath.base(layout))
 	else do set_status(app, "FAILED to save %s", ok ? layout : path)

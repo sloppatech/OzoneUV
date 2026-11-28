@@ -22,3 +22,13 @@ lib /nologo /OUT:lib\xatlas.lib lib\xatlas.obj
 if errorlevel 1 exit /b 1
 del lib\xatlas.obj
 echo Built lib\xatlas.lib
+
+rem FBX: ufbx (MIT) plus ozone's small C shim (native\ozone_fbx.c).
+cl /nologo /c /O2 /MD /DNDEBUG third_party\ufbx\ufbx.c /Fo:lib\ufbx.obj
+if errorlevel 1 exit /b 1
+cl /nologo /c /O2 /MD /DNDEBUG native\ozone_fbx.c /Fo:lib\ozone_fbx.obj
+if errorlevel 1 exit /b 1
+lib /nologo /OUT:lib\ufbx.lib lib\ufbx.obj lib\ozone_fbx.obj
+if errorlevel 1 exit /b 1
+del lib\ufbx.obj lib\ozone_fbx.obj
+echo Built lib\ufbx.lib

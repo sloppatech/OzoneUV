@@ -162,7 +162,7 @@ cli :: proc(args: []string) -> int {
 	if r.slim_iterations > 0 do fmt.printfln("SLIM: %d iterations over all charts, %d started from Tutte", r.slim_iterations, r.slim_tutte)
 	if r.lscm_failed > 0 do fmt.printfln("LSCM could not flatten %d chart(s); they keep xatlas's shape", r.lscm_failed)
 
-	if !save_obj(out_path, m, r.uvs, r.uv_index) { fmt.eprintln("cannot write", out_path); return 1 }
+	if !save_mesh(out_path, m, r.uvs, r.uv_index) { fmt.eprintln("cannot write", out_path); return 1 }
 	fmt.println("wrote", out_path)
 	if layout != "" {
 		if !save_layout_png(m, r, min(params.resolution, 4096), layout) { fmt.eprintln("cannot write", layout); return 1 }
@@ -269,6 +269,7 @@ selftest :: proc() -> int {
 	lscm_selftest(check, &failures)
 	slim_selftest(check, &failures)
 	cut_selftest(check, &failures)
+	export_selftest(check, &failures)
 
 	fmt.println("glTF")
 	{

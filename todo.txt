@@ -8,3 +8,5 @@
 - Lightmap definition?
 - Remove the line bug (top left corner sunshine preview bug)
 - simple interface for additional file types (so that people can program their own filetypes into it)?
+- brush should not cause unwrap to retrigger
+- if seems are already pre-existing within the mesh files, utilize those (make it a toggle)

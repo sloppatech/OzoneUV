@@ -42,8 +42,10 @@ mesh_load :: proc(path: string) -> (m: Mesh, ok: bool) {
 		m, ok = load_obj(path)
 	case ".gltf", ".glb":
 		m, ok = load_gltf(path)
+	case ".fbx":
+		m, ok = load_fbx(path)
 	case:
-		mesh_load_error = "unsupported file type (use .obj, .gltf or .glb)"
+		mesh_load_error = "unsupported file type (use .obj, .gltf, .glb or .fbx)"
 		return
 	}
 	if !ok do return
