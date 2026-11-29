@@ -12,6 +12,7 @@ typedef struct {
 	float *positions;      // 3 floats per corner
 	float *normals;        // 3 floats per corner (zero if the file has none)
 	float *uvs;            // 2 floats per corner (if has_uvs)
+	unsigned int *face_ids; // per triangle: the file's polygon it came from
 	unsigned int corners;  // multiple of 3
 	int has_uvs;
 	int has_normals;
@@ -31,6 +32,9 @@ static int grow(ozone_fbx_mesh *out, size_t *cap, size_t need) {
 	float *u = (float *)realloc(out->uvs, c * 2 * sizeof(float));
 	if (!u) return 0;
 	out->uvs = u;
+	unsigned int *fid = (unsigned int *)realloc(out->face_ids, (c / 3 + 1) * sizeof(unsigned int));
+	if (!fid) return 0;
+	out->face_ids = fid;
 	*cap = c;
 	return 1;
 }
@@ -39,7 +43,9 @@ void ozone_fbx_free(ozone_fbx_mesh *m) {
 	free(m->positions);
 	free(m->normals);
 	free(m->uvs);
+	free(m->face_ids);
 	m->positions = m->normals = m->uvs = NULL;
+	m->face_ids = NULL;
 	m->corners = 0;
 }
 
@@ -56,6 +62,7 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 		return 0;
 	}
 	size_t cap = 0, count = 0;
+	unsigned int polygon = 0; // across all meshes
 	int any_uv = 0, all_uv = 1;
 	uint32_t *tri = NULL;
 	size_t tri_cap = 0;
@@ -79,6 +86,7 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 			uint32_t n_tri = ufbx_triangulate_face(tri, tri_cap, mesh, mesh->faces.data[fi]);
 			if (!grow(out, &cap, count + n_tri * 3)) { strcpy(out->error, "out of memory"); goto fail; }
 			for (uint32_t t = 0; t < n_tri; t++) {
+				out->face_ids[count / 3] = polygon;
 				for (int k = 0; k < 3; k++) {
 					uint32_t ix = tri[3 * t + (flip ? (3 - k) % 3 : k)];
 					ufbx_vec3 p = ufbx_transform_position(&world, ufbx_get_vertex_vec3(&mesh->vertex_position, ix));
@@ -101,6 +109,7 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 					count++;
 				}
 			}
+			polygon++;
 		}
 	}
 	free(tri);

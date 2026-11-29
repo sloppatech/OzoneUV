@@ -2,9 +2,8 @@ POTENTIAL RESEARCH USE:
 https://onlinelibrary.wiley.com/doi/10.1111/cgf.142615
 
 NEXT(artist's list)
-- Quads: if the source comes in as quads, show them as quads (no triangle diagonals) and export them
-  as quads; seams must never run along a quad's diagonal (from todo2.txt: "Die Polys sollen als Quads
-  angezeigt werden, es soll nicht trianguliert werden")
+- quads: the wireframe shows polygon edges only once the mesh has UVs (before the first unwrap of a
+  file without UVs it still shows triangles)
 - chart textures: select several charts (Ctrl+click); save the per-chart textures (material per
   chart / baked atlas) - today they are a preview only
 - Multi-UV map technique (as in Poulpe_all)

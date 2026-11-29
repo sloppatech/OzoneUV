@@ -127,11 +127,11 @@ panel_newline :: proc(p: ^Panel) {
 // A section heading with a rule.
 panel_section :: proc(p: ^Panel, title: string) {
 	panel_newline(p)
-	if p.y > 0 do p.y += 4
-	draw_text(title, p.x0, p.y + 2, 15, ACCENT_MID)
+	if p.y > 0 do p.y += 2
+	draw_text(title, p.x0, p.y + 1, 15, ACCENT_MID)
 	tw := text_width(title, 15)
-	rl.DrawRectangleRec({p.x0 + tw + 10, p.y + 10, p.w - tw - 10, 1}, ACCENT_DARK)
-	p.y += 24
+	rl.DrawRectangleRec({p.x0 + tw + 10, p.y + 9, p.w - tw - 10, 1}, ACCENT_DARK)
+	p.y += 20
 }
 
 // A setting's name in the label column; the controls for it follow.

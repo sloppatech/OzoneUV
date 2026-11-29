@@ -81,6 +81,8 @@ App :: struct {
 	sel_face:      int,   // a face of the selected chart, -1 = none (a face, so it survives re-unwraps)
 	sel_outline:   [dynamic][2][2]f32, // the selected chart's border in UV space
 	sel_lines:     [dynamic][2][3]f32, // and on the model, display space
+	poly_wire3d:   [dynamic][2][3]f32, // wireframe of the file's polygons (no diagonals), display space; empty: triangles
+	poly_wire_uv:  [dynamic][2][2]f32, // the same in UV space
 	press_pos:     [2]f32, // where the last mouse button went down (click or drag?)
 	panel_scroll:  f32, // settings panel: how far it is scrolled (only when the window is too short)
 	panel_h:       f32, // and how tall its content was last frame
@@ -224,6 +226,8 @@ build_gpu :: proc(app: ^App) {
 	clear(&app.outline)
 	clear(&app.sel_outline)
 	clear(&app.sel_lines)
+	clear(&app.poly_wire3d)
+	clear(&app.poly_wire_uv)
 	if !app.has_mesh do return
 	m := &app.mesh
 	r, has_uv := displayed(app)
@@ -282,6 +286,20 @@ build_gpu :: proc(app: ^App) {
 		count[e] += 1
 	}
 	for e, k in count do if k == 1 do append(&app.outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
+	// The file's polygon edges, for the wireframe (each edge once in 3D).
+	if app.params.keep_polygons do if inner := polygon_inner_edges(m^, context.temp_allocator); inner != nil {
+		seen := make(map[[2]u32]bool, len(m.indices) / 2, context.temp_allocator)
+		for c in 0 ..< len(m.indices) do if !inner[c] {
+			c2 := c - c % 3 + (c + 1) % 3
+			va, vb := m.indices[c], m.indices[c2]
+			key := [2]u32{min(va, vb), max(va, vb)}
+			if !(key in seen) {
+				seen[key] = true
+				append(&app.poly_wire3d, [2][3]f32{display_pos(app, m.positions[va]), display_pos(app, m.positions[vb])})
+			}
+			append(&app.poly_wire_uv, [2][2]f32{r.uvs[r.uv_index[c]], r.uvs[r.uv_index[c2]]})
+		}
+	}
 	// The selected chart's border, drawn brighter.
 	if sel >= 0 {
 		for t in 0 ..< nf do if r.face_chart[t] == sel do for k in 0 ..< 3 {
@@ -692,7 +710,14 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 	rlgl.EnableDepthTest()
 	rlgl.DisableBackfaceCulling() // open meshes are seen from both sides
 
-	for g in app.gpu do draw_mesh_with(app, g.g3, g.tex, linalg.normalize(eye - app.target), 0, app.wire)
+	// With the file's polygons, the wireframe is their edges (no diagonals).
+	poly_wire := len(app.poly_wire3d) > 0
+	for g in app.gpu do draw_mesh_with(app, g.g3, g.tex, linalg.normalize(eye - app.target), 0, app.wire && !poly_wire)
+	if app.wire && poly_wire do for s in app.poly_wire3d {
+		a := s[0] + (eye - s[0]) * 0.002
+		b := s[1] + (eye - s[1]) * 0.002
+		rl.DrawLine3D(a, b, {0, 0, 0, 255})
+	}
 	if app.show_seams {
 		// Pulled slightly towards the eye so they win against the surface.
 		for s in app.seam_lines {
@@ -768,7 +793,9 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 	rlgl.DrawRenderBatchActive() // the square is batched; DrawMesh is not, so flush first
 	_, has_uv := displayed(app)
 	if has_uv {
-		for g in app.gpu do draw_mesh_with(app, g.guv, g.tex, {0, 0, 1}, 1, app.wire)
+		poly_wire := len(app.poly_wire_uv) > 0
+		for g in app.gpu do draw_mesh_with(app, g.guv, g.tex, {0, 0, 1}, 1, app.wire && !poly_wire)
+		if app.wire && poly_wire do for e in app.poly_wire_uv do rl.DrawLine3D({e[0].x, e[0].y, 0.3}, {e[1].x, e[1].y, 0.3}, {0, 0, 0, 255})
 		for e in app.outline do rl.DrawLine3D({e[0].x, e[0].y, 0.5}, {e[1].x, e[1].y, 0.5}, SEAM)
 		for e in app.sel_outline do rl.DrawLine3D({e[0].x, e[0].y, 0.6}, {e[1].x, e[1].y, 0.6}, rl.Color{255, 220, 120, 255})
 	}
@@ -827,6 +854,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					for s, i in strings.fields(ws, context.temp_allocator) do if i < 2 { x, _ := strconv.parse_f32(s); v[i] = x }
 					rl.SetWindowSize(i32(v[0]), i32(v[1]))
 				}
+				if os.get_env("OZONE_WIRE", context.temp_allocator) != "" do app.wire = true
 				// OZONE_PANES="panel_width split": the panes' sizes.
 				if ps := os.get_env("OZONE_PANES", context.temp_allocator); ps != "" {
 					v: [2]f32
@@ -1194,6 +1222,10 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_check(&p, "UV seams", &app.params.file_uv_seams, "Keep the file's own UV seams (from a previous unwrap, by an artist or another tool) as seams.", ozone && has_file_uvs)
 		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_check(&p, "Hard edges", &app.params.hard_edges, "Edges where the file's normals are split (hard edges, smoothing groups) become seams, so a baked normal map shows no line along them. Ignored for flat-shaded files, where every edge is hard.", ozone)
+		has_polys := app.has_mesh && mesh_has_polygons(app.mesh)
+		if ozone do ui_why = "the file has only triangles"
+		panel_check(&p, "Keep quads", &app.params.keep_polygons, "The file's quads and polygons stay whole: no seam runs along their diagonals, the wireframe shows polygon edges, and OBJ / FBX are saved with the polygons. Off: seams may cut through them (sometimes packs tighter), and cut polygons are saved as triangles.", ozone && has_polys)
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		ui_why = "OzoneUV seams always flatten with SLIM"
 		panel_field(&p, "Flatten", "How xatlas's charts are flattened. OzoneUV seams always use SLIM.", !ozone)
 		{

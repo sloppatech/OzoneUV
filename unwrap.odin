@@ -46,6 +46,7 @@ Unwrap_Params :: struct {
 	plates:     bool,        // thin plates (a pull tab, a card) get front, back and edge charts (plates.odin)
 	file_uv_seams: bool,     // the file's own UV seams are kept as seams (fileseams.odin)
 	hard_edges: bool,        // the file's hard edges (split normals) are seams (fileseams.odin)
+	keep_polygons: bool,     // the file's quads / polygons stay whole: no seam along their diagonals (quads.odin)
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -61,7 +62,7 @@ Flatten :: enum i32 {
 }
 FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
-DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few, feature_lines = 0.5, stack_offset = true, plates = true}
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few, feature_lines = 0.5, stack_offset = true, plates = true, keep_polygons = true}
 
 // The artist's own marks, painted with the seam brush (brush.odin):
 // edges that must be seams, faces where no seam may go.
@@ -100,6 +101,7 @@ Chart_Key :: struct {
 	plates:  bool,
 	file_uv_seams: bool,
 	hard_edges: bool,
+	keep_polygons: bool,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -187,7 +189,11 @@ unwrap :: proc(m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: 
 
 unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, marks = marks != nil ? marks.version : 0}
+	// Keep polygons off: the cutter sees triangles only (a shallow copy without
+	// the polygon list; nothing in it is freed here).
+	m := m
+	if !params.keep_polygons do m.face_poly = nil
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, keep_polygons = params.keep_polygons, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).

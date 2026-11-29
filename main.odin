@@ -54,6 +54,8 @@ OzoneUV IN OUT.obj [options]  unwrap IN (.obj, .gltf, .glb) and write OUT.obj
   --hard-edges     the file's hard edges (split normals, smoothing groups)
                    become seams, as game normal-map baking needs; ignored for
                    flat-shaded files (every edge hard)
+  --no-keep-polygons  seams may run along the diagonals of the file's quads and
+                   polygons (they are written as triangles there); can pack tighter
   --no-plates      don't give thin plates (a pull tab, a card, a blade)
                    separate front, back and edge charts
   --stack-overlap  like --stack, but copies lie exactly on their original
@@ -170,6 +172,7 @@ cli :: proc(args: []string) -> int {
 		case "--no-plates": params.plates = false
 		case "--file-seams": params.file_uv_seams = true
 		case "--hard-edges": params.hard_edges = true
+		case "--no-keep-polygons": params.keep_polygons = false
 		case "--parts":
 			switch next(args, &i) {
 			case "off":  params.parts = .Off
@@ -377,6 +380,7 @@ selftest :: proc() -> int {
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
 	file_seams_selftest(check, &failures)
+	quads_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

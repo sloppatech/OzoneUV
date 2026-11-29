@@ -17,6 +17,7 @@ Fbx_Mesh :: struct {
 	positions:   [^]f32,
 	normals:     [^]f32,
 	uvs:         [^]f32,
+	face_ids:    [^]u32, // per triangle: the file's polygon
 	corners:     u32,
 	has_uvs:     i32,
 	has_normals: i32,
@@ -44,5 +45,6 @@ load_fbx :: proc(path: string) -> (m: Mesh, ok: bool) {
 		append(&b.mesh.normals, [3]f32{fm.normals[3 * c], fm.normals[3 * c + 1], fm.normals[3 * c + 2]})
 		if fm.has_uvs != 0 do append(&b.mesh.uvs, [2]f32{fm.uvs[2 * c], fm.uvs[2 * c + 1]})
 	}
+	for t in 0 ..< int(fm.corners) / 3 do append(&b.mesh.face_poly, i32(fm.face_ids[t]))
 	return b.mesh, true
 }

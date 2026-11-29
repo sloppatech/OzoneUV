@@ -21,6 +21,7 @@ Dae :: struct {
 	b:     ^Builder,
 	has_uv, normals_ok, any: bool,
 	depth: int,
+	poly_count: i32, // polygons read so far (Mesh.face_poly)
 }
 
 @(private = "file")
@@ -161,7 +162,9 @@ add_geometry :: proc(d: ^Dae, geom: xml.Element_ID, world: matrix[4, 4]f64) {
 			}
 			for poly in polys {
 				nc := len(poly) / stride
+				d.poly_count += 1 // the polygon these triangles come from (Mesh.face_poly)
 				for k in 1 ..< nc - 1 {
+					append(&d.b.mesh.face_poly, d.poly_count)
 					order := flip ? [3]int{0, k + 1, k} : [3]int{0, k, k + 1}
 					for o in order {
 						corner := poly[o * stride:][:stride]

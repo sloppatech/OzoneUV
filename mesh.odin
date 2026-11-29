@@ -23,6 +23,7 @@ Mesh :: struct {
 	uvs:       [dynamic][2]f32, // per corner, the file's own UVs; empty if it had none
 	face_material: [dynamic]i32,            // per triangle: index into images (-1: none); empty if unknown
 	images:        [dynamic]Material_Image, // per material: its base colour texture (empty if it has none)
+	face_poly:     [dynamic]i32, // per triangle: the file's polygon it came from (consecutive); empty if all were triangles (quads.odin)
 }
 
 mesh_destroy :: proc(m: ^Mesh) {
@@ -31,6 +32,7 @@ mesh_destroy :: proc(m: ^Mesh) {
 	delete(m.normals)
 	delete(m.uvs)
 	delete(m.face_material)
+	delete(m.face_poly)
 	for &img in m.images do material_image_destroy(&img)
 	delete(m.images)
 	m^ = {}
@@ -69,6 +71,7 @@ mesh_load :: proc(path: string) -> (m: Mesh, ok: bool) {
 		return {}, false
 	}
 	if len(m.normals) != len(m.indices) do compute_smooth_normals(&m)
+	polygons_finish(&m)
 	return m, true
 }
 
@@ -135,6 +138,7 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 	mtl_files: [dynamic]string
 	defer { for f in mtl_files do delete(f); delete(mtl_files) }
 	tri_mat: [dynamic]i32
+	poly_count: i32 // the polygon being added (Mesh.face_poly)
 	defer delete(tri_mat)
 	current_mat: i32 = -1
 
@@ -203,6 +207,7 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 			// Fan triangulation (fine for the convex polygons OBJ files hold).
 			for k in 1 ..< len(face) - 1 {
 				append(&tri_mat, current_mat)
+				append(&b.mesh.face_poly, poly_count)
 				for c in ([3]Corner{face[0], face[k], face[k + 1]}) {
 					append(&corner_v, c.v)
 					if c.t >= 0 do append(&corner_uv, tex[c.t])
@@ -211,6 +216,7 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 					else { append(&corner_n, [3]f32{}); all_have_normal = false }
 				}
 			}
+			poly_count += 1
 		}
 	}
 
@@ -284,13 +290,19 @@ save_obj :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool 
 		}
 		nidx[i] = id
 	}
-	for t in 0 ..< triangle_count(m) {
-		fmt.sbprint(&sb, "f")
-		for k in 0 ..< 3 {
-			c := 3 * t + k
-			fmt.sbprintf(&sb, " %d/%d/%d", m.indices[c] + 1, uv_index[c] + 1, nidx[c] + 1)
+	// The file's polygons again (quads.odin); a polygon that can't be written
+	// whole (a seam inside it) as its triangles.
+	write_face :: proc(sb: ^strings.Builder, m: Mesh, uv_index: []u32, nidx: []int, corners: []int) {
+		fmt.sbprint(sb, "f")
+		for c in corners do fmt.sbprintf(sb, " %d/%d/%d", m.indices[c] + 1, uv_index[c] + 1, nidx[c] + 1)
+		fmt.sbprintln(sb)
+	}
+	for r in polygon_ranges(m) {
+		if corners, ok := polygon_outline(m, r, uv_index); ok {
+			write_face(&sb, m, uv_index, nidx, corners)
+		} else {
+			for t in r.x ..< r.y do write_face(&sb, m, uv_index, nidx, {3 * t, 3 * t + 1, 3 * t + 2})
 		}
-		fmt.sbprintln(&sb)
 	}
 	return os.write_entire_file(path, sb.buf[:]) == nil
 }

@@ -215,6 +215,18 @@ p70_double :: proc(w: ^Fbx_Writer, name: string, v: f64) {
 	fbx_begin(w, "P"); p_str(w, name); p_str(w, "double"); p_str(w, "Number"); p_str(w, ""); p_f64(w, v); fbx_end(w)
 }
 
+@(private = "file")
+p70_enum :: proc(w: ^Fbx_Writer, name: string, v: i32) {
+	fbx_begin(w, "P"); p_str(w, name); p_str(w, "enum"); p_str(w, ""); p_str(w, ""); p_i32(w, v); fbx_end(w)
+}
+@(private = "file")
+p70_vec :: proc(w: ^Fbx_Writer, name: string, v: [3]f64) {
+	fbx_begin(w, "P"); p_str(w, name); p_str(w, name); p_str(w, ""); p_str(w, "A")
+	p_f64(w, v.x); p_f64(w, v.y); p_f64(w, v.z); fbx_end(w)
+}
+@(private = "file")
+p_bool :: proc(w: ^Fbx_Writer, v: bool) { fw_u8(w, 'C'); fw_u8(w, v ? 1 : 0); prop_count(w) }
+
 save_fbx :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool {
 	w: Fbx_Writer
 	defer { delete(w.buf); delete(w.stack) }
@@ -259,6 +271,18 @@ save_fbx :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool 
 	fbx_end(&w)
 	fbx_end(&w)
 
+	// The document and its root node (id 0), which the model hangs from.
+	fbx_begin(&w, "Documents")
+	fbx_children(&w)
+	leaf_i32(&w, "Count", 1)
+	fbx_begin(&w, "Document"); p_i64(&w, 1_000_000); p_str(&w, "Scene"); p_str(&w, "Scene")
+	fbx_children(&w)
+	fbx_begin(&w, "Properties70"); fbx_children(&w); fbx_end(&w)
+	fbx_begin(&w, "RootNode"); p_i64(&w, 0); fbx_end(&w)
+	fbx_end(&w)
+	fbx_end(&w)
+	fbx_begin(&w, "References"); fbx_children(&w); fbx_end(&w)
+
 	fbx_begin(&w, "Definitions")
 	fbx_children(&w)
 	leaf_i32(&w, "Version", 100)
@@ -285,11 +309,22 @@ save_fbx :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool 
 		pos := make([]f64, 3 * len(m.positions), context.temp_allocator)
 		for p, i in m.positions do for k in 0 ..< 3 do pos[3 * i + k] = f64(p[k])
 		fbx_begin(&w, "Vertices"); p_f64s(&w, pos); fbx_end(&w)
-		// Triangles; the last index of each polygon is stored as -(i + 1).
-		pvi := make([]i32, len(m.indices), context.temp_allocator)
-		for c in 0 ..< len(m.indices) {
+		// The file's polygons again (quads.odin), as corners in order; one with a
+		// seam inside is written as its triangles. The last index of each polygon
+		// is stored as -(i + 1).
+		order := make([dynamic]int, 0, len(m.indices), context.temp_allocator) // corners, polygon by polygon
+		ends := make([dynamic]bool, 0, len(m.indices), context.temp_allocator)  // the last corner of a polygon
+		for r in polygon_ranges(m) {
+			if corners, ok := polygon_outline(m, r, uv_index); ok {
+				for c, i in corners { append(&order, c); append(&ends, i == len(corners) - 1) }
+			} else {
+				for t in r.x ..< r.y do for k in 0 ..< 3 { append(&order, 3 * t + k); append(&ends, k == 2) }
+			}
+		}
+		pvi := make([]i32, len(order), context.temp_allocator)
+		for c, i in order {
 			v := i32(m.indices[c])
-			pvi[c] = c % 3 == 2 ? -(v + 1) : v
+			pvi[i] = ends[i] ? -(v + 1) : v
 		}
 		fbx_begin(&w, "PolygonVertexIndex"); p_i32s(&w, pvi); fbx_end(&w)
 		leaf_i32(&w, "GeometryVersion", 124)
@@ -300,8 +335,8 @@ save_fbx :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool 
 		leaf_str(&w, "Name", "")
 		leaf_str(&w, "MappingInformationType", "ByPolygonVertex")
 		leaf_str(&w, "ReferenceInformationType", "Direct")
-		nrm := make([]f64, 3 * len(m.indices), context.temp_allocator)
-		for c in 0 ..< len(m.indices) do for k in 0 ..< 3 do nrm[3 * c + k] = f64(m.normals[c][k])
+		nrm := make([]f64, 3 * len(order), context.temp_allocator)
+		for c, i in order do for k in 0 ..< 3 do nrm[3 * i + k] = f64(m.normals[c][k])
 		fbx_begin(&w, "Normals"); p_f64s(&w, nrm); fbx_end(&w)
 		fbx_end(&w)
 
@@ -314,8 +349,8 @@ save_fbx :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool 
 		uv := make([]f64, 2 * len(uvs), context.temp_allocator)
 		for t, i in uvs { uv[2 * i] = f64(t.x); uv[2 * i + 1] = f64(t.y) }
 		fbx_begin(&w, "UV"); p_f64s(&w, uv); fbx_end(&w)
-		uvi := make([]i32, len(uv_index), context.temp_allocator)
-		for x, i in uv_index do uvi[i] = i32(x)
+		uvi := make([]i32, len(order), context.temp_allocator)
+		for c, i in order do uvi[i] = i32(uv_index[c])
 		fbx_begin(&w, "UVIndex"); p_i32s(&w, uvi); fbx_end(&w)
 		fbx_end(&w)
 
@@ -339,6 +374,17 @@ save_fbx :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool 
 		p_str(&w, "Mesh")
 		fbx_children(&w)
 		leaf_i32(&w, "Version", 232)
+		// Maya and 3ds Max attach the geometry through DefaultAttributeIndex;
+		// without it the node is empty (Maya) or a placeholder (3ds Max).
+		fbx_begin(&w, "Properties70")
+		fbx_children(&w)
+		p70_vec(&w, "Lcl Translation", {0, 0, 0})
+		p70_vec(&w, "Lcl Rotation", {0, 0, 0})
+		p70_vec(&w, "Lcl Scaling", {1, 1, 1})
+		p70_int(&w, "DefaultAttributeIndex", 0)
+		p70_enum(&w, "InheritType", 1)
+		fbx_end(&w)
+		fbx_begin(&w, "Shading"); p_bool(&w, true); fbx_end(&w)
 		leaf_str(&w, "Culling", "CullingOff")
 		fbx_end(&w)
 	}

@@ -119,6 +119,12 @@ corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0, marks: ^Seam
 		o := t.opp[c]
 		if marks.keep[c / 3] || (o >= 0 && marks.keep[int(o) / 3]) do t.cost[c] *= 1000
 	}
+	// A polygon's inner diagonals (quads.odin): never a seam. Cost x1000 like kept
+	// faces, and never sharp (no fold of a quad counts as a hard edge).
+	if inner := polygon_inner_edges(m, context.temp_allocator); inner != nil do for c in 0 ..< nc do if inner[c] {
+		t.cost[c] *= 1000
+		t.angle[c] = 0
+	}
 	if vis != nil && hide > 0 do for c in 0 ..< nc {
 		ve := (vis[m.indices[c]] + vis[m.indices[next_corner(c)]]) / 2
 		t.cost[c] *= math.pow(0.05 + 0.95 * clamp(ve, 0, 1), 2 * hide)
@@ -707,6 +713,8 @@ split_piece :: proc(cu: ^Cutter, faces: []i32) -> (a, b: []i32, ok: bool) {
 	// round objects: a shorter loop off the equator would break the mirrored
 	// halves.
 	if !cu.round[cu.root_of[faces[0]]] do refine_split(cu, faces, best_side)
+	// The file's polygons stay whole: a quad's two triangles on one side.
+	unify_polygon_sides(cu.m, faces, best_side)
 
 	// Each side must be one connected region: smoothing (or an uneven field)
 	// can leave islands, which would become extra pieces without a split.
@@ -874,7 +882,8 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 	if marks != nil && len(marks.cut) == 3 * nf {
 		// Painted seams are seams from the start, and stay (no merge reopens them).
 		cu.user_cut = marks.cut
-		for c in 0 ..< 3 * nf do if marks.cut[c] {
+		inner := polygon_inner_edges(m, context.temp_allocator) // never along a polygon's diagonal
+		for c in 0 ..< 3 * nf do if marks.cut[c] && (inner == nil || !inner[c]) {
 			cu.cut[c] = true
 			if o := cu.topo.opp[c]; o >= 0 do cu.cut[o] = true
 		}

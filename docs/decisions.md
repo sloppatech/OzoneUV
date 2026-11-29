@@ -440,3 +440,23 @@ options (Shrink and Stack).
   Kompass's smoothing groups give 297 charts instead of 42.
 - **Results with UV seams:** hammer 17 → 47 charts with stretch over 10% 25%
   → 0%; Luger 255 → 433 charts, 5% → 1%; can 11 → 18 charts, 12% → 2%.
+
+## Quads stay quads (2026-11-30)
+
+- **The artist asked for quads to stay quads,** in the display and the
+  export.
+- **The loaders record each triangle's polygon** (`Mesh.face_poly`): OBJ and
+  Collada as a fan, FBX through ufbx (its C shim now returns a polygon number
+  per triangle). glTF only has triangles.
+- **Polygons are kept whole by the cutter:**
+  - a polygon's inner diagonals cost ×1000 and are never sharp or forced seams;
+  - after every split, a polygon's triangles go to the side with most of its
+    area;
+  - Box Cutter gives all of a polygon's triangles the same coordinate.
+- **Export** recovers each polygon's outline from its triangles, so it doesn't
+  depend on how a loader split it. A polygon with a seam inside is written as
+  triangles (a fallback that the tests never need).
+- **"Keep quads" is a setting,** on by default. It changes Box Cutter's
+  choices: the Laterne packs better (42% → 67%, but 5.8 s instead of 1.2 s),
+  the Kompass worse (78% → 61%), because its best cuts ran along quad
+  diagonals. Triangle meshes come out byte-identical (Lion).

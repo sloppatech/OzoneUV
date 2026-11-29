@@ -1110,3 +1110,41 @@ file_seams_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, 
 	defer delete(sc)
 	check(failures, sinfo.flat_shaded && sinfo.hard_edges == 0 && sc == nil, "flat-shaded sphere: hard edges ignored %v, %d used (0)", sinfo.flat_shaded, sinfo.hard_edges)
 }
+// Quads: an open tube of 12 x 4 quads in an OBJ file. Loaded, its triangles
+// remember their quads; unwrapped (the tube needs a seam), no seam runs along
+// a quad's diagonal; saved as OBJ and FBX, it comes back as 48 quads.
+quads_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("quads")
+	dir := os.temp_directory(context.temp_allocator) or_else "."
+	src, _ := filepath.join({dir, "ozone_quads.obj"}, context.temp_allocator)
+	sb := strings.builder_make(context.temp_allocator)
+	N, H :: 12, 4
+	for j in 0 ..= H do for i in 0 ..< N {
+		a := f64(i) / N * 2 * math.PI
+		fmt.sbprintf(&sb, "v %.6f %.6f %.6f\n", math.cos(a), f64(j) * 0.5, math.sin(a))
+	}
+	for j in 0 ..< H do for i in 0 ..< N {
+		v := proc(i, j: int) -> int { return j * N + i % N + 1 }
+		fmt.sbprintf(&sb, "f %d %d %d %d\n", v(i, j), v(i, j + 1), v(i + 1, j + 1), v(i + 1, j))
+	}
+	_ = os.write_entire_file(src, sb.buf[:])
+	defer os.remove(src)
+	m, ok := mesh_load(src)
+	defer mesh_destroy(&m)
+	check(failures, ok && mesh_has_polygons(m) && len(polygon_ranges(m)) == N * H, "loaded: %d triangles in %d polygons (48)", triangle_count(m), len(polygon_ranges(m)))
+	p := DEFAULT_UNWRAP
+	p.resolution = 512
+	r, err := unwrap(m, p)
+	defer unwrap_result_destroy(&r)
+	whole := 0
+	for rg in polygon_ranges(m) do if _, ok2 := polygon_outline(m, rg, r.uv_index); ok2 do whole += 1
+	check(failures, err == "" && whole == N * H, "unwrapped (%d charts): %d of 48 quads whole (no seam along a diagonal)", r.chart_count, whole)
+	for ext in ([]string{".obj", ".fbx"}) {
+		out, _ := filepath.join({dir, strings.concatenate({"ozone_quads_out", ext}, context.temp_allocator)}, context.temp_allocator)
+		saved := save_mesh(out, m, r.uvs, r.uv_index)
+		back, ok3 := mesh_load(out)
+		check(failures, saved && ok3 && len(polygon_ranges(back)) == N * H && mesh_has_polygons(back), "%s: saved %v, read back %d polygons (48)", ext, saved, len(polygon_ranges(back)))
+		mesh_destroy(&back)
+		os.remove(out)
+	}
+}

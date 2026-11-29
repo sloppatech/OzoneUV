@@ -441,6 +441,7 @@ box_cut :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> (out: Uv_Charts
 	trace := os.get_env("OZONE_TRACE", context.temp_allocator) != ""
 	t_start := time.tick_now()
 	budget := params.pack_cuts == .More ? 1.5 : 1.3
+	poly_first := polygon_first_face(m, context.temp_allocator) // the file's polygons (quads.odin), nil if none
 	res := i32(max(params.resolution, 16))
 
 	w := Work{c = uv_charts_clone(c)}
@@ -488,6 +489,8 @@ box_cut :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> (out: Uv_Charts
 			} else {
 				for f in by_chart[l.chart] do coords[f] = face_coord(w, l, &lay, f)
 			}
+			// The file's polygons stay whole: all their triangles take the first one's coordinate.
+			if poly_first != nil do for f in 0 ..< len(coords) do coords[f] = coords[poly_first[f]]
 			// 1% of the square, in the frame's units.
 			min_piece := l.global ? 0.01 * f64(lay.res) : 0.01 * f64(res) / lay.scale
 			best_pos, best_cost := 0.0, max(f64)
