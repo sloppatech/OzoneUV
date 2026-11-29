@@ -343,3 +343,18 @@ options (Shrink and Stack).
    may only be copies, visible charts only originals. Earlier stacking is
    carried through the rebuild.
 6. **Default Normal.**
+
+## Stacking within a piece; exact overlap (2026-11-29)
+
+- **What the user meant by "lay the two W above each other":** stacking
+  charts of the same outline even when they belong to one piece. "Stack
+  copies" now does this at chart level after the piece-level stacking
+  (roles: any chart may be original or copy; existing copies take no part;
+  originals are never made copies).
+- **Copies were at U + 1,** which hides them outside the square in the UV
+  view. New option "Offset copies" (default on, for bakers); off lies them
+  exactly on the original.
+- **The hidden-faces Stack** remains for the case where only the hidden side
+  should be stacked.
+- **The stacking selftest's "unrelated shape"** was a cube; its opposite
+  faces now stack (correct), so the test uses an irregular blob instead.

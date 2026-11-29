@@ -51,7 +51,7 @@ or use **Open…**:
 | Cuts: Off / Few / More | Cut charts that hold the packing back (after Box Cutter, SIGGRAPH 2018): long bands and charts that leave big empty spaces. Every triangle keeps its UVs, so distortion stays the same. Seam cost grows by at most 30% (Few, the default) or 50% (More). Round objects get at most one cut, mirroring their seam |
 | Hide seams (0..1) | Pulls Ozone's seams into occluded and downward-facing places (ambient occlusion + facing). Default 0.6 |
 | Parts: Off / Main / All | Cut the model into the parts an artist textures on their own (a belt, a bra, boots, an arm gizmo) before anything else, from the colour regions of its texture, feature lines and materials; each part gets charts of its own. Main: the larger parts; All: every accessory down to buttons and belt loops. Default Off. See `docs/parts.md` |
-| Stack copies | Identical pieces (buttons, rivets, mirrored halves) share their UV space: the copies get the original's UVs exactly, moved by one whole unit (U + 1), so a repeating texture reads the same texels while bakers see one copy. Default off. See `docs/stacking.md` |
+| Stack copies | Identical pieces (buttons, rivets, mirrored halves) share their UV space: the copies get the original's UVs exactly, moved by one whole unit (U + 1), so a repeating texture reads the same texels while bakers see one copy. Charts of the same outline within one piece stack too (a letter's top and bottom). "Offset copies" (on by default) moves copies by U + 1 for bakers; off, they lie exactly on the original. Default off. See `docs/stacking.md` |
 | Mirror halves | With Stack copies: a mirror-symmetric piece (one welded mesh) is split along its plane of symmetry and the halves stack as mirrored copies. The texture then mirrors too (lettering reads backwards on one side). Default off |
 | Hidden: Normal / Shrink / Stack | Faces nobody can see because they lie against another surface (the bottom of a letter on a dial, the underside of a glued-on part) get charts of their own. Shrink: 1% of the texture space. Stack: stacked onto a visible chart of the same outline (the letter's top), else shrunk. Default Normal. See `docs/hidden.md` |
 | Feature lines (0..1) | Pulls Ozone's seams onto valleys and ridges of the surface (where a belt meets the body, hems, rims, folds), found from its curvature. Default 0.5. See `docs/feature-lines.md` |
@@ -92,6 +92,7 @@ ozone IN OUT [options]        unwrap IN (.obj .gltf .glb .fbx .dae, or via a con
   --pack-cuts C    off | few (default) | more: cut charts to pack tighter
   --parts P        off (default) | main | all: charts per texturable part
   --stack          identical pieces share UV space (copies at U + 1)
+  --stack-overlap  the same, copies exactly on the original
   --mirror         also split symmetric pieces into halves that stack
   --feature-lines F  0..1: seams onto valleys and ridges (default 0.5)
   --texture-edges T  0..1: seams onto colour edges of the model's texture

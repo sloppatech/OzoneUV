@@ -654,7 +654,7 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 			r.uvs[v] = {f32((f64(p.x) + q.x) / f64(res)), f32((f64(p.y) + q.y) / f64(res))}
 			// Stacked copies one whole unit to the right: the same texels with a
 			// repeating lookup, but outside the 0..1 square bakers and painters read.
-			if is_stacked(c, ch) do r.uvs[v].x += 1
+			if is_stacked(c, ch) && !c.stack_overlap do r.uvs[v].x += 1
 		}
 	}
 	r.uv_index = make([]u32, len(c.uv_index))

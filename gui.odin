@@ -640,6 +640,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				switch os.get_env("OZONE_PARTS", context.temp_allocator) { case "main": app.params.parts = .Main; case "all": app.params.parts = .All }
 				if os.get_env("OZONE_STACK", context.temp_allocator) != "" do app.params.stack = true
 				if os.get_env("OZONE_STACK", context.temp_allocator) == "mirror" do app.params.mirror = true
+				if os.get_env("OZONE_STACK", context.temp_allocator) == "overlap" do app.params.stack_offset = false
 				switch os.get_env("OZONE_HIDDEN", context.temp_allocator) { case "shrink": app.params.hidden = .Shrink; case "stack": app.params.hidden = .Stack }
 				if os.get_env("OZONE_PAINT", context.temp_allocator) != "" && app.has_mesh {
 					// Paint a seam from the highest to the lowest vertex, as a stroke would.
@@ -890,6 +891,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 		row_check(&r, "Stack copies", &app.params.stack, ozone)
 		row_check(&r, "Mirror halves", &app.params.mirror, ozone && app.params.stack)
+		row_check(&r, "Offset copies", &app.params.stack_offset, ozone && app.params.stack)
 		row_label(&r, "Hidden", ozone ? ACCENT : ACCENT_DIM)
 		{
 			hm := i32(app.params.hidden)

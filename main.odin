@@ -49,6 +49,8 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    visible chart of the same outline
   --mirror         also split symmetric pieces into mirrored halves that
                    stack (implies --stack; mirrors their texture too)
+  --stack-overlap  like --stack, but copies lie exactly on their original
+                   (no U + 1 offset; fine for painting, may confuse bakers)
   --stack          identical pieces (buttons, rivets, mirrored parts) share
                    their UV space; copies are moved by U + 1 for baking
   --parts P        off (default), main or all: cut the model into the parts
@@ -147,6 +149,7 @@ cli :: proc(args: []string) -> int {
 			h, _ := strconv.parse_f32(next(args, &i))
 			params.hide = clamp(h, 0, 1)
 		case "--stack":     params.stack = true
+		case "--stack-overlap": params.stack, params.stack_offset = true, false
 		case "--hidden":
 			switch next(args, &i) {
 			case "normal": params.hidden = .Normal

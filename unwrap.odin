@@ -41,6 +41,7 @@ Unwrap_Params :: struct {
 	parts:      Parts_Mode, // cut the model into texturable parts first (parts.odin)
 	stack:      bool,       // identical pieces share their UV space (stack.odin)
 	mirror:     bool,       // with stack: split symmetric pieces into mirrored halves that stack
+	stack_offset: bool,     // stacked copies moved by U + 1 (for bakers); false: exactly on their original
 	hidden:     Hidden_Mode, // faces nobody can see: Normal, Shrink or Stack onto a visible match (hidden.odin)
 }
 
@@ -57,7 +58,7 @@ Flatten :: enum i32 {
 }
 FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
-DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few, feature_lines = 0.5}
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few, feature_lines = 0.5, stack_offset = true}
 
 // The artist's own marks, painted with the seam brush (brush.odin):
 // edges that must be seams, faces where no seam may go.
@@ -287,6 +288,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 				stack_charts(m, &cache.ozone, part_marks.cut, params.mirror)
+				stack_similar_charts(m, &cache.ozone) // also charts of the same outline within a piece
 			}
 			// Hidden charts: stacked onto a visible chart of the same outline (Stack),
 			// the rest shrunk.
@@ -304,6 +306,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			r.repacked = true
 		}
 		r.parts = cache.parts
+		cache.ozone.stack_overlap = !params.stack_offset // packing only: no new cut needed
 		r.hidden = cache.hidden
 		err = pack_uv_charts(m, cache.ozone, params, &r, &cache.layout, stable)
 		return

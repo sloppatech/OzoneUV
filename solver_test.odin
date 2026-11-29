@@ -888,10 +888,10 @@ stack_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args:
 			append(&b.mesh.indices, builder_add(&b, p + {5, 1, 0}))
 		}
 	}
-	// Something else: a cube.
-	cube := make_test_cube(3)
+	// Something else: an irregular blob (no charts of the same outline).
+	cube := make_test_sphere(5)
 	defer mesh_destroy(&cube)
-	for c in 0 ..< len(cube.indices) do append(&b.mesh.indices, builder_add(&b, cube.positions[cube.indices[c]] + {0, 0, 6}))
+	for c in 0 ..< len(cube.indices) { q := cube.positions[cube.indices[c]]; append(&b.mesh.indices, builder_add(&b, [3]f32{q.x * 1.3 + 0.5 * q.y * q.y, q.y * 0.8 + 0.3 * q.z, q.z * 0.5 + 0.2 * q.x * q.y} + {0, 0, 6})) }
 	m := b.mesh
 	defer mesh_destroy(&m)
 	compute_smooth_normals(&m)
@@ -1016,4 +1016,14 @@ hidden_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 	defer unwrap_result_destroy(&r)
 	check(failures, err == "" && bottoms_hidden == 6 && others_hidden == 0 && r.hidden >= 1 && r.stacked >= 1,
 		"prism on a plate: %d of 6 bottom faces hidden, %d other faces hidden (0), %d hidden chart(s) handled, %d stacked", bottoms_hidden, others_hidden, r.hidden, r.stacked)
+	// Without hidden faces, plain "Stack copies" stacks the prism's top and
+	// bottom too (same outline within one piece); with the overlap option the
+	// copy lies exactly on the original, inside 0..1.
+	q := DEFAULT_UNWRAP
+	q.mode, q.resolution, q.pack_cuts, q.stack, q.stack_offset = .Ozone, 512, .Off, true, false
+	r2, err2 := unwrap(m, q)
+	defer unwrap_result_destroy(&r2)
+	inside := true
+	for uv in r2.uvs do if uv.x < 0 || uv.x > 1 || uv.y < 0 || uv.y > 1 do inside = false
+	check(failures, err2 == "" && r2.stacked >= 1 && inside, "prism, Stack copies with overlap: %d chart(s) stacked, all inside 0..1 %v", r2.stacked, inside)
 }

@@ -184,13 +184,18 @@ find_copies :: proc(m: Mesh, unit: []i32, count: int, allow_touching := false, r
 	order := make([]i32, count, context.temp_allocator)
 	for &o, i in order do o = i32(i)
 	slice.sort_by(order, proc(a, b: i32) -> bool { return a < b })
+	is_original := make([]bool, count, context.temp_allocator)
 	for u in 0 ..< count {
 		if matches[u].master >= 0 || sigs[u].faces < 1 do continue
-		if role != nil && role[u] != 1 do continue // with roles: originals are the units marked 1, copies those marked -1
+		// Roles (nil: everyone may be either): 1 original only, -1 copy only, 2 either, 0 neither.
+		if role != nil && role[u] != 1 && role[u] != 2 do continue
 		su := sigs[u]
-		for w in (role != nil ? 0 : u + 1) ..< count {
-			if role != nil && role[w] != -1 do continue
-			if matches[w].master >= 0 do continue
+		for w in 0 ..< count {
+			if w == u do continue
+			if role == nil && w < u do continue
+			if role != nil && role[w] != -1 && role[w] != 2 do continue
+			if role != nil && role[w] == 2 && role[u] == 2 && w < u do continue // each pair once
+			if matches[w].master >= 0 || is_original[w] do continue
 			sw := sigs[w]
 			if sw.faces != su.faces || sw.verts != su.verts do continue
 			if !close(sw.area, su.area, 0.005) do continue
@@ -223,6 +228,7 @@ find_copies :: proc(m: Mesh, unit: []i32, count: int, allow_touching := false, r
 					cm := make([][3]u8, su.faces, context.temp_allocator)
 					for i in 0 ..< su.faces do for k in 0 ..< 3 do cm[i][reversed ? (3 - k) % 3 : k] = u8(k)
 					matches[w] = {master = i32(u), mirrored = mirrored, faces = mf, corner = cm}
+					is_original[u] = true
 					break
 				}
 			}
@@ -230,7 +236,7 @@ find_copies :: proc(m: Mesh, unit: []i32, count: int, allow_touching := false, r
 			// principal axes and nearest vertices, within 1% of the size.
 			if matches[w].master < 0 {
 				ok, mir, mf, cm := pca_match(m, faces[u][:], faces[w][:], su.centre, sw.centre, 0.01 * max(su.size, 1e-12))
-				if ok do matches[w] = {master = i32(u), mirrored = mir, faces = mf, corner = cm}
+				if ok { matches[w] = {master = i32(u), mirrored = mir, faces = mf, corner = cm}; is_original[u] = true }
 			}
 		}
 	}
@@ -622,4 +628,20 @@ symmetry_borders :: proc(m: Mesh, borders: []bool) -> (out: []bool, planes: int)
 		if side[f] != 0 && side[g] != 0 && side[f] != side[g] { out[c] = true; out[o] = true }
 	}
 	return
+}
+
+// Charts of the same outline within one piece (the top and bottom of a
+// letter, the front and back of a card), mirrored or not, are stacked
+// too. Charts that touch each other never are (rule 13), and charts already
+// stacked as copies take no part. Returns the number stacked.
+stack_similar_charts :: proc(m: Mesh, c: ^Uv_Charts) -> int {
+	nf := triangle_count(m)
+	if nf == 0 || c.chart_count < 2 do return 0
+	unit := make([]i32, nf, context.temp_allocator)
+	copy(unit, c.face_chart)
+	role := make([]i8, c.chart_count, context.temp_allocator)
+	for &r in role do r = 2
+	if c.stack_of != nil do for s, ch in c.stack_of do if s >= 0 do role[ch] = 0
+	matches := find_copies(m, unit, c.chart_count, false, role)
+	return apply_stacking(m, c, unit, c.chart_count, matches)
 }

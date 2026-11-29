@@ -100,3 +100,25 @@ Results:
 **Limit:** the halves stack only if their triangulations mirror each other,
 as with mirror-modifier models. Halves that were triangulated differently
 (the Teapot's other pieces) are split but not stacked.
+
+## Charts of the same outline within a piece, and exact overlap (added 2026-11-29)
+
+The user expected the Kompass letters to appear once: the two W charts (the
+letter's top and its bottom) laid on top of each other.
+
+- **Within a piece:** "Stack copies" now also compares the charts within a
+  piece, not only separate pieces. Two charts of the same outline,
+  mirrored or not, stack: a letter's top and bottom, a card's front and
+  back, a cube's opposite faces. Charts that touch never stack (rule 13).
+  A chart that is already an original is never made a copy, so stacks don't
+  chain.
+- **"Offset copies"** (on by default; CLI `--stack-overlap` turns it off):
+  - **on:** copies are moved by U + 1, so bakers see one copy;
+  - **off:** copies lie exactly on their original inside the 0–1 square,
+    which is fine for painting but can confuse bakers.
+
+**Kompass** (`--stack-overlap`): 8 charts stacked, and each letter appears
+once in the UV map.
+
+**Test:** an L-shaped prism's top and bottom stack, and with the overlap
+option everything stays inside 0–1.
