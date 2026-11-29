@@ -179,3 +179,56 @@ this, so it is built from established parts.
 - **PDFCraft:** the user has PDFCraft (with an MCP server) for reading
   papers. It wasn't connected in this session, which is why `pdftotext` was
   used.
+
+## Seams on feature lines of the geometry, `featurelines.odin` (2026-11-29)
+
+The user asked for this after the belt on waifu026: "I would expect the top
+of the belt to be sectioned off as well". Researched first (REFERENCES.md,
+section 1 and section 5), then built and tuned on screenshots of the new
+"Lines" view.
+
+1. **Curvature:**
+   - Rusinkiewicz 2004 per face, averaged at the vertices as 3D tensors,
+     projected into each vertex's tangent plane. The paper rotates frames
+     instead; projecting is the common simplification.
+   - Checked on a unit sphere: |k| = 1.
+2. **Denoising:**
+   - Taubin λ|μ smoothing (λ 0.5, μ −0.53) of a copy of the surface,
+     radius 0.5% of the model size.
+   - 1.5% was tried and smoothed away the belt (the groove is narrower). It
+     also didn't lower waifu026's median curvature, so that curvature isn't
+     noise but fine real detail (hair, fingers).
+3. **Exact lines vs bands:**
+   - The exact ridge/valley test (Ohtake, Yoshizawa: an extremum along the
+     curvature direction, per vertex) broke lines into fragments on these
+     irregular meshes, and the 3% length rule then dropped them.
+   - Replaced with curvature bands, as mesh scissoring does (Lee et al.
+     2004, minima rule): the strongly curved band is made cheap, and the
+     cutter's cheapest path finds its middle.
+4. **Strength by rank**, not by an absolute threshold, because the scale of
+   detail differs between models:
+   - among vertices curved at least twice the median, the weakest 60% count
+     nothing and the strongest 10% count fully;
+   - valleys count fully, ridges half (minima rule);
+   - the guard "at least twice the median" keeps a sphere free of lines.
+5. **Hysteresis (Canny):** strong vertices start a line, and connected ones
+   of the same kind, curved at least 1.5 times the median, continue it. This
+   turned the Lion's short streaks into whole lines along the coils and the
+   mane, and gave waifu026 its belt, hems, collar and boot rims.
+6. **Lines shorter than 3% of the model size** are dropped (as for sharp
+   feature lines in cut.odin).
+7. **GUI:**
+   - a new toolbar row "FOLLOW" holds "Feature lines" and "Texture edges"
+     (the SEAMS row overflowed at 1440 px);
+   - a new view "Lines": green for feature lines, cyan for colour edges;
+   - `OZONE_VIEW=lines` and `OZONE_LINES=features` for autotest screenshots.
+8. **Default 0.5.** At 0.5 it improves both organic models (fewer charts,
+   a better worst triangle; the Lion's share over 10% rises by one point, and
+   fill drops a few points), and changes nothing on hard-surface models,
+   whose lines are sharp edges the cutter already uses:
+   - Lion: 45 → 40 charts, worst triangle 21.9 → 17.8;
+   - waifu026: 136 → 116 charts, 27% → 24% over 10%, worst 78 → 61;
+   - Teapot, Kompass, Hammer: identical; Reloj: +13 of 1,332 charts.
+
+   Texture edges stays off by default: its results were mixed (teapot at 1:
+   57% packed). See `docs/feature-lines.md`.

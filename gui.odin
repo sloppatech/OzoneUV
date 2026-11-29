@@ -21,8 +21,8 @@ import "core:time"
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 
-View :: enum i32 { Checker, Texture, Stretch, Charts, Hidden }
-VIEW_NAMES := []string{"Checker", "Texture", "Stretch", "Charts", "Hidden"}
+View :: enum i32 { Checker, Texture, Stretch, Charts, Hidden, Lines }
+VIEW_NAMES := []string{"Checker", "Texture", "Stretch", "Charts", "Hidden", "Lines"}
 
 RESOLUTIONS := []int{512, 1024, 2048, 4096}
 RESOLUTION_NAMES := []string{"512", "1K", "2K", "4K"}
@@ -51,6 +51,9 @@ App :: struct {
 	has_original:  bool,
 	vis:           []f32,   // seam visibility per vertex (Hidden view), for vis_up
 	vis_up:        Up_Axis,
+	lines:         []f32,   // per corner: feature-line strength (Lines view)
+	tex_lines:     []f32,   // per corner: texture colour-edge strength (Lines view; nil if no texture)
+	have_lines:    bool,
 	cache:         Atlas_Cache, // charts of the current mesh, so packing-only changes are quick
 	params:        Unwrap_Params,
 	last_params:   Unwrap_Params,
@@ -200,6 +203,11 @@ build_gpu :: proc(app: ^App) {
 		app.vis = seam_visibility(m^, up_vector(app.params.up))
 		app.vis_up = app.params.up
 	}
+	if app.view == .Lines && !app.have_lines {
+		app.lines = feature_line_strength(m^)
+		if os.get_env("OZONE_LINES", context.temp_allocator) != "features" do app.tex_lines = texture_edge_strength(m^)
+		app.have_lines = true
+	}
 
 	make_mesh :: proc(n: int) -> rl.Mesh {
 		return {
@@ -223,6 +231,14 @@ build_gpu :: proc(app: ^App) {
 		case .Hidden:
 			g := u8(40 + 215 * clamp(app.vis[m.indices[ci]], 0, 1))
 			col = {g, g, g, 255}
+		case .Lines:
+			// Green: valleys and ridges of the surface; cyan: colour edges of the texture.
+			fl, te: f32
+			for k in 0 ..< 3 {
+				if app.lines != nil do fl = max(fl, app.lines[3 * t + k])
+				if app.tex_lines != nil do te = max(te, app.tex_lines[3 * t + k])
+			}
+			col = {u8(70 + 40 * fl), u8(70 + 160 * fl + 150 * te), u8(70 + 20 * fl + 185 * te), 255}
 		}
 		// Kept (painted "no seam") areas are tinted blue.
 		if len(app.marks.keep) == triangle_count(m^) && app.marks.keep[t] {
@@ -303,6 +319,8 @@ load_mesh :: proc(app: ^App, path: string) {
 	atlas_cache_destroy(&app.cache) // its charts belong to the old mesh
 	delete(app.vis)
 	app.vis = nil
+	delete(app.lines); delete(app.tex_lines)
+	app.lines, app.tex_lines, app.have_lines = nil, nil, false
 	// Painted marks belong to the mesh.
 	brush_destroy(&app.brush)
 	seam_marks_destroy(&app.marks)
@@ -443,7 +461,7 @@ current_texture :: proc(app: ^App) -> rl.Texture2D {
 	switch app.view {
 	case .Checker: return app.checker
 	case .Texture: return app.has_user_tex ? app.user_tex : app.checker
-	case .Stretch, .Charts, .Hidden: return white_texture()
+	case .Stretch, .Charts, .Hidden, .Lines: return white_texture()
 	}
 	return app.checker
 }
@@ -615,6 +633,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			switch {
 			case phase == 0 && frame == 3:
 				if os.get_env("OZONE_UP", context.temp_allocator) == "z" { app.params.up = .Z; build_gpu(&app) }
+				if os.get_env("OZONE_VIEW", context.temp_allocator) == "lines" { app.view = .Lines; app.show_seams = false; build_gpu(&app) }
 				if os.get_env("OZONE_PAINT", context.temp_allocator) != "" && app.has_mesh {
 					// Paint a seam from the highest to the lowest vertex, as a stroke would.
 					top, bottom: i32
@@ -686,7 +705,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if app.has_result && app.job == nil && changed && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
 
 		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-		bar: f32 = 12 + 4 * (ROW_H + 8) + 6
+		bar: f32 = 12 + 5 * (ROW_H + 8) + 6
 		foot: f32 = 34
 		w3 := math.floor((sw - 36) * 0.55)
 		area3 := rl.Rectangle{12, bar, w3, sh - bar - foot - 8}
@@ -831,8 +850,6 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		row_slider(&r, "Hide seams", fmt.tprintf("%.2f", app.params.hide), &app.params.hide, 0, 1, 110, ozone)
 		app.params.hide = math.round(app.params.hide * 20) / 20
 		tex := ozone && mesh_has_texture(app.mesh)
-		row_slider(&r, "Texture edges", fmt.tprintf("%.2f", app.params.texture_edges), &app.params.texture_edges, 0, 1, 90, tex)
-		app.params.texture_edges = math.round(app.params.texture_edges * 20) / 20
 		row_label(&r, "Up", ACCENT)
 		{
 			u := i32(app.params.up)
@@ -850,8 +867,18 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.params.flatten = Flatten(fl)
 		}
 
+		// FOLLOW: lines on the model that seams are drawn to.
+		r = row_start(12 + 3 * (ROW_H + 8), "FOLLOW")
+		row_slider(&r, "Feature lines", fmt.tprintf("%.2f", app.params.feature_lines), &app.params.feature_lines, 0, 1, 110, ozone)
+		app.params.feature_lines = math.round(app.params.feature_lines * 20) / 20
+		row_slider(&r, "Texture edges", fmt.tprintf("%.2f", app.params.texture_edges), &app.params.texture_edges, 0, 1, 110, tex)
+		app.params.texture_edges = math.round(app.params.texture_edges * 20) / 20
+		if ozone && !tex do row_label(&r, "(no texture with its own UVs)", ACCENT_DIM)
+		row_space(&r, 10)
+		row_label(&r, "Lines view: green = valleys and ridges, cyan = colour edges", ACCENT_MID)
+
 		// VIEW
-		r = row_start(12 + 3 * (ROW_H + 8), "VIEW")
+		r = row_start(12 + 4 * (ROW_H + 8), "VIEW")
 		{
 			v := i32(app.view)
 			if row_choice(&r, VIEW_NAMES, &v) { app.view = View(v); build_gpu(&app) }

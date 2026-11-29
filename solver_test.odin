@@ -773,3 +773,47 @@ texture_edges_selftest :: proc(check: proc(failures: ^int, ok: bool, what: strin
 	check(failures, g != nil && e0 == "" && e1 == "" && r1.chart_count == 1 && on_edge,
 		"tube: slit on column(s) %v with texture edges (colour edges at 8 and 20), %v without", cols1[:], cols0[:])
 }
+
+// Feature lines: a tube with a narrow groove running around it (like the top
+// of a belt). The groove must be found as a valley line, and little else.
+feature_lines_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("feature lines (valleys and ridges)")
+	N, M :: 96, 160
+	b: Builder
+	defer delete(b.index)
+	pos :: proc(j, i: int) -> [3]f32 {
+		y := f32(i) * 4 / M
+		r := 1 - 0.06 * math.exp(-((y - 1.5) / 0.06) * ((y - 1.5) / 0.06)) // groove at y = 1.5
+		a := 2 * math.PI * f32(j % N) / N
+		return {r * math.cos(a), y, r * math.sin(a)}
+	}
+	for i in 0 ..< M do for j in 0 ..< N {
+		c := [4][2]int{{j, i}, {j + 1, i}, {j + 1, i + 1}, {j, i + 1}}
+		for k in ([6]int{0, 2, 1, 0, 3, 2}) do append(&b.mesh.indices, builder_add(&b, pos(c[k][0], c[k][1])))
+	}
+	m := b.mesh
+	defer mesh_destroy(&m)
+	s := feature_line_strength(m)
+	defer delete(s)
+	strong, in_groove: f64
+	ring_len: f64
+	for c in 0 ..< len(m.indices) {
+		a, bb := m.positions[m.indices[c]], m.positions[m.indices[c - c % 3 + (c + 1) % 3]]
+		l := f64(linalg.length(bb - a))
+		near := abs((a.y + bb.y) / 2 - 1.5) < 0.12 // the groove and its two shoulders (ridges, half strength)
+		if near && abs(a.y - bb.y) < 1e-4 do ring_len += l // edges running around the tube at the groove
+		if s[c] < 0.25 do continue
+		strong += l
+		if near do in_groove += l
+	}
+	precision := in_groove / max(strong, 1e-30)
+	recall := in_groove / max(ring_len, 1e-30) // ring edges near the groove found (several rings lie within the band)
+	valley: f64 // full-strength (valley) line length near the groove bottom
+	for c in 0 ..< len(m.indices) {
+		a, bb := m.positions[m.indices[c]], m.positions[m.indices[c - c % 3 + (c + 1) % 3]]
+		if s[c] > 0.75 && abs((a.y + bb.y) / 2 - 1.5) < 0.03 do valley += f64(linalg.length(bb - a))
+	}
+	check(failures, s != nil && precision > 0.95 && valley > 2 * math.PI * 0.9,
+		"groove: %.0f%% of the line length lies at the groove, valley found along %.2f (circumference %.2f), band edges covered %.0f%%",
+		precision * 100, valley, 2 * math.PI * 0.94, recall * 100)
+}

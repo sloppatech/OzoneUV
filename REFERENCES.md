@@ -68,6 +68,17 @@ The file has five sections:
 | S. Di Zenzo. *A Note on the Gradient of a Multi-Image.* Computer Vision, Graphics, and Image Processing 33, 1986. | The gradient of a colour image (largest eigenvalue of the summed structure tensor), so edges between equally bright colours are found too |
 | stb_image v2.27, S. Barrett (public domain / MIT). | Decoding the textures (our own static copy, `native/ozone_image.c`) |
 
+### Seams on feature lines of the geometry (`featurelines.odin`)
+
+| Source | Used for |
+|---|---|
+| S. Rusinkiewicz. *Estimating Curvatures and Their Derivatives on Triangle Meshes.* 3DPVT 2004, 486–493. | Curvature tensor per face from the vertex normals along its edges (least squares), averaged at the vertices |
+| G. Taubin. *A Signal Processing Approach to Fair Surface Design.* SIGGRAPH 1995. | λ\|μ smoothing of a copy of the surface before measuring curvature: removes noise without shrinking the model |
+| K. Hildebrandt, K. Polthier, M. Wardetzky. *Smooth Feature Lines on Surface Meshes.* SGP 2005. | Filtering the curvature (1-ring smoothing of the tensors) so lines come out smooth |
+| Y. Ohtake, A. Belyaev, H.-P. Seidel. *Ridge-Valley Lines on Meshes via Implicit Surface Fitting.* ACM TOG 23(3), SIGGRAPH 2004. S. Yoshizawa, A. Belyaev, H.-P. Seidel. *Fast and Robust Detection of Crest Lines on Meshes.* SPM 2005. | The definition of ridges and valleys by the principal curvature largest in absolute value (here as curvature bands, see `docs/decisions.md`) |
+| D. D. Hoffman, W. A. Richards. *Parts of Recognition.* Cognition 18, 1984 (the minima rule). Y. Lee, S. Lee, A. Shamir, D. Cohen-Or, H.-P. Seidel. *Intelligent Mesh Scissoring Using 3D Snakes.* Pacific Graphics 2004. | Concave lines are where people see part boundaries; the strongly concave band is made cheap and the cut optimisation finds its middle. Valleys count fully, ridges half |
+| J. Canny 1986 (above). | Hysteresis: strong curvature starts a line, weaker connected curvature continues it |
+
 ### Seam brush (`brush.odin`)
 
 | Source | Used for |
@@ -163,8 +174,8 @@ existing texture.
 | Source | Idea | What it offers OzoneUV |
 |---|---|---|
 | A. Sheffer, J. C. Hart. *Seamster: Inconspicuous Low-Distortion Texture Seam Layout.* IEEE Visualization 2002. | Seams run through high-curvature regions and places that are hard to see, where they are least conspicuous | The classic paper behind OzoneUV's seam cost (crease weighting plus ambient occlusion). Supports making creases count more |
-| Y. Ohtake, A. Belyaev, H.-P. Seidel. *Ridge-Valley Lines on Meshes via Implicit Surface Fitting.* ACM Transactions on Graphics 23(3), 609–612, SIGGRAPH 2004. | Ridges and valleys (extrema of principal curvature along their direction), found with derivatives of a fitted implicit surface; independent of view and scale | Feature lines on organic models (folds in clothing, strands of hair), not only sharp edges |
-| K. Hildebrandt, K. Polthier, M. Wardetzky. *Smooth Feature Lines on Surface Meshes.* Symposium on Geometry Processing 2005, 85–90. | The same lines from discrete operators directly on the mesh, with filtering, so they come out smooth instead of squiggly | **The practical choice for OzoneUV:** it works on the triangle mesh itself, and smooth lines make clean seams |
+| Y. Ohtake, A. Belyaev, H.-P. Seidel. *Ridge-Valley Lines on Meshes via Implicit Surface Fitting.* ACM Transactions on Graphics 23(3), 609–612, SIGGRAPH 2004. | Ridges and valleys (extrema of principal curvature along their direction), found with derivatives of a fitted implicit surface; independent of view and scale | **Implemented** (section 1, `featurelines.odin`, setting "Feature lines") |
+| K. Hildebrandt, K. Polthier, M. Wardetzky. *Smooth Feature Lines on Surface Meshes.* Symposium on Geometry Processing 2005, 85–90. | The same lines from discrete operators directly on the mesh, with filtering, so they come out smooth instead of squiggly | **Implemented**: its filtering (section 1) |
 | A. Hubeli, M. Gross. *Multiresolution Feature Extraction for Unstructured Meshes.* IEEE Visualization 2001 (from memory, not checked). | Features found across scales, then thinned into lines | Sorts the large lines from noise on sculpted models |
 | J. Canny. *A Computational Approach to Edge Detection.* IEEE Transactions on Pattern Analysis and Machine Intelligence 8(6), 679–698, 1986. | The standard image edge detector | **Implemented** (section 1, `texedges.odin`, setting "Texture edges") |
 | N. Ray, V. Nivoliers, S. Lefebvre, B. Lévy. *Invisible Seams.* Computer Graphics Forum 29(4), 1489–1496, EGSR 2010. | Line texels up across a seam and constrain their colours, so filtering shows no break | The complement: makes the seams that are left invisible after baking |

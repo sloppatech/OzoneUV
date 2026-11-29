@@ -155,3 +155,23 @@ debug_texture_edges :: proc(m: Mesh, r: Unwrap_Result) {
 	}
 	fmt.printfln("texture edges: %.1f%% of edge length lies on colour edges; %.1f%% of the seams lie on them", 100 * col / max(all, 1e-30), 100 * col_seam / max(seam_len, 1e-30))
 }
+
+// Feature lines of the geometry: their length, and how much of it the seams use.
+debug_feature_lines :: proc(m: Mesh, r: Unwrap_Result) {
+	g := feature_line_strength(m)
+	defer delete(g)
+	if g == nil do return
+	seam := make(map[[2]u32]bool); defer delete(seam)
+	for e in r.seams do seam[e] = true
+	fl, fl_seam, all, seam_len: f64
+	for c in 0 ..< len(m.indices) {
+		va, vb := m.indices[c], m.indices[c - c % 3 + (c + 1) % 3]
+		if va > vb do continue
+		l := f64(linalg.length(m.positions[va] - m.positions[vb]))
+		on := [2]u32{va, vb} in seam
+		all += l
+		if on do seam_len += l
+		if g[c] >= 0.5 { fl += l; if on do fl_seam += l }
+	}
+	fmt.printfln("feature lines: %.1f%% of edge length lies on valleys/ridges; %.1f%% of the seams lie on them", 100 * fl / max(all, 1e-30), 100 * fl_seam / max(seam_len, 1e-30))
+}

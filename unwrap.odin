@@ -36,6 +36,7 @@ Unwrap_Params :: struct {
 	upright:    bool,    // turn charts so the model's up points up in the UV map
 	pack_cuts:  Pack_Cuts, // cut charts that hold the packing back (boxcut.odin)
 	texture_edges: f32,   // 0..1: pull seams onto colour edges of the model's own texture (texedges.odin)
+	feature_lines: f32,   // 0..1: pull seams onto valleys and ridges of the surface (featurelines.odin)
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -51,7 +52,7 @@ Flatten :: enum i32 {
 }
 FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
-DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few}
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few, feature_lines = 0.5}
 
 // The artist's own marks, painted with the seam brush (brush.odin):
 // edges that must be seams, faces where no seam may go.
@@ -82,6 +83,7 @@ Chart_Key :: struct {
 	hide:    f32,
 	up:      Up_Axis,
 	texture_edges: f32,
+	feature_lines: f32,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -160,12 +162,12 @@ unwrap :: proc(m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: 
 
 unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, marks = marks != nil ? marks.version : 0}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).
 		old := cache.key
-		stable := cache.has_ozone && old.marks != key.marks && old.quality == key.quality && old.mode == key.mode && old.hide == key.hide && old.up == key.up && old.texture_edges == key.texture_edges
+		stable := cache.has_ozone && old.marks != key.marks && old.quality == key.quality && old.mode == key.mode && old.hide == key.hide && old.up == key.up && old.texture_edges == key.texture_edges && old.feature_lines == key.feature_lines
 		if !cache.has_ozone || cache.key != key {
 			layout := cache.layout
 			cache.layout = {}
@@ -180,7 +182,16 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				guide = texture_edge_strength(m)
 			}
 			defer delete(guide)
-			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), marks, guide, params.texture_edges)
+			lines: []f32
+			if params.feature_lines > 0 {
+				arena: mem.Dynamic_Arena
+				mem.dynamic_arena_init(&arena)
+				defer mem.dynamic_arena_destroy(&arena)
+				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+				lines = feature_line_strength(m)
+			}
+			defer delete(lines)
+			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), marks, guide, params.texture_edges, lines, params.feature_lines)
 			cache.has_ozone, cache.key = true, key
 		} else {
 			r.repacked = true

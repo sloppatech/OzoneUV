@@ -43,6 +43,9 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    LSCM followed by SLIM, on its own sparse solver
   --hide H         0..1: pull seams into occluded and downward-facing places
                    (default 0.6; Ozone seam search)
+  --feature-lines F  0..1: pull seams onto valleys and ridges of the surface
+                   (default 0.5)
+                   (curvature feature lines, e.g. where a belt meets the body)
   --texture-edges T  0..1: pull seams onto colour edges of the model's own
                    texture (default 0: off; needs a base colour texture and
                    the file's UVs)
@@ -131,6 +134,9 @@ cli :: proc(args: []string) -> int {
 		case "--hide":
 			h, _ := strconv.parse_f32(next(args, &i))
 			params.hide = clamp(h, 0, 1)
+		case "--feature-lines":
+			fl, _ := strconv.parse_f32(next(args, &i))
+			params.feature_lines = clamp(fl, 0, 1)
 		case "--texture-edges":
 			e, _ := strconv.parse_f32(next(args, &i))
 			params.texture_edges = clamp(e, 0, 1)
@@ -174,7 +180,7 @@ cli :: proc(args: []string) -> int {
 	r.ms = time.duration_milliseconds(time.tick_since(t0))
 	fmt.println(describe_result(r))
 	if os.get_env("OZONE_WORST", context.temp_allocator) != "" do debug_worst_faces(m, r)
-	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" { debug_edges(m, r); debug_texture_edges(m, r) }
+	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" { debug_edges(m, r); debug_texture_edges(m, r); debug_feature_lines(m, r) }
 	if os.get_env("OZONE_MIRROR", context.temp_allocator) != "" do debug_mirrored(m, r)
 	if os.get_env("OZONE_SCALES", context.temp_allocator) != "" do debug_chart_scales(m, r)
 	{
@@ -311,6 +317,7 @@ selftest :: proc() -> int {
 	packer_selftest(check, &failures)
 	boxcut_selftest(check, &failures)
 	texture_edges_selftest(check, &failures)
+	feature_lines_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)
