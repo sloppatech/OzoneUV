@@ -16,6 +16,9 @@ NEXT(artist's list)
 - Lightmap definition?
 - Remove the line bug (top left corner sunshine preview bug)
     (probably fixed: needle faces were left at UV 0,0; please check in the GUI)
+    CHECKED (2026-11-30): no triangle uses a UV at (0, 0) and none forms a stray line, on 8 test models.
+    Leftover: unused UV entries at (0, 0) are still written to files (Lion 6834); dropping them in
+    unwrap_cached broke results (cache / packing paths share the arrays) - needs care, cosmetic only
 - brush should not cause unwrap to retrigger
     (unchanged charts now keep their place after a stroke; the re-unwrap itself still runs)
     DONE (2026-11-30): strokes wait for Unwrap (button shows "Unwrap *", a note in the model view)
