@@ -1,3 +1,5 @@
+# WORK IN PROGRESS - NOT PRODUCTION READY
+
 # OzoneUV
 
 A UV unwrapper in the spirit of [tileit](https://github.com/sloppatech/TileIT):
