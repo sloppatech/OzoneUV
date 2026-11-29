@@ -185,6 +185,8 @@ p_f64 :: proc(w: ^Fbx_Writer, v: f64) { fw_u8(w, 'D'); x := f64le(v); bs := tran
 @(private = "file")
 p_str :: proc(w: ^Fbx_Writer, s: string) { fw_u8(w, 'S'); fw_u32(w, u32(len(s))); fw_raw(w, transmute([]u8)s); prop_count(w) }
 @(private = "file")
+p_raw :: proc(w: ^Fbx_Writer, b: []u8) { fw_u8(w, 'R'); fw_u32(w, u32(len(b))); fw_raw(w, b); prop_count(w) }
+@(private = "file")
 p_f64s :: proc(w: ^Fbx_Writer, v: []f64) {
 	fw_u8(w, 'd'); fw_u32(w, u32(len(v))); fw_u32(w, 0); fw_u32(w, u32(8 * len(v)))
 	for x in v { y := f64le(x); bs := transmute([8]u8)y; fw_raw(w, bs[:]) }
@@ -221,12 +223,27 @@ save_fbx :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool 
 	fw_u8(&w, 0); fw_u8(&w, 0x1A); fw_u8(&w, 0)
 	fw_u32(&w, 7400)
 
+	// Autodesk's FBX SDK (Maya, 3ds Max, Substance Painter) checks the footer
+	// code against FileId and CreationTime, and rejects the file as corrupt if
+	// they are missing or don't match. These fixed values and the footer code
+	// below belong together (the same set Blender's exporter writes).
 	fbx_begin(&w, "FBXHeaderExtension")
 	fbx_children(&w)
 	leaf_i32(&w, "FBXHeaderVersion", 1003)
 	leaf_i32(&w, "FBXVersion", 7400)
+	leaf_i32(&w, "EncryptionType", 0)
+	fbx_begin(&w, "CreationTimeStamp")
+	fbx_children(&w)
+	leaf_i32(&w, "Version", 1000)
+	leaf_i32(&w, "Year", 1970); leaf_i32(&w, "Month", 1); leaf_i32(&w, "Day", 1)
+	leaf_i32(&w, "Hour", 10); leaf_i32(&w, "Minute", 0); leaf_i32(&w, "Second", 0); leaf_i32(&w, "Millisecond", 0)
+	fbx_end(&w)
 	leaf_str(&w, "Creator", "OzoneUV (UV unwrapper)")
 	fbx_end(&w)
+	file_id := [16]u8{0x28, 0xb3, 0x2a, 0xeb, 0xb6, 0x24, 0xcc, 0xc2, 0xbf, 0xc8, 0xb0, 0x2a, 0xa9, 0x2b, 0xfc, 0xf1}
+	fbx_begin(&w, "FileId"); p_raw(&w, file_id[:]); fbx_end(&w)
+	leaf_str(&w, "CreationTime", "1970-01-01 10:00:00:000")
+	leaf_str(&w, "Creator", "OzoneUV (UV unwrapper)")
 
 	// Y up, right-handed; units as in the source (UnitScaleFactor 1 = cm by
 	// FBX convention; OzoneUV keeps the numbers it loaded).
@@ -338,7 +355,9 @@ save_fbx :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool 
 	footer_id := [16]u8{0xfa, 0xbc, 0xab, 0x09, 0xd0, 0xc8, 0xd4, 0x66, 0xb1, 0x76, 0xfb, 0x83, 0x1c, 0xf7, 0x26, 0x7e}
 	fw_raw(&w, footer_id[:])
 	for _ in 0 ..< 4 do fw_u8(&w, 0)
-	for len(w.buf) % 16 != 0 do fw_u8(&w, 0)
+	// Pad to a multiple of 16, and by 16 if it already is one (as the SDK writes it).
+	pad := 16 - len(w.buf) % 16
+	for _ in 0 ..< pad do fw_u8(&w, 0)
 	fw_u32(&w, 7400)
 	for _ in 0 ..< 120 do fw_u8(&w, 0)
 	magic := [16]u8{0xf8, 0x5a, 0x8c, 0x6a, 0xde, 0xf5, 0xd9, 0x7e, 0xec, 0xe9, 0x0c, 0xe3, 0x75, 0x8f, 0x29, 0x0b}
