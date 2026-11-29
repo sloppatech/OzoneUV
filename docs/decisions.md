@@ -163,3 +163,19 @@ this, so it is built from established parts.
 3. Feature lines in the geometry (Hildebrandt et al. 2005) are left for
    when the user is back: a larger piece of curvature code whose result needs
    the artist's eye.
+
+## Corrections after the user's review (2026-11-29)
+
+- **The Box Cutter score:** the user showed the paper's formula, s = p / b^α
+  with α = 0.2, where b is the boundary length relative to the longest side
+  of the initial atlas. That is the reading used in decision 2 above (there
+  wrongly called λ). Dividing b by the starting boundary length instead of
+  the atlas side changes s only by a constant factor, so the same cuts win.
+  The code now says `BC_ALPHA`.
+- **Boundary smoothing:** the paper averages each boundary edge vector with
+  its immediate neighbours before minimising E(θ) (section 3.2.1). This was
+  missing and is now done. Kompass: 72% → 78% packed, with seams 2.19 →
+  2.15.
+- **PDFCraft:** the user has PDFCraft (with an MCP server) for reading
+  papers. It wasn't connected in this session, which is why `pdftotext` was
+  used.

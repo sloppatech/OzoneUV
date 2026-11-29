@@ -20,8 +20,10 @@ package ozone
 //      hidden places are cheap, Keep areas very expensive). A piece narrower
 //      than 1% of the square is not cut off. Charts of round objects are never
 //      cut (one seam, or two mirrored halves);
-//   3. every candidate is executed and packed. The best one by
-//      fill x (seam cost / original seam cost)^-0.2 is kept, if it improves
+//   3. every candidate is executed and packed. The best one by the paper's
+//      score s = p / b^α (α = 0.2; p the fill, b the seam cost relative to
+//      the start; the paper divides by the atlas side instead, which is the
+//      same up to a constant factor) is kept, if it improves
 //      on the current layout and stays within the seam budget
 //      (Few: +30%, More: +50% of the original seam cost; the paper's
 //      table limits).
@@ -39,7 +41,7 @@ Pack_Cuts :: enum i32 { Off, Few, More }
 PACK_CUT_NAMES := []string{"Off", "Few", "More"}
 
 @(private = "file")
-BC_LAMBDA :: 0.2 // weight of the seam length in the score (the paper's value)
+BC_ALPHA :: 0.2 // score s = p / b^α (the paper's α, section 3.2)
 
 @(private = "file")
 BC_MAX_CHARTS :: 600 // above this, many small charts already fill the gaps (no gain on the test models) and each estimate is slow
@@ -118,16 +120,33 @@ boundary_cost :: proc(m: Mesh, w: Work) -> (b: f64) {
 }
 
 // Turn of a chart that best lines its outline up with the axes: the smallest
-// sum of |u| + |v| over its boundary edges (Box Cutter, 3.2.1).
+// E(θ) = Σ |u_i(θ)| + |v_i(θ)| over its boundary edge vectors, each first
+// averaged with its two neighbours along the boundary to ignore
+// high-frequency detail; θ by brute force in 1° steps (Box Cutter, 3.2.1).
 @(private = "file")
 l1_frame :: proc(w: Work, faces: []i32) -> f64 {
-	vecs := make([dynamic][2]f64, context.temp_allocator)
+	// Boundary edges, and for each the boundary edge that starts where it ends.
+	Bedge :: struct { a, b: u32, v: [2]f64 }
+	edges := make([dynamic]Bedge, context.temp_allocator)
+	starting := make(map[u32]int, 64, context.temp_allocator)
 	for f in faces do for k in 0 ..< 3 {
 		ci := 3 * int(f) + k
 		if w.twin[ci] >= 0 do continue
-		a := w.c.uvs[w.c.uv_index[ci]]
-		b := w.c.uvs[w.c.uv_index[3 * int(f) + (k + 1) % 3]]
-		append(&vecs, [2]f64{f64(b.x - a.x), f64(b.y - a.y)})
+		a := w.c.uv_index[ci]
+		b := w.c.uv_index[3 * int(f) + (k + 1) % 3]
+		pa, pb := w.c.uvs[a], w.c.uvs[b]
+		starting[a] = len(edges)
+		append(&edges, Bedge{a, b, {f64(pb.x - pa.x), f64(pb.y - pa.y)}})
+	}
+	prev := make([]int, len(edges), context.temp_allocator)
+	for &p in prev do p = -1
+	for e, i in edges do if j, found := starting[e.b]; found do prev[j] = i
+	vecs := make([][2]f64, len(edges), context.temp_allocator)
+	for e, i in edges {
+		v := e.v
+		if p := prev[i]; p >= 0 do v += edges[p].v
+		if nx, found := starting[e.b]; found do v += edges[nx].v
+		vecs[i] = v
 	}
 	best, best_e := 0.0, max(f64)
 	for deg in 0 ..< 90 {
@@ -439,7 +458,7 @@ box_cut :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> (out: Uv_Charts
 	lay := pack_estimate_layout(m, w.c, params)
 	defer coarse_layout_destroy(&lay)
 	if lay.scale <= 0 do return
-	score :: proc(scale, b, b0: f64) -> f64 { return scale * scale * math.pow(b / b0, -BC_LAMBDA) }
+	score :: proc(scale, b, b0: f64) -> f64 { return scale * scale * math.pow(b / b0, -BC_ALPHA) }
 	cur := score(lay.scale, b0, b0)
 	if trace do fmt.printfln("box cut: start scale %.5g, %d charts", lay.scale, w.c.chart_count)
 
