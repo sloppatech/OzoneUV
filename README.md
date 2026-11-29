@@ -47,7 +47,8 @@ or use **Open…**:
 All settings are in the panel on the left, grouped as FILE, UNWRAP, SEAMS,
 FOLLOW and VIEW. Rest the mouse on any setting or option for a moment to see
 what it does; a greyed-out one also says what it needs. If the window is too
-short for the panel, the mouse wheel scrolls it. When a chart is selected, the
+short for the panel, the mouse wheel scrolls it. Drag the gaps between the panel,
+the 3D view and the UV view to resize them (double-click a gap to reset it). When a chart is selected, the
 top of the UV view shows its texture, with **Remove texture** and **Select
 none**.
 

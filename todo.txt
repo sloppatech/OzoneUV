@@ -24,6 +24,7 @@ NEXT(artist's list)
 - Clicking on a UV-Mapped part should allow to only highlight said part in both the 3D view and the 2D view
     DONE (2026-11-29): click selects the chart, outlined in both views
 - resizable panes (drag the borders between panel, 3D view and UV view)
+    DONE (2026-11-30): drag the gaps (resize cursor), double-click resets; not saved between sessions
 
 OPEN (from the research)
 1. Packer: charts that share a seam placed next to each other, in matching orientation;

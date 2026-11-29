@@ -91,7 +91,8 @@ App :: struct {
 	target:        [3]f32,
 	uv_zoom:       f32,
 	uv_pan:        [2]f32,
-	drag:          enum { None, Orbit, Pan, UV_Pan, Paint },
+	drag:          enum { None, Orbit, Pan, UV_Pan, Paint, Gap_Left, Gap_Middle },
+	gap_click:     f64, // time of the last press on a gap (double-click resets it)
 	brush:         Brush,
 	marks:         Seam_Marks, // painted seams and kept areas (seam brush)
 	last_marks:    int,        // marks.version of the last unwrap
@@ -826,6 +827,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					for s, i in strings.fields(ws, context.temp_allocator) do if i < 2 { x, _ := strconv.parse_f32(s); v[i] = x }
 					rl.SetWindowSize(i32(v[0]), i32(v[1]))
 				}
+				// OZONE_PANES="panel_width split": the panes' sizes.
+				if ps := os.get_env("OZONE_PANES", context.temp_allocator); ps != "" {
+					v: [2]f32
+					for s, i in strings.fields(ps, context.temp_allocator) do if i < 2 { x, _ := strconv.parse_f32(s); v[i] = x }
+					pane_panel_w, pane_split = v[0], v[1]
+				}
 				// OZONE_TIPAT="x y": tooltips as if the mouse rested there.
 				if at := os.get_env("OZONE_TIPAT", context.temp_allocator); at != "" {
 					v: [2]f32
@@ -969,6 +976,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if app.has_result && app.job == nil && changed && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
 
 		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+		pane_panel_w = clamp(pane_panel_w, 330, max(sw - 14 - 18 - 12 - 12 - 2 * 260, 330)) // the window may have shrunk
 		foot := FOOT_H
 		area3, area_uv := view_areas()
 
@@ -979,6 +987,20 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		in3 := rl.CheckCollisionPointRec(mouse, area3)
 		in_uv := rl.CheckCollisionPointRec(mouse, area_uv)
 		brushing := app.brush.mode != .Off && app.has_mesh
+		// The gaps between the panes: drag to resize, double-click to reset.
+		gap_left, gap_middle := pane_gaps()
+		on_left, on_middle := rl.CheckCollisionPointRec(mouse, gap_left), rl.CheckCollisionPointRec(mouse, gap_middle)
+		if app.drag == .None && (on_left || on_middle) && rl.IsMouseButtonPressed(.LEFT) {
+			now := rl.GetTime()
+			if now - app.gap_click < 0.35 {
+				if on_left do pane_panel_w = PANEL_W
+				else do pane_split = SPLIT
+			} else {
+				app.drag = on_left ? .Gap_Left : .Gap_Middle
+			}
+			app.gap_click = now
+		}
+		rl.SetMouseCursor(on_left || on_middle || app.drag == .Gap_Left || app.drag == .Gap_Middle ? .RESIZE_EW : .DEFAULT)
 		if app.drag == .None {
 			if brushing {
 				// Brush on: left paints, right orbits, middle pans.
@@ -1034,6 +1056,13 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		case .UV_Pan:
 			_, half := uv_window(&app, area_uv)
 			app.uv_pan -= {delta.x / area_uv.width * 2 * half.x, -delta.y / area_uv.height * 2 * half.y}
+		case .Gap_Left:
+			// The panel at least 330 px wide; each view at least 260 px.
+			pane_panel_w = clamp(mouse.x - 14 - 12, 330, max(sw - 14 - 18 - 12 - 12 - 2 * 260, 330))
+		case .Gap_Middle:
+			x := 14 + pane_panel_w + 18
+			avail := sw - x - 12
+			pane_split = clamp((mouse.x - x - 6) / max(avail - 12, 1), 260 / max(avail - 12, 1), 1 - 260 / max(avail - 12, 1))
 		case .None:
 		}
 		if wheel != 0 && in3 do app.dist = clamp(app.dist * math.pow(f32(0.88), wheel), 0.05, 50)
@@ -1331,21 +1360,34 @@ pick_drop_target :: proc(app: ^App, pos: [2]f32) {
 	else if rl.CheckCollisionPointRec(pos, a3) do pick_chart_3d(app, a3, pos)
 }
 
-PANEL_W :: f32(410) // the settings panel on the left
+PANEL_W :: f32(410) // the settings panel's default width
 FOOT_H :: f32(34)  // the status bar
+SPLIT :: f32(0.55) // default share of the 3D view in the width right of the panel
+
+// Resizable panes: dragged at the gaps between them (double-click resets).
+pane_panel_w := PANEL_W
+pane_split := SPLIT
+
+// The two draggable gaps: panel | 3D view, and 3D view | UV view.
+pane_gaps :: proc() -> (left, middle: rl.Rectangle) {
+	a3, auv := view_areas()
+	left = {14 + pane_panel_w + 8, a3.y, a3.x - (14 + pane_panel_w + 8), a3.height} // right of the panel's scroll bar
+	middle = {a3.x + a3.width, a3.y, auv.x - (a3.x + a3.width), a3.height}
+	return
+}
 
 // The settings panel.
 panel_area :: proc() -> rl.Rectangle {
 	sh := f32(rl.GetScreenHeight())
-	return {14, 10, PANEL_W, sh - FOOT_H - 18}
+	return {14, 10, pane_panel_w, sh - FOOT_H - 18}
 }
 
 // Where the 3D view and the UV view are in the window, right of the panel.
 view_areas :: proc() -> (area3, area_uv: rl.Rectangle) {
 	sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-	x := 14 + PANEL_W + 18
+	x := 14 + pane_panel_w + 18
 	avail := sw - x - 12
-	w3 := math.floor((avail - 12) * 0.55)
+	w3 := math.floor((avail - 12) * pane_split)
 	h := sh - FOOT_H - 20
 	area3 = {x, 12, w3, h}
 	area_uv = {x + w3 + 12, 12, avail - w3 - 12, h}
