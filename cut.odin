@@ -926,18 +926,22 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 	for i in 1 ..< n_workers { thread.join(threads[i]); thread.destroy(threads[i]) }
 	for &d in data { delete(d.cu.in_set); delete(d.cu.local_of) }
 
-	for _ in 0 ..< 3 {
-		// Rounds, so chains (a joins b, b joins c) resolve one step at a time.
-		if merge_small_pieces(&cu, &sh, trace) == 0 do break
-	}
-
 	// Same order every run, whatever the threads did: by each piece's first face.
+	// Before the merges too: piece numbers break ties there (which neighbour
+	// a small piece joins, which link of a chain is cut).
 	first_face :: proc(p: Accepted_Piece) -> i32 {
 		lo := max(i32)
 		for f in p.pm.faces do lo = min(lo, f)
 		return lo
 	}
-	slice.sort_by(sh.pieces[:], proc(a, b: Accepted_Piece) -> bool { return first_face(a) < first_face(b) })
+	by_first_face :: proc(a, b: Accepted_Piece) -> bool { return first_face(a) < first_face(b) }
+	slice.sort_by(sh.pieces[:], by_first_face)
+	for _ in 0 ..< 3 {
+		// Rounds, so chains (a joins b, b joins c) resolve one step at a time.
+		if merge_small_pieces(&cu, &sh, trace) == 0 do break
+	}
+
+	slice.sort_by(sh.pieces[:], by_first_face)
 
 	// Collect the charts.
 	charts.uv_index = make([]u32, 3 * nf)
