@@ -581,6 +581,8 @@ poll_job :: proc(app: ^App) {
 	if app.result.pack_cuts > 0 do again = fmt.tprintf("%s  (%d cuts to pack tighter)", again, app.result.pack_cuts)
 	if app.result.stacked > 0 do again = fmt.tprintf("%s  (%d charts stacked)", again, app.result.stacked)
 	if app.result.hidden > 0 do again = fmt.tprintf("%s  (%d hidden charts)", again, app.result.hidden)
+	if fs := app.result.file_seams; fs.uv_edges + fs.hard_edges > 0 do again = fmt.tprintf("%s  (seams from the file: %d UV, %d hard edges)", again, fs.uv_edges, fs.hard_edges)
+	if app.result.file_seams.flat_shaded do again = fmt.tprintf("%s  (hard edges ignored: the file is flat-shaded)", again)
 	if app.result.plates > 0 do again = fmt.tprintf("%s  (%d thin plate%s)", again, app.result.plates, app.result.plates == 1 ? "" : "s")
 	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
 	if app.rerun || app.params != app.last_params || app.marks.version != app.last_marks do start_job(app)
@@ -1125,6 +1127,13 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_field(&p, "Thin plates", "Thin flat pieces (a can's pull tab, a card, a blade, a coin) get three charts: front, back, and the strip around the edge. Front and back then have the same outline.", ozone)
 		panel_check(&p, "Front, back, edge", &app.params.plates, "Cut thin plates where their faces turn from front or back to the edge (over 45°). More seams on models with many plates (gears), but front and back match.", ozone)
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
+		panel_field(&p, "From the file", "Seams that are already in the file become seams here too. OzoneUV still adds seams where a chart would stretch too much.", ozone)
+		has_file_uvs := app.has_mesh && len(app.mesh.uvs) == len(app.mesh.indices)
+		if ozone do ui_why = "the file has no UVs"
+		panel_check(&p, "UV seams", &app.params.file_uv_seams, "Keep the file's own UV seams (from a previous unwrap, by an artist or another tool) as seams.", ozone && has_file_uvs)
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
+		panel_check(&p, "Hard edges", &app.params.hard_edges, "Edges where the file's normals are split (hard edges, smoothing groups) become seams, so a baked normal map shows no line along them. Ignored for flat-shaded files, where every edge is hard.", ozone)
 		ui_why = "OzoneUV seams always flatten with SLIM"
 		panel_field(&p, "Flatten", "How xatlas's charts are flattened. OzoneUV seams always use SLIM.", !ozone)
 		{

@@ -49,6 +49,11 @@ OzoneUV IN OUT.obj [options]  unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    visible chart of the same outline
   --mirror         also split symmetric pieces into mirrored halves that
                    stack (implies --stack; mirrors their texture too)
+  --file-seams     keep the file's own UV seams as seams (OzoneUV adds more
+                   only where a chart would stretch too much)
+  --hard-edges     the file's hard edges (split normals, smoothing groups)
+                   become seams, as game normal-map baking needs; ignored for
+                   flat-shaded files (every edge hard)
   --no-plates      don't give thin plates (a pull tab, a card, a blade)
                    separate front, back and edge charts
   --stack-overlap  like --stack, but copies lie exactly on their original
@@ -163,6 +168,8 @@ cli :: proc(args: []string) -> int {
 			}
 		case "--mirror":    params.stack, params.mirror = true, true
 		case "--no-plates": params.plates = false
+		case "--file-seams": params.file_uv_seams = true
+		case "--hard-edges": params.hard_edges = true
 		case "--parts":
 			switch next(args, &i) {
 			case "off":  params.parts = .Off
@@ -223,6 +230,8 @@ cli :: proc(args: []string) -> int {
 	defer unwrap_result_destroy(&r)
 	r.ms = time.duration_milliseconds(time.tick_since(t0))
 	fmt.println(describe_result(r))
+	if fs := r.file_seams; fs.uv_edges + fs.hard_edges > 0 do fmt.printfln("seams from the file: %d UV seam edges, %d hard edges", fs.uv_edges, fs.hard_edges)
+	if r.file_seams.flat_shaded do fmt.println("hard edges ignored: the file is flat-shaded (most edges are hard)")
 	if os.get_env("OZONE_WORST", context.temp_allocator) != "" do debug_worst_faces(m, r)
 	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" { debug_edges(m, r); debug_texture_edges(m, r); debug_feature_lines(m, r) }
 	if os.get_env("OZONE_MIRROR", context.temp_allocator) != "" do debug_mirrored(m, r)
@@ -367,6 +376,7 @@ selftest :: proc() -> int {
 	mirror_selftest(check, &failures)
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
+	file_seams_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

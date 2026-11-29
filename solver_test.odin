@@ -1078,3 +1078,35 @@ plates_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 	defer delete(cc)
 	check(failures, cube_plates == 0, "a cube is not a plate (%d)", cube_plates)
 }
+// Seams from the file: a cube whose six faces have their own normals (hard
+// edges) and their own UVs (UV seams): its 12 edges are found both ways, and
+// not mistaken for flat shading. A sphere with per-face normals is flat
+// shading: its hard edges are ignored.
+file_seams_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("seams from the file")
+	cube := make_test_cube(2)
+	defer mesh_destroy(&cube)
+	nc := len(cube.indices)
+	resize(&cube.uvs, nc)
+	for t in 0 ..< nc / 3 {
+		n := face_normal(cube, t)
+		// Which of the six faces: the axis and sign of its normal; UVs per face.
+		axis := abs(n.x) > 0.5 ? 0 : abs(n.y) > 0.5 ? 1 : 2
+		side := f32(axis * 2 + (n[axis] > 0 ? 1 : 0))
+		for k in 0 ..< 3 {
+			cube.normals[3 * t + k] = n
+			p := cube.positions[cube.indices[3 * t + k]]
+			cube.uvs[3 * t + k] = {p[(axis + 1) % 3] + 2 * side, p[(axis + 2) % 3]}
+		}
+	}
+	cut, info := file_seam_borders(cube, true, true)
+	defer delete(cut)
+	check(failures, info.uv_edges > 0 && info.hard_edges == info.uv_edges && !info.flat_shaded,
+		"cube with per-face normals and UVs: %d UV seam edges, %d hard edges (the same), flat-shaded %v (false)", info.uv_edges, info.hard_edges, info.flat_shaded)
+	sphere := make_test_sphere(16)
+	defer mesh_destroy(&sphere)
+	for t in 0 ..< triangle_count(sphere) do for k in 0 ..< 3 do sphere.normals[3 * t + k] = face_normal(sphere, t)
+	sc, sinfo := file_seam_borders(sphere, false, true)
+	defer delete(sc)
+	check(failures, sinfo.flat_shaded && sinfo.hard_edges == 0 && sc == nil, "flat-shaded sphere: hard edges ignored %v, %d used (0)", sinfo.flat_shaded, sinfo.hard_edges)
+}

@@ -420,3 +420,23 @@ options (Shrink and Stack).
   so it is a setting.
 - **The outer wall can still come out as several thin bands** where sharp
   edges cross it. That is left as it is for now.
+
+## Seams from the file (2026-11-30)
+
+- **The artist asked to use seams already in the file, as a toggle.** There
+  are two kinds, so there are two checkboxes:
+  - **UV seams:** where the file's UVs differ on an edge's two sides.
+  - **Hard edges:** where its normals differ (the game rule in
+    `docs/uv-rules.md`: hard edges must be UV seams for normal-map baking).
+- **They are forced seams,** like part borders and painted seams. The
+  cutter only adds seams where a chart would stretch too much; the merge
+  pass never removes them.
+- **Flat-shaded files:** a faceted export makes every edge hard. Such a file
+  is recognised by hard edges on gentle folds (under 20°) making up more than
+  30% of all edge length. Then hard edges are ignored and the status line says
+  so. A share of *all* hard edges would misjudge a cube, whose 12 edges are
+  most of its edge length but are real hard edges.
+- **Both off by default:** they change the result a lot on some files. The
+  Kompass's smoothing groups give 297 charts instead of 42.
+- **Results with UV seams:** hammer 17 → 47 charts with stretch over 10% 25%
+  → 0%; Luger 255 → 433 charts, 5% → 1%; can 11 → 18 charts, 12% → 2%.
