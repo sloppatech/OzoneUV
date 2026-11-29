@@ -27,6 +27,20 @@ OPEN (from the research)
    edge-hopping shortest paths, so seams on organic models are cleaner and shorter
 3. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
    hard-surface charts get straight edges (Boundary First Flattening)
+   Strips (2026-11-29, Monster can): walls and bevels of thin plates, rims and hole walls come out
+   as arcs or near-closed rings: a leaning wall is a slice of a cone, and a cone unrolls into an arc,
+   which SLIM keeps because it is the least-stretch layout. Arcs waste packing space and can't take
+   trim / tiling textures. Plan:
+   - find strips: long, thin charts whose outline splits into two long sides and two short ends
+     (the ends = where a ring was cut open)
+   - straighten: long sides on two straight parallel lines (by arc length), square ends, interior
+     filled smoothly; Boundary First Flattening (Sawhney & Crane 2017) prescribes the outline and
+     keeps the inside least-distorted
+   - only when cheap: added stretch about +-(strip width / (2 x arc radius)); straighten if under a
+     limit (e.g. 5%), else keep the arc or cut it into 2-3 straighter pieces
+   - pack straight strips axis-aligned (horizontal), so they stack along the square's edges and
+     work with trim sheets
+   - setting "Straighten strips" with a max-stretch limit; probably on by default for plate edges
 4. In Laterne_UV_Test instead of making rectangles for the frame it would be better to make the frame parts independant
 5. When stacking add option to not export hidden faces (e.g. W wouldn't be exported on the new UDIM)
 6. UDIM slider for layer up down and option UDIM side-by-side

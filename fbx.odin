@@ -1,6 +1,6 @@
 package ozone
 
-// FBX import through ufbx (third_party/ufbx, MIT) and ozone's C shim
+// FBX import through ufbx (third_party/ufbx, MIT) and OzoneUV's C shim
 // (native/ozone_fbx.c), both in lib/ufbx.lib (see build_deps.bat). The shim
 // returns world-space triangle corners with normals and the first UV set,
 // converted to Y up; here they are welded into a Mesh like every other format.

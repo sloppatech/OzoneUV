@@ -20,9 +20,9 @@ import "core:sync"
 Seam_Mode :: enum i32 {
 	Standard,  // xatlas as published
 	Fast,      // same charts, grown incrementally (A)
-	Ozone,     // ozone's own cutting (cut.odin): few seams, in creases; flattened with SLIM
+	Ozone,     // OzoneUV's own cutting (cut.odin): few seams, in creases; flattened with SLIM
 }
-SEAM_MODE_NAMES := []string{"xatlas", "xatlas fast", "Ozone"}
+SEAM_MODE_NAMES := []string{"xatlas", "xatlas fast", "OzoneUV"}
 
 Unwrap_Params :: struct {
 	resolution: int, // atlas size in texels (square)
@@ -31,9 +31,9 @@ Unwrap_Params :: struct {
 	rotate:     bool, // let the packer rotate charts
 	mode:       Seam_Mode,
 	flatten:    Flatten,
-	hide:       f32,     // 0..1: how strongly seams are pulled into hidden places (Ozone)
+	hide:       f32,     // 0..1: how strongly seams are pulled into hidden places (OzoneUV)
 	up:         Up_Axis, // which way is up (for "hidden" undersides, and the view)
-	packer:     Packer,  // who packs the charts (Ozone mode)
+	packer:     Packer,  // who packs the charts (OzoneUV mode)
 	upright:    bool,    // turn charts so the model's up points up in the UV map
 	pack_cuts:  Pack_Cuts, // cut charts that hold the packing back (boxcut.odin)
 	texture_edges: f32,   // 0..1: pull seams onto colour edges of the model's own texture (texedges.odin)
@@ -50,7 +50,7 @@ Up_Axis :: enum i32 { Y, Z }
 UP_NAMES := []string{"Y", "Z"}
 up_vector :: proc(u: Up_Axis) -> [3]f32 { return u == .Z ? {0, 0, 1} : {0, 1, 0} }
 
-// Who flattens the charts: xatlas, or ozone's own LSCM on its own sparse
+// Who flattens the charts: xatlas, or OzoneUV's own LSCM on its own sparse
 // solver (packing is still xatlas's either way).
 Flatten :: enum i32 {
 	Xatlas,
@@ -104,9 +104,9 @@ Chart_Key :: struct {
 Atlas_Cache :: struct {
 	atlas: ^xatlasAtlas,
 	key:   Chart_Key,
-	ozone: Uv_Charts, // Ozone mode: our own charts, flattened, before packing
+	ozone: Uv_Charts, // OzoneUV mode: our own charts, flattened, before packing
 	has_ozone: bool,
-	layout: Pack_Layout, // the last packing (Ozone mode), for stable repacks
+	layout: Pack_Layout, // the last packing (OzoneUV mode), for stable repacks
 	parts:  int,         // parts found for the cached charts
 	hidden: int,         // hidden charts stacked or shrunk
 	plates: int,         // thin plates given front, back and edge charts

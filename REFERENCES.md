@@ -207,6 +207,24 @@ seams and re-unwrapping textured meshes. Feature lines (Hildebrandt et al.)
 plus texture colour edges (Canny) would both feed OzoneUV's existing seam
 cost, as ambient occlusion does today.
 
+## 6. Garment pattern making (reviewed 2026-11-29)
+
+Cutting a 3D garment into flat sewing pieces is nearly UV unwrapping with a
+stricter stretch limit (fabric barely stretches). Tailoring adds conventions
+UV tools lack: darts, seams where the body hides them, panels per garment
+part, grain direction, and mirrored left and right pieces.
+
+| Source | What it offers OzoneUV |
+|---|---|
+| N. Pietroni, C. Dumery, R. Falque, M. Liu, T. Vidal-Calleja, O. Sorkine-Hornung. *Computational Pattern Making from 3D Garment Models.* ACM Transactions on Graphics 41(4), Article 157, SIGGRAPH 2022. | Closest to our cutter: patches with bounded distortion, plus seam symmetry, darts and fabric grain alignment. The main candidate for **darts** (a short wedge cut that relieves a curved area instead of a full seam) and for **grain**-aligned charts (a stricter Upright) |
+| S. Bang, M. Korosteleva, S.-H. Lee. *Estimating Garment Patterns from Static Scan Data.* Computer Graphics Forum 40(6), 273–287, 2021. | Finds the optimal boundary between skin and fabric on a scan. Directly relevant to **part borders** such as waifu026's hotpants hem |
+| M. Korosteleva, S.-H. Lee. *NeuralTailor: Reconstructing Sewing Pattern Structures from 3D Point Clouds of Garments.* ACM Transactions on Graphics 41(4), SIGGRAPH 2022. | Learned; not usable directly, but its data shows typical panel layouts (front, back, sleeves, collar) as a reference for Parts |
+| Energy-based darted patterns and dart design in pattern-making automation (International Journal of Clothing Science and Technology, 2008 and 2014). | Dart placement by minimising flattening distortion; darts in the right place cut the area error of a flattened patch roughly from 5% to under 3% (from the abstract) |
+
+**Plan:** darts first, as a new cut next to Box Cutter. Where a chart's
+stretch is concentrated in a curved area, cut a short dart from the chart's
+border towards it instead of splitting the chart. Then grain alignment.
+Pietroni et al. and Bang et al. are to be read in full before implementing.
 ## File formats
 
 These are specifications, not research:

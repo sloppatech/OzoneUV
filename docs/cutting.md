@@ -1,4 +1,4 @@
-# ozone's own cutting ("Seam search: Ozone")
+# OzoneUV's own cutting ("Seam search: OzoneUV")
 
 2026-11-28. Replaces xatlas's chart search, which makes many jagged charts
 (1314 on the lion). Code: `cut.odin`. Flattening: `slim.odin`. Packing is
@@ -48,7 +48,7 @@ worker threads.
 
 ## Results
 
-| Mesh | xatlas + SLIM | **Ozone** |
+| Mesh | xatlas + SLIM | **OzoneUV** |
 |---|---|---|
 | Sphere | 8–9 jagged charts | **1 piece (Quality 0) or 2 mirrored halves along the equator**, 1.8 s at 120k triangles |
 | Cube | 6 charts | 6 charts (its faces), worst stretch 1.003 |

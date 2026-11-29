@@ -587,7 +587,7 @@ poll_job :: proc(app: ^App) {
 	if app.rerun || app.params != app.last_params || app.marks.version != app.last_marks do start_job(app)
 }
 
-// <name>_uv in the format that was loaded when ozone can write it, else GLB.
+// <name>_uv in the format that was loaded when OzoneUV can write it, else GLB.
 default_out_path :: proc(mesh_path: string) -> string {
 	dir, stem := filepath.dir(mesh_path), filepath.stem(mesh_path)
 	ext := strings.to_lower(filepath.ext(mesh_path), context.temp_allocator)
@@ -780,7 +780,7 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT, .MSAA_4X_HINT})
-	rl.InitWindow(1440, 900, "ozone - UV unwrapper")
+	rl.InitWindow(1440, 900, "OzoneUV - UV unwrapper")
 	defer rl.CloseWindow()
 	rl.SetTargetFPS(60)
 	rl.SetWindowMinSize(1100, 640)
@@ -1059,7 +1059,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				}
 			}
 		}
-		if panel_button(&p, "Save", "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats ozone can't write), and the UV layout as <name>_uv_layout.png (Ctrl+S).", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
+		if panel_button(&p, "Save", "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats OzoneUV can't write), and the UV layout as <name>_uv_layout.png (Ctrl+S).", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
 		if panel_button(&p, "Save as...", "Choose where to save the mesh with its new UVs; the layout PNG goes next to it.", app.has_result) {
 			if path, ok := save_file_dialog(default_out_path(app.mesh_path)); ok {
 				save_output(&app, path)
@@ -1088,8 +1088,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_check(&p, "Rotate", &app.params.rotate, "Let the packer turn charts (any angle that packs tighter). Off: every chart keeps the direction it was flattened in.")
 		ui_why = "needs Rotate"
 		panel_check(&p, "Upright", &app.params.upright, "Turn charts so the model's up points up in the UV map: for bricks, wood grain, text. Charts lying flat (tops, bottoms) still turn freely.", app.params.rotate)
-		ui_why = "needs Ozone seams (SEAMS, Cut by)"
-		panel_field(&p, "Pack cuts", "Cut charts that hold the packing back (Box Cutter, Limper et al. 2018): long or L-shaped charts are split where it packs tighter. Ozone seams only.", ozone)
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
+		panel_field(&p, "Pack cuts", "Cut charts that hold the packing back (Box Cutter, Limper et al. 2018): long or L-shaped charts are split where it packs tighter. OzoneUV seams only.", ozone)
 		{
 			pc := i32(app.params.pack_cuts)
 			panel_choice(&p, PACK_CUT_NAMES, &pc, {
@@ -1107,11 +1107,11 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			panel_choice(&p, SEAM_MODE_NAMES, &mode, {
 				"xatlas as published: grows charts face by face. For comparison.",
 				"xatlas, grown incrementally: faster, nearly the same charts.",
-				"Ozone's own cutter: few seams, placed in creases and hidden places, round objects one seam or two halves; flattened with SLIM. Needed for most options below.",
+				"OzoneUV's own cutter: few seams, placed in creases and hidden places, round objects one seam or two halves; flattened with SLIM. Needed for most options below.",
 			})
 			app.params.mode = Seam_Mode(mode)
 		}
-		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_field(&p, "Hide seams", "How hard seams are pulled into places that are rarely seen: occluded, facing down, in creases. 0 = ignore visibility.", ozone)
 		panel_slider(&p, &app.params.hide, 0, 1, fmt.tprintf("%.2f", app.params.hide), "0 = ignore where seams are seen, 1 = hide them as much as possible.", ozone)
 		app.params.hide = math.round(app.params.hide * 20) / 20
@@ -1123,31 +1123,31 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				build_gpu(&app) // the view turns with it
 			}
 		}
-		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_field(&p, "Thin plates", "Thin flat pieces (a can's pull tab, a card, a blade, a coin) get three charts: front, back, and the strip around the edge. Front and back then have the same outline.", ozone)
 		panel_check(&p, "Front, back, edge", &app.params.plates, "Cut thin plates where their faces turn from front or back to the edge (over 45°). More seams on models with many plates (gears), but front and back match.", ozone)
-		ui_why = "Ozone seams always flatten with SLIM"
-		panel_field(&p, "Flatten", "How xatlas's charts are flattened. Ozone seams always use SLIM.", !ozone)
+		ui_why = "OzoneUV seams always flatten with SLIM"
+		panel_field(&p, "Flatten", "How xatlas's charts are flattened. OzoneUV seams always use SLIM.", !ozone)
 		{
 			fl := i32(app.params.flatten)
 			panel_choice(&p, FLATTEN_NAMES, &fl, {
 				"xatlas's own flattening.",
-				"Ozone's LSCM (conformal): angles kept, areas may vary.",
+				"OzoneUV's LSCM (conformal): angles kept, areas may vary.",
 				"LSCM followed by SLIM: the least stretch, a little slower.",
 			}, !ozone)
 			app.params.flatten = Flatten(fl)
 		}
 
-		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_section(&p, "FOLLOW")
-		panel_field(&p, "Feature lines", "Pull seams onto valleys and ridges of the surface (curvature feature lines), e.g. where a belt meets the body. Ozone seams.", ozone)
+		panel_field(&p, "Feature lines", "Pull seams onto valleys and ridges of the surface (curvature feature lines), e.g. where a belt meets the body. OzoneUV seams.", ozone)
 		panel_slider(&p, &app.params.feature_lines, 0, 1, fmt.tprintf("%.2f", app.params.feature_lines), "0 = off, 1 = seams follow feature lines strongly.", ozone)
 		app.params.feature_lines = math.round(app.params.feature_lines * 20) / 20
-		tex_tip := tex ? "Pull seams onto colour edges of the model's own texture (where one colour region meets another), sampled with the file's UVs." : "Pull seams onto colour edges of the model's own texture. Needs Ozone seams and a model with a base colour texture and its own UVs."
+		tex_tip := tex ? "Pull seams onto colour edges of the model's own texture (where one colour region meets another), sampled with the file's UVs." : "Pull seams onto colour edges of the model's own texture. Needs OzoneUV seams and a model with a base colour texture and its own UVs."
 		panel_field(&p, "Texture edges", tex_tip, tex)
 		panel_slider(&p, &app.params.texture_edges, 0, 1, fmt.tprintf("%.2f", app.params.texture_edges), tex_tip, tex)
 		app.params.texture_edges = math.round(app.params.texture_edges * 20) / 20
-		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_field(&p, "Parts", "Cut the model into the parts an artist textures on their own first (a belt, gloves, boots), found from the texture's colour regions, feature lines and materials. Each part gets charts of its own.", ozone)
 		{
 			pm := i32(app.params.parts)
@@ -1160,10 +1160,10 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 		panel_field(&p, "Stack", "Charts of the same shape share texture space: Copies, mirrored Halves, and whether copies are Offset by one UV unit.", ozone)
 		panel_check(&p, "Copies", &app.params.stack, "Identical pieces (buttons, rivets, copies) and charts of the same outline (a letter's top and bottom) are laid on top of each other, so they are textured once.", ozone)
-		ui_why = ozone ? "needs Copies" : "needs Ozone seams (SEAMS, Cut by)"
+		ui_why = ozone ? "needs Copies" : "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_check(&p, "Halves", &app.params.mirror, "Also split mirror-symmetric pieces at their plane, so both halves stack. Their texture is mirrored too: lettering reads backwards on one side.", ozone && app.params.stack)
 		panel_check(&p, "Offset", &app.params.stack_offset, "On: stacked copies are moved one UV unit to the right (U + 1); same texels when the texture repeats, and bakers see only one. Off: copies lie exactly on their original inside the square.", ozone && app.params.stack)
-		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_field(&p, "Hidden faces", "Faces nobody can see because they lie against another surface (the bottom of a letter on a dial).", ozone)
 		{
 			hm := i32(app.params.hidden)

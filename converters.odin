@@ -1,13 +1,13 @@
 package ozone
 
-// Converter plugins: formats ozone does not read itself are converted by an
-// external program into a temporary .glb, which ozone then loads.
+// Converter plugins: formats OzoneUV does not read itself are converted by an
+// external program into a temporary .glb, which OzoneUV then loads.
 //
 // Built in: .blend and USD (.usd, .usda, .usdc, .usdz) through Blender, run
 // in the background. Blender is found automatically (Program Files, Steam),
 // or from OZONE_BLENDER, or from a `blender = ...` line in converters.ini.
 //
-// converters.ini (next to ozone.exe, or the file OZONE_CONVERTERS names) can
+// converters.ini (next to OzoneUV.exe, or the file OZONE_CONVERTERS names) can
 // add or replace converters, one line per group of extensions:
 //     blender = C:\Tools\Blender 4.5\blender.exe
 //     .3ds .lwo = "C:\Tools\assimp.exe" export "{in}" "{out}"

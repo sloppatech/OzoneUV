@@ -1,7 +1,7 @@
 package ozone
 
 // SLIM: Scalable Locally Injective Mappings (Rabinovich, Poranne, Panozzo,
-// Sorkine-Hornung, TOG 2017), on ozone's own sparse solver.
+// Sorkine-Hornung, TOG 2017), on OzoneUV's own sparse solver.
 //
 // Minimises the symmetric Dirichlet energy
 //   E = sum_t A_t (s1^2 + s2^2 + s1^-2 + s2^-2) / (4 sum_t A_t),

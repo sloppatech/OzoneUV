@@ -86,10 +86,10 @@ user put the PDF into the project folder, and its text was read with
 ## Smaller findings
 
 - **xatlas mirrors charts:** with the xatlas seam search and flattener,
-  5â€“37% of the UV area is mirrored (`OZONE_MIRROR=1`). The Ozone pipeline has
+  5â€“37% of the UV area is mirrored (`OZONE_MIRROR=1`). The OzoneUV pipeline has
   none. That's one more reason xatlas stays only for comparison. Not fixed.
 - **The mirrored "N" on the Kompass:** the winding test reports no mirrored
-  charts in the Ozone result. The letter is probably modelled mirrored or
+  charts in the OzoneUV result. The letter is probably modelled mirrored or
   seen from behind. Not investigated further.
 - **Diagnostics added:** `OZONE_MIRROR=1` (mirrored charts) and
   `OZONE_EDGES=1` (edge sharpness, hard edges, seams on them).
@@ -389,7 +389,7 @@ options (Shrink and Stack).
   window.
 - **Tooltips on every setting and on every option of a choice** (for
   example, each of Normal / Shrink / Stack). They appear after the mouse rests
-  for 0.45 s. A disabled control's tooltip adds why it is off ("needs Ozone
+  for 0.45 s. A disabled control's tooltip adds why it is off ("needs OzoneUV
   seams", "needs Copies").
 - **Everything fits at the default 1440 × 900.** In a shorter window the panel
   scrolls with the mouse wheel and shows a scroll bar, rather than hiding

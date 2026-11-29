@@ -111,7 +111,7 @@ xatlasChartOptions :: struct {
 	maxIterations:         u32,
 	useInputMeshUvs:       bool,
 	fixWinding:            bool,
-	incrementalGrowing:    bool, // ozone patch, see third_party/xatlas/OZONE_PATCH.md
+	incrementalGrowing:    bool, // OzoneUV patch, see third_party/xatlas/OZONE_PATCH.md
 }
 
 xatlasPackOptions :: struct {

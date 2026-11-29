@@ -1,7 +1,7 @@
 package ozone
 
 // Least Squares Conformal Maps (Lévy, Petitjean, Ray, Maillot, SIGGRAPH 2002)
-// on ozone's own sparse solver: the first flattening that doesn't need xatlas.
+// on OzoneUV's own sparse solver: the first flattening that doesn't need xatlas.
 //
 // Written as the conformal energy E_C = E_D - A (Hutchinson 1991; Mullen et
 // al., "Spectral Conformal Parameterization", 2008), which equals LSCM's

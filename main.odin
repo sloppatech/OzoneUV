@@ -1,10 +1,10 @@
 package ozone
 
-// ozone: a UV unwrapper in the spirit of tileit. Drop a mesh in, press
+// OzoneUV: a UV unwrapper in the spirit of tileit. Drop a mesh in, press
 // Unwrap, see the seams on the model and the charts in the square, save.
 //
 // This is build step 1 of UnwrapIT-design.md: xatlas does seams, flattening
-// and packing; ozone adds the viewer, the quality numbers and the export.
+// and packing; OzoneUV adds the viewer, the quality numbers and the export.
 
 import "core:fmt"
 import "core:math"
@@ -23,8 +23,8 @@ main :: proc() {
 	os.exit(cli(args))
 }
 
-USAGE :: `ozone [FILE]                  open the GUI (optionally with a mesh or texture loaded)
-ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
+USAGE :: `OzoneUV [FILE]                open the GUI (optionally with a mesh or texture loaded)
+OzoneUV IN OUT.obj [options]  unwrap IN (.obj, .gltf, .glb) and write OUT.obj
   --res N          atlas size in texels (default 2048)
   --padding P      texels between charts (default 4)
   --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
@@ -34,15 +34,15 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
   --pack-cuts C    off, few (default) or more: cut charts that hold the
                    packing back (Box Cutter); seams grow by at most 30%
                    (few) or 50% (more)
-  --pack P         ozone (default: own packer, one texel density for all
+  --pack P         ozoneuv (default: own packer, one texel density for all
                    charts) or xatlas (xatlas's packer, for comparison)
   --seams M        seam search: standard (xatlas as published), fast (xatlas,
-                   grown incrementally) or ozone (own cutting: few seams in
+                   grown incrementally) or ozoneuv (own cutting: few seams in
                    creases, round objects one seam or two halves; SLIM)
-  --flatten F      xatlas (default), lscm or slim: ozone's own LSCM, or
+  --flatten F      xatlas (default), lscm or slim: OzoneUV's own LSCM, or
                    LSCM followed by SLIM, on its own sparse solver
   --hide H         0..1: pull seams into occluded and downward-facing places
-                   (default 0.6; Ozone seam search)
+                   (default 0.6; OzoneUV seam search)
   --hidden H       normal (default), shrink or stack: faces nobody can see
                    (lying against another surface, like the bottom of a
                    letter on a dial) get 1% of the space, or stack onto a
@@ -67,8 +67,8 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    the file's UVs)
   --up y|z         which axis points up (default y; z for many OBJ exports)
   --layout PNG     also write the UV layout as an image
-ozone --selftest              unwrap test meshes and check the results
-ozone --make-test OUT.obj [cube|sphere] [N]
+OzoneUV --selftest            unwrap test meshes and check the results
+OzoneUV --make-test OUT.obj [cube|sphere] [N]
 `
 
 cli :: proc(args: []string) -> int {
@@ -123,19 +123,19 @@ cli :: proc(args: []string) -> int {
 			}
 		case "--pack":
 			switch next(args, &i) {
-			case "ozone":  params.packer = .Ozone
+			case "ozoneuv", "OzoneUV", "ozone":  params.packer = .Ozone // "ozone": the old name
 			case "xatlas": params.packer = .Xatlas
 			case:
-				fmt.eprintln("--pack takes ozone or xatlas")
+				fmt.eprintln("--pack takes ozoneuv or xatlas")
 				return 2
 			}
 		case "--seams":
 			switch next(args, &i) {
 			case "standard":  params.mode = .Standard
 			case "fast":      params.mode = .Fast
-			case "ozone":     params.mode = .Ozone
+			case "ozoneuv", "OzoneUV", "ozone":     params.mode = .Ozone // "ozone": the old name
 			case:
-				fmt.eprintln("--seams takes standard, fast or ozone")
+				fmt.eprintln("--seams takes standard, fast or ozoneuv")
 				return 2
 			}
 		case "--flatten":
@@ -287,7 +287,7 @@ selftest :: proc() -> int {
 		defer mesh_destroy(&m)
 		for q, qi in ([]f32{0.1, 0.9}) {
 			p := DEFAULT_UNWRAP
-			p.mode = .Standard // xatlas coverage; Ozone has its own tests
+			p.mode = .Standard // xatlas coverage; OzoneUV has its own tests
 			p.resolution = 1024
 			p.quality = q
 			r, err := unwrap(m, p)

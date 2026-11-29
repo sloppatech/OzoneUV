@@ -1,6 +1,6 @@
 package ozone
 
-// ozone's own chart packer: puts the flattened charts into the square.
+// OzoneUV's own chart packer: puts the flattened charts into the square.
 //
 // - One scale for every chart, so texel density is the same everywhere
 //   (rule 1 in docs/uv-rules.md). The scale is the largest at which all
@@ -37,7 +37,7 @@ import "core:time"
 
 
 Packer :: enum i32 { Ozone, Xatlas }
-PACKER_NAMES := []string{"Ozone", "xatlas"}
+PACKER_NAMES := []string{"OzoneUV", "xatlas"}
 
 // Where a chart went, remembered for stable layouts.
 Placed_Chart :: struct {
@@ -513,7 +513,7 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 	return true
 }
 
-// Packs the charts with ozone's packer and fills the UV parts of `r`.
+// Packs the charts with OzoneUV's packer and fills the UV parts of `r`.
 // `layout` (may be nil) receives the layout; with `stable`, the charts it
 // already holds keep their place.
 pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result, layout: ^Pack_Layout, stable: bool) -> string {

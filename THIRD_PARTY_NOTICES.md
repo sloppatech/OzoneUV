@@ -1,6 +1,6 @@
 # Third-party notices
 
-ozone itself is MIT-licensed (see `LICENSE`). The ozone executable also
+OzoneUV itself is MIT-licensed (see `LICENSE`). The OzoneUV executable also
 contains code from the following projects. Their licences are reproduced here
 with thanks.
 
@@ -13,9 +13,9 @@ with thanks.
 | raygui, by Ramon Santamaria (@raysan5)         | Buttons, sliders and other controls                | zlib (same terms as raylib)          |
 | stb_image and stb_image_write, by Sean Barrett | Writing the layout PNG; reading base colour textures (our own copy of stb_image v2.27 in `third_party/stb`, built into `lib/ozone_image.lib`) | Public domain or MIT, at your choice |
 
-On Windows, ozone also uses system components (the common dialogs for Open
+On Windows, OzoneUV also uses system components (the common dialogs for Open
 and Save As) and loads an installed system font (Cascadia Mono or Consolas).
-These are part of Windows and are not redistributed with ozone.
+These are part of Windows and are not redistributed with OzoneUV.
 
 ---
 
@@ -120,7 +120,7 @@ SOFTWARE.
 
 ## ufbx
 
-FBX import. ozone uses it under the MIT licence (Alternative A); the full
+FBX import. OzoneUV uses it under the MIT licence (Alternative A); the full
 dual-licence text is in `third_party/ufbx/LICENSE`.
 
 ```

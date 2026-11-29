@@ -56,7 +56,7 @@ mesh_load :: proc(path: string) -> (m: Mesh, ok: bool) {
 		// .blend and USD via Blender, or whatever converters.ini adds.
 		glb, cerr := convert_to_glb(path)
 		if cerr != "" {
-			mesh_load_error = fmt.tprintf("%s (ozone reads .obj, .gltf, .glb, .fbx, .dae itself)", cerr)
+			mesh_load_error = fmt.tprintf("%s (OzoneUV reads .obj, .gltf, .glb, .fbx, .dae itself)", cerr)
 			return
 		}
 		m, ok = load_gltf(glb)
@@ -267,7 +267,7 @@ load_mtl_textures :: proc(obj_path: string, files: []string, names: map[string]i
 save_obj :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool {
 	sb := strings.builder_make()
 	defer strings.builder_destroy(&sb)
-	fmt.sbprintln(&sb, "# Written by ozone (UV unwrapper)")
+	fmt.sbprintln(&sb, "# Written by OzoneUV (UV unwrapper)")
 	for p in m.positions do fmt.sbprintf(&sb, "v %.6f %.6f %.6f\n", p.x, p.y, p.z)
 	for t in uvs do fmt.sbprintf(&sb, "vt %.6f %.6f\n", t.x, t.y)
 	// Normals deduplicated, so hard edges survive without a normal per corner.

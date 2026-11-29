@@ -1,6 +1,6 @@
 package ozone
 
-// Packing flattened charts into the square: ozone's own packer (packer.odin),
+// Packing flattened charts into the square: OzoneUV's own packer (packer.odin),
 // or, for comparison, xatlas's packer in UV-mesh mode (the charts are taken
 // as given).
 
@@ -43,7 +43,7 @@ uv_charts_clone :: proc(c: Uv_Charts) -> (o: Uv_Charts) {
 }
 
 // Packs the charts and fills the UV parts of `r` (then measures it).
-// `layout` (may be nil) keeps the layout for stable repacks (ozone packer).
+// `layout` (may be nil) keeps the layout for stable repacks (OzoneUV packer).
 pack_uv_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result, layout: ^Pack_Layout = nil, stable := false) -> string {
 	if params.packer == .Ozone do return pack_ozone(m, c, params, r, layout, stable)
 	return pack_xatlas(m, c, params, r)
@@ -228,7 +228,7 @@ pack_xatlas :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Res
 	}
 	r.chart_count = int(atlas.chartCount)
 	measure(m, r)
-	// Same figure as ozone's packer: the charts' share of the whole square
+	// Same figure as OzoneUV's packer: the charts' share of the whole square
 	// (xatlas's own utilization is relative to its cropped atlas).
 	r.utilization = r.uv_area
 	return ""

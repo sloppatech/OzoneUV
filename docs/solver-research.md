@@ -1,4 +1,4 @@
-# ozone's sparse solver: research, licences, status
+# OzoneUV's sparse solver: research, licences, status
 
 2026-11-28. Goal: our own sparse solver in Odin, as the base for our own
 flattening (LSCM → SLIM → BFF) and our own cutting (OptCuts-style), so xatlas
@@ -49,7 +49,7 @@ All in Odin, with no third-party code:
 
 ## 3. Numbers
 
-`ozone --bench-solver`: mesh graph Laplacian + 1e-3·I, one Windows desktop
+`OzoneUV --bench-solver`: mesh graph Laplacian + 1e-3·I, one Windows desktop
 core.
 
 | Vertices | Ordering | Symbolic | Factor | Solve | nnz(L)/nnz(A) | Without ordering |
@@ -62,7 +62,7 @@ core.
 LSCM on xatlas's charts, flattened by xatlas vs by us. The cut is identical,
 so only the flattening differs:
 
-| Mesh | xatlas: over 10% / worst | ozone LSCM: over 10% / worst |
+| Mesh | xatlas: over 10% / worst | OzoneUV LSCM: over 10% / worst |
 |---|---|---|
 | 30k sphere, 8 charts | 98% / 1.23 | **3% / 1.11** |
 | 30k sphere, other cut | 1% / 1.10 | 12% / 1.13 |

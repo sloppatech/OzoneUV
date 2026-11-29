@@ -6,7 +6,7 @@ package ozone
 //           strokes snap to creases), and those edges become seams;
 //   Keep  - paint an area where no seam may go (its edges cost 1000x);
 //   Erase - clear both under the brush.
-// The marks (Seam_Marks) are fixed input to ozone's own cutting (cut.odin).
+// The marks (Seam_Marks) are fixed input to OzoneUV's own cutting (cut.odin).
 
 import "core:container/priority_queue"
 import "core:math"

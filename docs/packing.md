@@ -1,6 +1,6 @@
-# ozone's own packer
+# OzoneUV's own packer
 
-2026-11-28. Replaces xatlas's packer for Seam search: Ozone. Code: `packer.odin`
+2026-11-28. Replaces xatlas's packer for Seam search: OzoneUV. Code: `packer.odin`
 (`pack.odin` still holds xatlas's packer, `--pack xatlas`, for comparison).
 
 ## What it does
@@ -43,9 +43,9 @@
 
 "Packed" is the share of the square covered by triangles, for both packers.
 xatlas reports a figure of its own, relative to its cropped atlas. The charts
-are the same: Ozone seams at Quality 0.4, at 2048 with 4 texels of padding.
+are the same: OzoneUV seams at Quality 0.4, at 2048 with 4 texels of padding.
 
-| Model | Charts | xatlas packer | **ozone packer** |
+| Model | Charts | xatlas packer | **OzoneUV packer** |
 |---|---|---|---|
 | Spyglass | 9 | 76% | **82%** |
 | Monster | 6 | 62% | **74%** |

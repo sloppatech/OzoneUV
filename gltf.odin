@@ -189,7 +189,7 @@ load_gltf :: proc(path: string) -> (m: Mesh, ok: bool) {
 		return
 	}
 	for ext in doc.extensionsRequired {
-		mesh_load_error = fmt.tprintf("needs the %s extension, which ozone cannot read", ext)
+		mesh_load_error = fmt.tprintf("needs the %s extension, which OzoneUV cannot read", ext)
 		return
 	}
 

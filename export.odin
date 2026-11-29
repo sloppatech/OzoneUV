@@ -4,7 +4,7 @@ package ozone
 // binary FBX 7.4 (.fbx). The format follows the file extension.
 //
 // Every format gets positions, per-corner normals and the new UVs. The mesh
-// is ozone's welded mesh (one object); materials and the original object
+// is OzoneUV's welded mesh (one object); materials and the original object
 // split are not written back yet.
 
 import "core:encoding/base64"
@@ -66,7 +66,7 @@ save_gltf :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32, binary:
 	}
 	for i in index do put_u32(&bin, i)
 	pos_off, nrm_off, uv_off, idx_off := 0, 12 * n, 24 * n, 32 * n
-	json := fmt.tprintf(`{{"asset":{{"version":"2.0","generator":"ozone (UV unwrapper)"}},"scene":0,"scenes":[{{"nodes":[0]}}],
+	json := fmt.tprintf(`{{"asset":{{"version":"2.0","generator":"OzoneUV (UV unwrapper)"}},"scene":0,"scenes":[{{"nodes":[0]}}],
 "nodes":[{{"mesh":0,"name":"%s"}}],
 "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2}},"indices":3}}]}}],
 "accessors":[
@@ -225,11 +225,11 @@ save_fbx :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool 
 	fbx_children(&w)
 	leaf_i32(&w, "FBXHeaderVersion", 1003)
 	leaf_i32(&w, "FBXVersion", 7400)
-	leaf_str(&w, "Creator", "ozone (UV unwrapper)")
+	leaf_str(&w, "Creator", "OzoneUV (UV unwrapper)")
 	fbx_end(&w)
 
 	// Y up, right-handed; units as in the source (UnitScaleFactor 1 = cm by
-	// FBX convention; ozone keeps the numbers it loaded).
+	// FBX convention; OzoneUV keeps the numbers it loaded).
 	fbx_begin(&w, "GlobalSettings")
 	fbx_children(&w)
 	leaf_i32(&w, "Version", 1000)

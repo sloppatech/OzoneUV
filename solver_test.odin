@@ -352,10 +352,10 @@ slim_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: 
 	}
 }
 
-// ozone's own cutting: the round-object rule (one seam, or two mirrored
+// OzoneUV's own cutting: the round-object rule (one seam, or two mirrored
 // halves), clean charts on a cube, and no flipped triangles anywhere.
 cut_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
-	fmt.println("own cutting (Seam search: Ozone)")
+	fmt.println("own cutting (Seam search: OzoneUV)")
 	flips :: proc(m: Mesh, r: Unwrap_Result) -> int {
 		// Per chart, all triangles must turn the same way.
 		sign := make(map[i32]int, context.temp_allocator)
@@ -539,7 +539,7 @@ dae_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: .
 }
 
 // Converter plugins: a converters.ini line for a made-up extension runs an
-// external command that writes the .glb ozone then loads (here: a copy of a
+// external command that writes the .glb OzoneUV then loads (here: a copy of a
 // real .glb, through cmd), and a missing converter gives a clear message.
 converter_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
 	fmt.println("converter plugins")
@@ -563,7 +563,7 @@ converter_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, a
 	os.remove(ini)
 }
 
-// ozone's packer: charts inside the square, apart by the padding, all at
+// OzoneUV's packer: charts inside the square, apart by the padding, all at
 // one texel density; upright charts; a stable layout after painting a seam.
 packer_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
 	fmt.println("own packer")

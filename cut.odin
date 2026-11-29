@@ -1,6 +1,6 @@
 package ozone
 
-// ozone's own cutting: where the seams go.
+// OzoneUV's own cutting: where the seams go.
 //
 // Each piece of the surface is:
 //   1. made a disk with as few seam edges as possible:
