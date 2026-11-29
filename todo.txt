@@ -4,9 +4,15 @@ DONE
 - [done] simple interface for additional file types (so that people can program their own filetypes into it) -> converters.ini next to ozone.exe
 - [done] own packer (docs/packing.md): one texel density for every chart, grid packing with
   several strategies on all cores, "Upright" toggle, stable layout after painting seams
+- [done 2026-11-29] cuts to pack tighter after Box Cutter ("Cuts: Off/Few/More", default Few):
+  long bands and charts with big empty spaces are split, distortion unchanged (docs/packing.md)
+- [done 2026-11-29] seams along colour edges of the model's own texture ("Texture edges", off by
+  default, 0.5 works well; docs/texture-edges.md). Please judge it on a textured model in 3D.
+- [done 2026-11-29] cutting is deterministic: same file, same settings -> byte-identical result
 
 OPEN (artist's list)
 - drag and drop textures onto individual surfaces / uv maps, should work both in 3D-Preview and 2D UV Map
+    (the loaders now read materials and their base colour textures for glTF/GLB and OBJ: a first step)
 - Multi-UV map technique (as in Poulpe_all)
 - Overlay: Check "monster", which creates two very similar shapes that could be overlaid allowing for higher texel density in games
 - reloj fossil's own UV map is a standard to be reached, creating a sensible UV map for diosa-egicia is another milestone, as is finding out why the furry girl crashes the software on xatlas)
@@ -19,14 +25,14 @@ OPEN (artist's list)
     (unchanged charts now keep their place after a stroke; the re-unwrap itself still runs)
 - if seems are already pre-existing within the mesh files, utilize those (make it a toggle)
 
-NEXT, IN THIS ORDER (from the research, 2026-11-28)
-1. Packer, what is left
-   - charts that share a seam are placed next to each other, in matching orientation
-   - long thin charts (bands, hoses) as long as the square limit everything else's scale:
-     split them, or let the artist allow them a lower density
-2. Smoother seams: distance fields by the heat method ("Geodesics in Heat") instead of
+NEXT (from the research)
+1. Edge-guided seams, part 2: feature lines in the geometry (Hildebrandt, Polthier, Wardetzky 2005:
+   smooth ridge/valley lines) as cheap seam places, for models without a texture (waifu026's folds)
+2. Packer: charts that share a seam placed next to each other, in matching orientation;
+   speed of the pack cuts (each candidate is a full coarse pack; Lion +26 s)
+3. Smoother seams: distance fields by the heat method ("Geodesics in Heat") instead of
    edge-hopping shortest paths, so seams on organic models are cleaner and shorter
-3. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
+4. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
    hard-surface charts get straight edges (Boundary First Flattening)
 
 FROM THE GAME UV RULES (docs/uv-rules.md)
@@ -39,5 +45,5 @@ SMALLER FIXES
 - cap single badly stretched slivers (worst triangle on the lion is still 10x or more)
 - weld cracked meshes on load (duplicate vertices make a closed sphere look open)
 - save seam-brush marks with the mesh
-- cutting is not fully deterministic on big models: the Lion gave 41 charts once and 40 the next
-  time (same file, same settings); find the order-dependent step (merge pass?)
+- textures for FBX and Collada (texture edges read glTF/GLB and OBJ only)
+- the xatlas pipeline (comparison only) mirrors 5-37% of the UV area (OZONE_MIRROR=1)

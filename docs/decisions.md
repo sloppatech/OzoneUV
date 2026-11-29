@@ -142,3 +142,24 @@ this, so it is built from established parts.
    installation, not downloaded; public domain / MIT) with every symbol
    static, behind a three-function shim (`native/ozone_image.c`,
    `lib/ozone_image.lib`, built by `build_deps.bat`).
+
+## Determinism of the cutting
+
+- **Found:** the merge pass for small pieces broke ties by piece number, and
+  pieces were numbered in the order the threads finished them, so the Lion
+  gave 40 or 41 charts.
+- **Fix:** the pieces are sorted by their first face before the merge pass
+  too, not only after it.
+- **Checked:** four runs on all cores and one on a single thread give
+  byte-identical OBJ files; the same holds with pack cuts on (Luger).
+
+## Order of work overnight
+
+1. Box Cutter, then seams along colour edges of the texture (the user's
+   choice: "Box Cutter first", and colour edges "interesting").
+2. Fixes found on the way: the "repacked" flag lost when the final check
+   dropped the cuts (the GUI autotest hung on it), and the nondeterminism
+   above.
+3. Feature lines in the geometry (Hildebrandt et al. 2005) are left for
+   when the user is back: a larger piece of curvature code whose result needs
+   the artist's eye.
