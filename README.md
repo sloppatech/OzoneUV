@@ -74,15 +74,15 @@ none**.
 | From the file: UV seams, Hard edges | **UV seams**: keep the file's own UV seams (a previous unwrap) as seams; OzoneUV only adds seams where a chart would stretch too much. **Hard edges**: edges where the file's normals are split (smoothing groups) become seams, so baked normal maps show no line there; ignored for flat-shaded files. Both off by default. CLI `--file-seams`, `--hard-edges` |
 | Thin plates: Front, back, edge | Thin flat pieces (a pull tab, a card, a blade, a gear) get three charts: front, back and the strip around the edge, so front and back have the same outline. Default on; more seams on models with many plates. See `docs/plates.md` |
 | Flatten: xatlas / LSCM / SLIM | Who flattens the charts: xatlas, OzoneUV's own LSCM (keeps angles), or SLIM (keeps angles *and* areas, never flips; the best quality) |
-| Brush: Off / Cut (S) / Keep (P) / Erase (E) | Paint on the model. **Cut**: drag across the surface; the stroke snaps to the cheapest edge path (creases) and becomes a seam (magenta). **Keep**: paint an area where no seam may go (tinted blue). **Erase**: clear both. Brush on: left-drag paints, right-drag orbits, middle-drag pans, `[` `]` size, Ctrl+Z undo, Esc off. OzoneUV re-unwraps when you let go |
+| Brush: Off / Cut (S) / Keep (P) / Erase (E) | Paint on the model. **Cut**: drag across the surface; the stroke snaps to the cheapest edge path (creases) and becomes a seam (magenta). **Keep**: paint an area where no seam may go (tinted blue). **Erase**: clear both. Brush on: left-drag paints, right-drag orbits, middle-drag pans, `[` `]` size, Ctrl+Z undo, Esc off. Strokes collect until you press **Unwrap** (Space), marked `Unwrap *` while some are waiting, so you can paint several first |
 | Show: Checker / Texture / Stretch / Charts / Hidden / Lines (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched. Hidden: dark = occluded or facing down, where seams are cheap. Lines: green = valleys and ridges, cyan = colour edges of the texture |
 | Tiles | How often the checker or texture repeats |
 | Overlay: Wireframe (W), Seams | Lines over the views |
 | 3D view | Click: select the chart. Drag: orbit. Right-drag: pan. Wheel: zoom. F: reset |
 | UV view | Click: select the chart. Drag: pan. Wheel: zoom at the cursor |
 
-Changing a setting re-runs the unwrap when you let go of the control. After a
-brush stroke, the charts that didn't change keep their place in the square,
+Changing a setting re-runs the unwrap when you let go of the control; brush
+strokes wait for **Unwrap**. After painting, the charts that didn't change keep their place in the square,
 so a texture you've already painted still fits them.
 
 The status line shows, for example:

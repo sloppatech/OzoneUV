@@ -18,6 +18,7 @@ NEXT(artist's list)
     (probably fixed: needle faces were left at UV 0,0; please check in the GUI)
 - brush should not cause unwrap to retrigger
     (unchanged charts now keep their place after a stroke; the re-unwrap itself still runs)
+    DONE (2026-11-30): strokes wait for Unwrap (button shows "Unwrap *", a note in the model view)
 - if seems are already pre-existing within the mesh files, utilize those (make it a toggle)
     DONE (2026-11-30): SEAMS > From the file: UV seams / Hard edges (--file-seams, --hard-edges)
 - Clicking on a UV-Mapped part should allow to only highlight said part in both the 3D view and the 2D view

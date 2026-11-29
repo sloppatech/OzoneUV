@@ -585,7 +585,8 @@ poll_job :: proc(app: ^App) {
 	if app.result.file_seams.flat_shaded do again = fmt.tprintf("%s  (hard edges ignored: the file is flat-shaded)", again)
 	if app.result.plates > 0 do again = fmt.tprintf("%s  (%d thin plate%s)", again, app.result.plates, app.result.plates == 1 ? "" : "s")
 	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
-	if app.rerun || app.params != app.last_params || app.marks.version != app.last_marks do start_job(app)
+	// Settings changed meanwhile: run again. Brush strokes wait for Unwrap (the artist paints several first).
+	if app.rerun || app.params != app.last_params do start_job(app)
 }
 
 // <name>_uv in the format that was loaded when OzoneUV can write it, else GLB.
@@ -855,7 +856,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				if os.get_env("OZONE_STACK", context.temp_allocator) == "mirror" do app.params.mirror = true
 				if os.get_env("OZONE_STACK", context.temp_allocator) == "overlap" do app.params.stack_offset = false
 				switch os.get_env("OZONE_HIDDEN", context.temp_allocator) { case "shrink": app.params.hidden = .Shrink; case "stack": app.params.hidden = .Stack }
-				if os.get_env("OZONE_PAINT", context.temp_allocator) != "" && app.has_mesh {
+				if paint := os.get_env("OZONE_PAINT", context.temp_allocator); paint != "" && paint != "wait" && app.has_mesh {
 					// Paint a seam from the highest to the lowest vertex, as a stroke would.
 					top, bottom: i32
 					for p, i in app.mesh.positions {
@@ -885,6 +886,23 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					load_texture(&app, sel_tex)
 				}
 				shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); phase = 2
+			case phase == 2 && os.get_env("OZONE_PAINT", context.temp_allocator) == "wait":
+				// A stroke after the result: it must wait for Unwrap, not start a job.
+				top, bottom: i32
+				for p, i in app.mesh.positions {
+					if p.y > app.mesh.positions[top].y do top = i32(i)
+					if p.y < app.mesh.positions[bottom].y do bottom = i32(i)
+				}
+				app.brush.mode = .Cut
+				brush_prepare(&app.brush, app.mesh)
+				brush_push_undo(&app.brush, app.marks)
+				app.brush.last_vertex = top
+				paint_at(&app, 0, app.mesh.positions[bottom], bottom)
+				build_gpu(&app)
+				phase = 20; frame = 0
+			case phase == 20 && frame == 30:
+				fmt.printfln("autotest: after a stroke, a job started: %v (false)", app.job != nil)
+				shot = fmt.ctprintf("%s_wait.png", autotest_stem); quit = true
 			case phase == 2:
 				// A packing-only change: keeps the seams.
 				app.params.padding = 12; phase = 3
@@ -946,7 +964,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if ctrl && rl.IsKeyPressed(.Z) && brush_undo(&app.brush, &app.marks) { rebuild_mark_lines(&app); build_gpu(&app) }
 
 		// Re-run automatically once a control is released.
-		changed := app.params != app.last_params || app.marks.version != app.last_marks
+		// Brush strokes don't count: they wait for Unwrap (Space), so several can be painted first.
+		changed := app.params != app.last_params
 		if app.has_result && app.job == nil && changed && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
 
 		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
@@ -1046,7 +1065,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 
 		ui_why = "load a mesh first"
 		panel_section(&p, "FILE")
-		if panel_button(&p, "Unwrap", "Unwrap the model with the settings below (Space or Enter). Once there is a result, changing a setting unwraps again by itself.", app.has_mesh) do start_job(&app)
+		strokes_waiting := app.has_mesh && app.marks.version != app.last_marks
+		if panel_button(&p, strokes_waiting ? "Unwrap *" : "Unwrap", "Unwrap the model with the settings below (Space or Enter). Once there is a result, changing a setting unwraps again by itself; brush strokes wait for this button (marked *), so you can paint several first.", app.has_mesh) do start_job(&app)
 		if panel_button(&p, "Open...", "Open a mesh (.obj, .gltf, .glb, .fbx, .dae) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window.") {
 			if paths, ok := open_files_dialog(); ok {
 				if app.job != nil {
@@ -1243,6 +1263,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		case .Texture: if !app.has_user_tex && len(app.part_tex) == 0 do legend = "drop a texture into the window (onto a chart: that chart only)"
 		}
 		if legend != "" && app.has_mesh do draw_text(legend, area3.x + 10, area3.y + 28, 15, ACCENT_DIM)
+		if app.has_mesh && app.marks.version != app.last_marks && app.job == nil do draw_text("painted seams waiting: press Unwrap (Space) to apply them", area3.x + 10, area3.y + (legend != "" ? 48 : 28), 15, rl.Color{255, 60, 200, 255})
 		uv_title := app.has_result ? "UV" : app.has_original ? "UV  (the file's own)" : "UV"
 		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, 15, ACCENT_MID)
 		// The selected chart: what it carries, and its buttons, at the top of the UV view.
