@@ -128,7 +128,7 @@ largest_eigenvector4 :: proc(A: matrix[4, 4]f64) -> [4]f64 {
 // Finds the copies among the units. Returns per unit its match (master < 0:
 // not a copy).
 @(private = "file")
-find_copies :: proc(m: Mesh, unit: []i32, count: int) -> []Stack_Match {
+find_copies :: proc(m: Mesh, unit: []i32, count: int, allow_touching := false) -> []Stack_Match {
 	nf := triangle_count(m)
 	matches := make([]Stack_Match, count, context.temp_allocator)
 	for &s in matches do s.master = -1
@@ -193,7 +193,7 @@ find_copies :: proc(m: Mesh, unit: []i32, count: int) -> []Stack_Match {
 			if sw.faces != su.faces || sw.verts != su.verts do continue
 			if !close(sw.area, su.area, 0.005) do continue
 			if !close(sw.moments[0], su.moments[0], 0.01) || !close(sw.moments[1], su.moments[1], 0.02) do continue
-			if ([2]i32{i32(u), i32(w)} in touching) do continue
+			if !allow_touching && ([2]i32{i32(u), i32(w)} in touching) do continue // rule 13 (Mirror halves: the user's choice)
 			// Corresponding corners in order (and reversed for mirror copies).
 			for reversed in ([2]bool{false, true}) {
 				a := make([][3]f64, 3 * su.faces, context.temp_allocator) // the copy, centred
@@ -242,12 +242,12 @@ find_copies :: proc(m: Mesh, unit: []i32, count: int) -> []Stack_Match {
 
 // Replaces the charts of every copy by copies of its original's charts (same
 // UVs, so they stack). Returns the number of stacked copies.
-stack_charts :: proc(m: Mesh, c: ^Uv_Charts, borders: []bool) -> int {
+stack_charts :: proc(m: Mesh, c: ^Uv_Charts, borders: []bool, mirror := false) -> int {
 	nf := triangle_count(m)
 	if nf == 0 || c.chart_count == 0 do return 0
 	unit, count := find_units(m, borders)
 	if count < 2 do return 0
-	matches := find_copies(m, unit, count)
+	matches := find_copies(m, unit, count, mirror)
 	n_copies := 0
 	for s in matches do if s.master >= 0 do n_copies += 1
 	if n_copies == 0 do return 0
@@ -447,6 +447,148 @@ pca_match :: proc(m: Mesh, fo, fc: []i32, co, cc: [3]f64, tol: f64) -> (ok, mirr
 		if !good do continue
 		mirrored = linalg.determinant(Eo) * linalg.determinant(Ec) * s.x * s.y * s.z < 0
 		return true, mirrored, mf, cm
+	}
+	return
+}
+
+// Mirror halves: per unit, a plane of reflective symmetry (one of the three
+// planes through its centre perpendicular to its principal axes), verified:
+// at least 95% of the vertices mirrored across it land within 1% of the
+// unit's size on a vertex. The plane becomes a seam, so the two halves are
+// separate units and stack as mirrored copies. Returns the borders (per
+// corner) including the planes; nil if no unit is symmetric.
+symmetry_borders :: proc(m: Mesh, borders: []bool) -> (out: []bool, planes: int) {
+	nf := triangle_count(m)
+	nc := len(m.indices)
+	unit, count := find_units(m, borders)
+	faces := make([][dynamic]i32, count, context.temp_allocator)
+	for &f in faces do f = make([dynamic]i32, context.temp_allocator)
+	for f in 0 ..< nf do append(&faces[unit[f]], i32(f))
+	side := make([]i8, nf, context.temp_allocator) // +1 / -1 per face of a split unit, 0 elsewhere
+	for u in 0 ..< count {
+		if len(faces[u]) < 32 do continue // too small to be worth splitting
+		seen := make(map[u32]bool, 64, context.temp_allocator)
+		verts := make([dynamic]u32, context.temp_allocator)
+		lo, hi := [3]f64{max(f64), max(f64), max(f64)}, [3]f64{-max(f64), -max(f64), -max(f64)}
+		centre: [3]f64
+		for f in faces[u] do for k in 0 ..< 3 {
+			v := m.indices[3 * int(f) + k]
+			if v in seen do continue
+			seen[v] = true
+			append(&verts, v)
+			p := linalg.array_cast(m.positions[v], f64)
+			centre += p
+			lo = linalg.min(lo, p); hi = linalg.max(hi, p)
+		}
+		centre /= f64(len(verts))
+		tol := 0.01 * linalg.length(hi - lo)
+		if tol <= 0 do continue
+		C: matrix[3, 3]f64
+		for v in verts {
+			d := linalg.array_cast(m.positions[v], f64) - centre
+			for r in 0 ..< 3 do for k in 0 ..< 3 do C[r, k] += d[r] * d[k]
+		}
+		E, _ := jacobi3(C)
+		// Spatial hash of the unit's vertices.
+		key :: proc(p: [3]f64, cell: f64) -> [3]i64 { return {i64(math.floor(p.x / cell)), i64(math.floor(p.y / cell)), i64(math.floor(p.z / cell))} }
+		grid := make(map[[3]i64][dynamic]u32, len(verts), context.temp_allocator)
+		for v in verts {
+			k := key(linalg.array_cast(m.positions[v], f64), tol)
+			if !(k in grid) do grid[k] = make([dynamic]u32, context.temp_allocator)
+			append(&grid[k], v)
+		}
+		best_axis, best_frac := -1, 0.0
+		for axis in 0 ..< 3 {
+			n := [3]f64{E[0, axis], E[1, axis], E[2, axis]}
+			hits := 0
+			for v in verts {
+				p := linalg.array_cast(m.positions[v], f64)
+				q := p - n * (2 * linalg.dot(p - centre, n))
+				k := key(q, tol)
+				found := false
+				for dx in -1 ..= 1 do for dy in -1 ..= 1 do for dz in -1 ..= 1 {
+					if found do break
+					if list, ok := grid[{k.x + i64(dx), k.y + i64(dy), k.z + i64(dz)}]; ok do for w in list {
+						if linalg.length(linalg.array_cast(m.positions[w], f64) - q) <= tol { found = true; break }
+					}
+				}
+				if found do hits += 1
+			}
+			frac := f64(hits) / f64(len(verts))
+			if frac > best_frac { best_frac, best_axis = frac, axis }
+		}
+		if best_axis < 0 || best_frac < 0.95 do continue
+		n := [3]f64{E[0, best_axis], E[1, best_axis], E[2, best_axis]}
+		// A useful split: both sides 35-65% of the area (not a flat letter mirrored
+		// front to back, not a lopsided cut).
+		area_pos, area_all: f64
+		for f in faces[u] {
+			p0, p1, p2 := linalg.array_cast(m.positions[m.indices[3 * int(f)]], f64), linalg.array_cast(m.positions[m.indices[3 * int(f) + 1]], f64), linalg.array_cast(m.positions[m.indices[3 * int(f) + 2]], f64)
+			a := linalg.length(linalg.cross(p1 - p0, p2 - p0)) / 2
+			area_all += a
+			if linalg.dot((p0 + p1 + p2) / 3 - centre, n) >= 0 do area_pos += a
+		}
+		if area_all <= 0 || area_pos < 0.35 * area_all || area_pos > 0.65 * area_all do continue
+		// Each side one connected piece (a plane through thin or fine structure
+		// leaves scattered fragments, each of which would become a chart).
+		{
+			local := make(map[i32]i32, len(faces[u]), context.temp_allocator)
+			sgn := make([]bool, len(faces[u]), context.temp_allocator)
+			par := make([]i32, len(faces[u]), context.temp_allocator)
+			for f, i in faces[u] {
+				local[f] = i32(i); par[i] = i32(i)
+				cen := (linalg.array_cast(m.positions[m.indices[3 * int(f)]], f64) + linalg.array_cast(m.positions[m.indices[3 * int(f) + 1]], f64) + linalg.array_cast(m.positions[m.indices[3 * int(f) + 2]], f64)) / 3
+				sgn[i] = linalg.dot(cen - centre, n) >= 0
+			}
+			find2 :: proc(par: []i32, x: i32) -> i32 { x := x; for par[x] != x { par[x] = par[par[x]]; x = par[x] }; return x }
+			edge_of := make(map[[2]u32]i32, 3 * len(faces[u]), context.temp_allocator)
+			for f in faces[u] do for k in 0 ..< 3 {
+				va, vb := m.indices[3 * int(f) + k], m.indices[3 * int(f) + (k + 1) % 3]
+				key2 := [2]u32{min(va, vb), max(va, vb)}
+				if g, found := edge_of[key2]; found {
+					a, b := local[f], local[g]
+					if sgn[a] == sgn[b] { ra, rb := find2(par, a), find2(par, b); if ra != rb do par[ra] = rb }
+				} else do edge_of[key2] = f
+			}
+			roots := make(map[i32]bool, 4, context.temp_allocator)
+			for i in 0 ..< len(faces[u]) do roots[find2(par, i32(i))] = true
+			if len(roots) != 2 do continue
+		}
+		for f in faces[u] {
+			cen := (linalg.array_cast(m.positions[m.indices[3 * int(f)]], f64) + linalg.array_cast(m.positions[m.indices[3 * int(f) + 1]], f64) + linalg.array_cast(m.positions[m.indices[3 * int(f) + 2]], f64)) / 3
+			side[f] = linalg.dot(cen - centre, n) >= 0 ? 1 : -1
+		}
+		// A clean cut: the border between the halves is a line about as long as
+		// the piece's cross-section, at most three times its size; a longer one
+		// zig-zags through fine structure and would make many small charts.
+		{
+			cross: f64
+			edge_side := make(map[[2]u32]i8, 3 * len(faces[u]), context.temp_allocator)
+			for f in faces[u] do for k in 0 ..< 3 {
+				va, vb := m.indices[3 * int(f) + k], m.indices[3 * int(f) + (k + 1) % 3]
+				key2 := [2]u32{min(va, vb), max(va, vb)}
+				if s, found := edge_side[key2]; found {
+					if s != side[f] do cross += f64(linalg.length(m.positions[vb] - m.positions[va]))
+				} else do edge_side[key2] = side[f]
+			}
+			if cross > 3 * linalg.length(hi - lo) {
+				for f in faces[u] do side[f] = 0
+				continue
+			}
+		}
+		planes += 1
+	}
+	if planes == 0 do return nil, 0
+	out = make([]bool, nc)
+	if borders != nil do copy(out, borders)
+	first := make(map[[2]u32]int, nc / 2, context.temp_allocator)
+	for c in 0 ..< nc {
+		va, vb := m.indices[c], m.indices[c - c % 3 + (c + 1) % 3]
+		k := [2]u32{min(va, vb), max(va, vb)}
+		o, found := first[k]
+		if !found { first[k] = c; continue }
+		f, g := c / 3, o / 3
+		if side[f] != 0 && side[g] != 0 && side[f] != side[g] { out[c] = true; out[o] = true }
 	}
 	return
 }

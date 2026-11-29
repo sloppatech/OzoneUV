@@ -920,3 +920,52 @@ stack_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args:
 	check(failures, err == "" && r.stacked > 0 && same && moved && cube_inside,
 		"mirrored, turned copy: %d chart(s) stacked, same UVs %v, moved by U + 1 %v, other shape untouched %v", r.stacked, same, moved, cube_inside)
 }
+
+// Mirror halves: one welded, mirror-symmetric shape (a half and its mirror
+// image joined at the plane). With "Mirror halves" it is split at the plane
+// and one half stacks onto the other: it lies at U + 1, the other inside 0..1.
+mirror_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("mirror halves")
+	base := make_test_sphere(8)
+	defer mesh_destroy(&base)
+	shape :: proc(p: [3]f32) -> [3]f32 { return {p.x * 1.4, p.y * 0.9 + 0.3 * p.z, p.z * 0.7 + 0.2 * p.y * p.y} }
+	b: Builder
+	defer delete(b.index)
+	n := triangle_count(base)
+	for t in 0 ..< n {
+		a, bb, c := base.positions[base.indices[3 * t]], base.positions[base.indices[3 * t + 1]], base.positions[base.indices[3 * t + 2]]
+		if (a.x + bb.x + c.x) / 3 <= 0 do continue
+		for p in ([3][3]f32{a, bb, c}) do append(&b.mesh.indices, builder_add(&b, shape(p)))
+		for p in ([3][3]f32{a, c, bb}) { q := shape(p); q.x = -q.x; append(&b.mesh.indices, builder_add(&b, q)) } // mirrored, winding reversed
+	}
+	m := b.mesh
+	defer mesh_destroy(&m)
+	compute_smooth_normals(&m)
+	p := DEFAULT_UNWRAP
+	p.mode, p.resolution, p.pack_cuts, p.stack, p.mirror = .Ozone, 512, .Off, true, true
+	r, err := unwrap(m, p)
+	defer unwrap_result_destroy(&r)
+	pos_inside, neg_moved := true, true
+	for t in 0 ..< triangle_count(m) {
+		cx := (m.positions[m.indices[3 * t]].x + m.positions[m.indices[3 * t + 1]].x + m.positions[m.indices[3 * t + 2]].x) / 3
+		for k in 0 ..< 3 {
+			u := r.uvs[r.uv_index[3 * t + k]].x
+			if cx > 0 && (u < 0 || u > 1) do pos_inside = false
+			if cx < 0 && u < 1 do neg_moved = false
+		}
+	}
+	// One of the two halves is the copy; either is fine.
+	if !pos_inside && !neg_moved {
+		pos_inside, neg_moved = true, true
+		for t in 0 ..< triangle_count(m) {
+			cx := (m.positions[m.indices[3 * t]].x + m.positions[m.indices[3 * t + 1]].x + m.positions[m.indices[3 * t + 2]].x) / 3
+			for k in 0 ..< 3 {
+				u := r.uvs[r.uv_index[3 * t + k]].x
+				if cx < 0 && (u < 0 || u > 1) do pos_inside = false
+				if cx > 0 && u < 1 do neg_moved = false
+			}
+		}
+	}
+	check(failures, err == "" && r.stacked > 0 && pos_inside && neg_moved,
+		"welded symmetric shape: %d chart(s) stacked, one half inside 0..1 %v, the other at U + 1 %v", r.stacked, pos_inside, neg_moved)
+}

@@ -303,3 +303,21 @@ The user decided: add stacking; small repeated pieces separate (Parts
 6. **Off by default.**
 7. **The GUI's FOLLOW row** lost its "Lines view" hint to make room; the
    README explains the view.
+
+## Mirror halves (2026-11-29)
+
+The user chose this over smoothing the part borders, before the usage
+limit.
+
+1. **Planes from the principal axes, verified by mirroring the vertices:**
+   at least 95% must land within 1% of the size (the signature, align,
+   verify scheme of the stacking).
+2. **Only clean splits:** each side 35–65% of the area, each side
+   connected, and the border at most three times the piece's size. Without
+   the last two rules the Kompass went from 42 to 507 charts (planes through
+   its letters and rings).
+3. **Touching halves may stack** when Mirror halves is on, despite rule 13.
+   The user opts in; the possible seam on the mirror line is documented.
+4. **Off by default, and a separate checkbox** from Stack copies: mirrored
+   halves mirror the texture, which is wrong for lettering (the Kompass) and
+   right for characters.

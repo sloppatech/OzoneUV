@@ -64,3 +64,39 @@ the original's UVs, moved by U + 1, and an unrelated cube is left alone.
 - **With "Parts: All", printed graphics split parts:** the Monster can's
   label is divided into strips along its design. Use "Main" or Off for such
   models.
+
+## Mirror halves (added 2026-11-29)
+
+Setting: "Mirror halves" (needs "Stack copies") and `--mirror`, default off.
+
+A piece that is one welded mesh but mirror-symmetric (a body made with a
+mirror modifier) is split along its plane of symmetry before cutting. The
+two halves then stack as mirrored copies.
+
+- **Candidate planes:** the three planes through the piece's centre,
+  perpendicular to its principal axes.
+- **A plane counts** if at least 95% of the vertices, mirrored across it,
+  land on a vertex within 1% of the piece's size. That allows a sculpt's
+  small asymmetries.
+- **Only clean splits:** both halves 35–65% of the area, each half one
+  connected piece, and the border at most three times the piece's size. A
+  plane through fine structure, such as the Kompass's letters, zig-zags and
+  would make hundreds of small charts.
+- **Touching allowed:** the two halves touch at the plane, which rule 13
+  normally forbids. The user switches this on knowingly. With tangent-space
+  normal maps the mirror line can show a seam, especially where the surface
+  there isn't flat.
+- **Mirrored texture:** both halves show the same texture, mirrored, so
+  lettering or other asymmetric details read backwards on one side. Keep it
+  off for such models.
+
+Results:
+- **Teapot:** 5 symmetric pieces split, 1 pair stacked, packed 81% → 85%.
+- **Ju 52:** 141 copies.
+- **Kompass:** 1 plane, no change.
+- **Test** (`--selftest`, "mirror halves"): a welded, mirror-symmetric shape
+  is split at its plane, and one half stacks onto the other.
+
+**Limit:** the halves stack only if their triangulations mirror each other,
+as with mirror-modifier models. Halves that were triangulated differently
+(the Teapot's other pieces) are split but not stacked.

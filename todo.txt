@@ -23,14 +23,15 @@ OPEN (artist's list)
 - reloj fossil's own UV map is a standard to be reached, creating a sensible UV map for diosa-egicia is another milestone, as is finding out why the furry girl crashes the software on xatlas)
     (the xatlas crash is fixed; reloj and diosa still to do, needs a per-chart measure to compare fairly)
 - UV Stacking / Overlapping UV / UV Mirroring) - multipe UV islands for syymetric part of characters
-    (done for separate pieces and parts: "Stack copies"; still to do: one welded mesh with two
-    symmetric halves needs its symmetry plane found and split along it)
+    (done: "Stack copies" for separate pieces and parts, "Mirror halves" for one welded symmetric
+    mesh, whose halves stack if their triangulations mirror each other; not yet: halves triangulated differently)
 - Lightmap definition?
 - Remove the line bug (top left corner sunshine preview bug)
     (probably fixed: needle faces were left at UV 0,0; please check in the GUI)
 - brush should not cause unwrap to retrigger
     (unchanged charts now keep their place after a stroke; the re-unwrap itself still runs)
 - if seems are already pre-existing within the mesh files, utilize those (make it a toggle)
+- Clicking on a UV-Mapped part should allow to only highlight said part in both the 3D view and the 2D view
 
 NEXT (from the research)
 1. Packer: charts that share a seam placed next to each other, in matching orientation;

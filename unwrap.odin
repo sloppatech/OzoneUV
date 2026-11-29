@@ -12,6 +12,7 @@ import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:mem"
+import "core:os"
 import "core:sync"
 
 // How the seams are searched for. All three give the same kind of charts;
@@ -39,6 +40,7 @@ Unwrap_Params :: struct {
 	feature_lines: f32,   // 0..1: pull seams onto valleys and ridges of the surface (featurelines.odin)
 	parts:      Parts_Mode, // cut the model into texturable parts first (parts.odin)
 	stack:      bool,       // identical pieces share their UV space (stack.odin)
+	mirror:     bool,       // with stack: split symmetric pieces into mirrored halves that stack
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -88,6 +90,7 @@ Chart_Key :: struct {
 	feature_lines: f32,
 	parts:   Parts_Mode,
 	stack:   bool,
+	mirror:  bool,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -169,12 +172,12 @@ unwrap :: proc(m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: 
 
 unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, marks = marks != nil ? marks.version : 0}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).
 		old := cache.key
-		stable := cache.has_ozone && old.marks != key.marks && old.quality == key.quality && old.mode == key.mode && old.hide == key.hide && old.up == key.up && old.texture_edges == key.texture_edges && old.feature_lines == key.feature_lines && old.parts == key.parts && old.stack == key.stack
+		stable := cache.has_ozone && old.marks != key.marks && old.quality == key.quality && old.mode == key.mode && old.hide == key.hide && old.up == key.up && old.texture_edges == key.texture_edges && old.feature_lines == key.feature_lines && old.parts == key.parts && old.stack == key.stack && old.mirror == key.mirror
 		if !cache.has_ozone || cache.key != key {
 			layout := cache.layout
 			cache.layout = {}
@@ -222,6 +225,31 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				}
 				cache.parts = n_parts
 			}
+			// Mirror halves (stack.odin): symmetric units are split along their
+			// plane of symmetry, so the halves stack as mirrored copies.
+			if params.stack && params.mirror {
+				arena: mem.Dynamic_Arena
+				mem.dynamic_arena_init(&arena)
+				defer mem.dynamic_arena_destroy(&arena)
+				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+				sym, n_planes := symmetry_borders(m, part_marks.cut)
+				if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" { nt := 0; for x in sym do if x do nt += 1; fmt.printfln("mirror: %d planes, %d border half-edges", n_planes, nt) }
+				if n_planes > 0 {
+					if part_marks.cut == nil {
+						part_marks = {cut = sym, keep = make([]bool, triangle_count(m)), version = key.marks}
+						if marks != nil {
+							for c in 0 ..< len(sym) do if c < len(marks.cut) && marks.cut[c] do part_marks.cut[c] = true
+							if len(marks.keep) == len(part_marks.keep) do copy(part_marks.keep, marks.keep)
+						}
+					} else {
+						for c in 0 ..< len(sym) do if sym[c] do part_marks.cut[c] = true
+						delete(sym)
+					}
+					// Never through faces the artist painted Keep.
+					for c in 0 ..< len(part_marks.cut) do if part_marks.cut[c] && part_marks.keep[c / 3] && !(marks != nil && c < len(marks.cut) && marks.cut[c]) do part_marks.cut[c] = false
+					cut_marks = &part_marks
+				}
+			}
 			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines)
 			// Stacking (stack.odin): identical pieces get their original's charts.
 			if params.stack {
@@ -229,7 +257,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
-				stack_charts(m, &cache.ozone, part_marks.cut)
+				stack_charts(m, &cache.ozone, part_marks.cut, params.mirror)
 			}
 			cache.has_ozone, cache.key = true, key
 		} else {
