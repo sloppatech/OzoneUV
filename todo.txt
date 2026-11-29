@@ -2,43 +2,27 @@ POTENTIAL RESEARCH USE:
 https://onlinelibrary.wiley.com/doi/10.1111/cgf.142615
 
 NEXT(artist's list)
-- drag and drop textures onto individual surfaces / uv maps, should work both in 3D-Preview and 2D UV Map
-    DONE (2026-11-29): click a chart in either view to select it, drop a texture onto it (preview only)
-    open: select several charts (Ctrl+click), save the per-chart textures (material per chart / baked atlas)
+- Quads: if the source comes in as quads, show them as quads (no triangle diagonals) and export them
+  as quads; seams must never run along a quad's diagonal (from todo2.txt: "Die Polys sollen als Quads
+  angezeigt werden, es soll nicht trianguliert werden")
+- chart textures: select several charts (Ctrl+click); save the per-chart textures (material per
+  chart / baked atlas) - today they are a preview only
 - Multi-UV map technique (as in Poulpe_all)
 - Overlay: Check "monster", which creates two very similar shapes that could be overlaid allowing for higher texel density in games
     (stacking does this for identical pieces, within 1%; "monster" is a can: which two shapes are meant?)
-- reloj fossil's own UV map is a standard to be reached, creating a sensible UV map for diosa-egicia is another milestone, as is finding out why the furry girl crashes the software on xatlas)
-    (the xatlas crash is fixed; reloj and diosa still to do, needs a per-chart measure to compare fairly)
-- UV Stacking / Overlapping UV / UV Mirroring) - multipe UV islands for syymetric part of characters
-    (done: "Stack copies" for separate pieces and parts, "Mirror halves" for one welded symmetric
-    mesh, whose halves stack if their triangulations mirror each other; not yet: halves triangulated differently)
+- reloj fossil's own UV map is a standard to be reached, creating a sensible UV map for diosa-egicia is
+  another milestone (needs a per-chart measure to compare fairly)
+- Mirror halves: halves whose triangulations don't mirror each other don't stack yet
 - Lightmap definition?
-- Remove the line bug (top left corner sunshine preview bug)
-    (probably fixed: needle faces were left at UV 0,0; please check in the GUI)
-    CHECKED (2026-11-30): no triangle uses a UV at (0, 0) and none forms a stray line, on 8 test models.
-    Leftover: unused UV entries at (0, 0) are still written to files (Lion 6834); dropping them in
-    unwrap_cached broke results (cache / packing paths share the arrays) - needs care, cosmetic only
-- brush should not cause unwrap to retrigger
-    (unchanged charts now keep their place after a stroke; the re-unwrap itself still runs)
-    DONE (2026-11-30): strokes wait for Unwrap (button shows "Unwrap *", a note in the model view)
-- if seems are already pre-existing within the mesh files, utilize those (make it a toggle)
-    DONE (2026-11-30): SEAMS > From the file: UV seams / Hard edges (--file-seams, --hard-edges)
-- Clicking on a UV-Mapped part should allow to only highlight said part in both the 3D view and the 2D view
-    DONE (2026-11-29): click selects the chart, outlined in both views
-- resizable panes (drag the borders between panel, 3D view and UV view)
-    DONE (2026-11-30): drag the gaps (resize cursor), double-click resets; not saved between sessions
+- unused UV entries at (0, 0) are still written to files (Lion 6834); dropping them in unwrap_cached
+  broke results (cache / packing paths share the arrays) - needs care, cosmetic only
 
 OPEN (from the research)
 1. Packer: charts that share a seam placed next to each other, in matching orientation;
    speed of the pack cuts (each candidate is a full coarse pack; Lion +26 s)
-2. Smoother seams: distance fields by the heat method ("Geodesics in Heat") instead of
-   edge-hopping shortest paths, so seams on organic models are cleaner and shorter
-   Papers in papers/ (2026-11-30), garment pattern making = seam placement on clothes:
+2. Seam placement like pattern making (the artist's main issue):
    - Pietroni et al. 2022, "Computational Pattern Making from 3D Garment Models" (SIGGRAPH,
-     doi 10.1145/3528223.3530145): MOST RELEVANT. Patch layout from quad remeshing (field-aligned,
-     seams along principal directions), seam symmetry, darts, grain alignment, distortion kept within
-     bounds per piece. Full PDF: papers/3528223.3530145.pdf (read 2026-11-30). Method:
+     doi 10.1145/3528223.3530145, papers/3528223.3530145.pdf). Method:
        1. cross field (4-RoSy) aligned with principal curvature where anisotropic (Panozzo 2010
           multi-scale curvature), smooth elsewhere (Diamanti 2014), aligned with open borders
        2. tracing graph: 4 nodes per vertex (one per field direction), edges between adjacent
@@ -56,7 +40,8 @@ OPEN (from the research)
           sparse solver; show it in the Lines view
        b) tracing graph + loops / border paths + insertion with SLIM as the distortion test + removal
        c) darts (slits), symmetry (reuse symmetry_borders), corner limit
-     Mostly replaces the heat-method idea (item 2): field-aligned graph paths are already straight.
+     Mostly replaces the heat-method idea ("Geodesics in Heat"): field-aligned graph paths are
+     already straight.
    - Bang, Korosteleva & Lee 2021, "Estimating Garment Patterns from Static Scan Data" (CGF 40,
      doi 10.1111/cgf.14272): garment / skin border as the zero line of a signed geodesic distance,
      moved by a colour probability (GMM in CIELAB) and smoothed by a heat-flow step (Sharp & Crane
@@ -87,12 +72,7 @@ OPEN (from the research)
 6. UDIM slider for layer up down and option UDIM side-by-side
 
 FROM THE GAME UV RULES (docs/uv-rules.md)
-- hard edges in the file (split normals / smoothing groups) become seams, toggle together with
-  "use pre-existing seams"
-    DONE (2026-11-30): "Hard edges" next to "UV seams"; flat-shaded files are detected and skipped
 - Lightmap: a "Lightmap" preset (low resolution, larger padding, no overlaps) written as a second UV set
-- mirrored / stacked charts: offset mirrored copies by one UV unit for baking; don't stack charts that touch
-    DONE: copies at U + 1 (Offset, default on); touching charts never stack (Halves allows it knowingly)
 
 SMALLER FIXES
 - cap single badly stretched slivers (worst triangle on the lion is still 10x or more)
@@ -100,11 +80,7 @@ SMALLER FIXES
 - save seam-brush marks with the mesh
 - textures for FBX and Collada (texture edges read glTF/GLB and OBJ only)
 - the xatlas pipeline (comparison only) mirrors 5-37% of the UV area (OZONE_MIRROR=1)
-- part borders are jagged where a line runs through triangles (waifu026: the pants hem, the bra):
-  DONE (2026-11-29): band min-cut refinement (Katz & Tal 2003), colour edges and feature lines as cost.
-  open: edges themselves are jagged where large triangles meet the outline (waifu026 thigh): a crisp
-  line needs vertices added along the outline (split the triangles it crosses) - DECLINED by the user
-  (2026-11-29): the mesh stays as it is
+- remember the pane sizes between sessions
 - performance: profile first (OZONE_TRACE on waifu026); then CPU: parallel factorisation of one big
   piece, incremental Box Cutter estimates, supernodal Cholesky; then GPU (D3D11/Vulkan compute) only
   for exact work: packing tests (integer bitmasks) and visibility rays (hit counts, quantised), so
