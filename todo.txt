@@ -9,6 +9,8 @@ DONE
 - [done 2026-11-29] seams along colour edges of the model's own texture ("Texture edges", off by
   default, 0.5 works well; docs/texture-edges.md). Please judge it on a textured model in 3D.
 - [done 2026-11-29] cutting is deterministic: same file, same settings -> byte-identical result
+- [done 2026-11-29] seams on feature lines of the geometry ("Feature lines", default 0.5; docs/feature-lines.md)
+  and a "Lines" view (green = valleys/ridges, cyan = colour edges)
 
 OPEN (artist's list)
 - drag and drop textures onto individual surfaces / uv maps, should work both in 3D-Preview and 2D UV Map
@@ -26,13 +28,11 @@ OPEN (artist's list)
 - if seems are already pre-existing within the mesh files, utilize those (make it a toggle)
 
 NEXT (from the research)
-1. Edge-guided seams, part 2: feature lines in the geometry (Hildebrandt, Polthier, Wardetzky 2005:
-   smooth ridge/valley lines) as cheap seam places, for models without a texture (waifu026's folds)
-2. Packer: charts that share a seam placed next to each other, in matching orientation;
+1. Packer: charts that share a seam placed next to each other, in matching orientation;
    speed of the pack cuts (each candidate is a full coarse pack; Lion +26 s)
-3. Smoother seams: distance fields by the heat method ("Geodesics in Heat") instead of
+2. Smoother seams: distance fields by the heat method ("Geodesics in Heat") instead of
    edge-hopping shortest paths, so seams on organic models are cleaner and shorter
-4. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
+3. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
    hard-surface charts get straight edges (Boundary First Flattening)
 
 FROM THE GAME UV RULES (docs/uv-rules.md)
