@@ -111,7 +111,7 @@ Panel :: struct {
 	used:  bool, // something is on the current line
 }
 
-ROW_STEP :: ROW_H + 4
+ROW_STEP :: ROW_H + 3
 GAP :: f32(10) // between controls on a line
 
 panel_begin :: proc(x, y, w: f32, label_w: f32 = 124) -> Panel {

@@ -1027,3 +1027,54 @@ hidden_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 	for uv in r2.uvs do if uv.x < 0 || uv.x > 1 || uv.y < 0 || uv.y > 1 do inside = false
 	check(failures, err2 == "" && r2.stacked >= 1 && inside, "prism, Stack copies with overlap: %d chart(s) stacked, all inside 0..1 %v", r2.stacked, inside)
 }
+
+// A thin slab with a steep bevel around its top (not sharp: 27° and 63°
+// folds) and a sharp-edged bottom, like a can's pull tab. Thin plates give
+// its top its own chart, cut from the bevel, as its bottom is; a cube is not
+// a plate.
+plates_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("thin plates")
+	b: Builder
+	defer delete(b.index)
+	tri :: proc(b: ^Builder, p0, p1, p2: [3]f32) { for p in ([3][3]f32{p0, p1, p2}) do append(&b.mesh.indices, builder_add(b, p)) }
+	quad :: proc(b: ^Builder, p0, p1, p2, p3: [3]f32) { tri(b, p0, p1, p2); tri(b, p0, p2, p3) }
+	// Rings of the outline: bottom (z 0), top of the wall (z 0.03), top (z 0.05, inset 0.01).
+	ring :: proc(z, inset: f32) -> [4][3]f32 { return {{-1 + inset, -0.5 + inset, z}, {1 - inset, -0.5 + inset, z}, {1 - inset, 0.5 - inset, z}, {-1 + inset, 0.5 - inset, z}} }
+	r0, r1, r2 := ring(0, 0), ring(0.03, 0), ring(0.05, 0.01)
+	quad(&b, r0[0], r0[3], r0[2], r0[1]) // bottom, facing down
+	quad(&b, r2[0], r2[1], r2[2], r2[3]) // top, facing up
+	for k in 0 ..< 4 {
+		n := (k + 1) % 4
+		quad(&b, r0[k], r0[n], r1[n], r1[k]) // wall
+		quad(&b, r1[k], r1[n], r2[n], r2[k]) // bevel
+	}
+	m := b.mesh
+	defer mesh_destroy(&m)
+	compute_smooth_normals(&m)
+	cut, plates := plate_borders(m)
+	defer delete(cut)
+	// Top faces are 2 and 3; every edge of theirs on the outline must be a seam.
+	top_cut, top_inner := 0, 0
+	for t in 2 ..< 4 do for k in 0 ..< 3 {
+		c := 3 * t + k
+		va, vb := m.indices[c], m.indices[3 * t + (k + 1) % 3]
+		other_top := false
+		for u in 2 ..< 4 do if u != t do for j in 0 ..< 3 {
+			wa, wb := m.indices[3 * u + j], m.indices[3 * u + (j + 1) % 3]
+			if (wa == vb && wb == va) do other_top = true
+		}
+		if other_top { if len(cut) > 0 && cut[c] do top_inner += 1 }
+		else if len(cut) > 0 && cut[c] do top_cut += 1
+	}
+	check(failures, plates == 1 && top_cut == 4 && top_inner == 0, "bevelled slab: %d plate (1), %d of 4 top outline edges are seams, %d inside the top (0)", plates, top_cut, top_inner)
+	// A cube is thick: not a plate.
+	c: Builder
+	defer delete(c.index)
+	cube := [8][3]f32{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}
+	for f in ([6][4]int{{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}}) do quad(&c, cube[f[0]], cube[f[1]], cube[f[2]], cube[f[3]])
+	mc := c.mesh
+	defer mesh_destroy(&mc)
+	cc, cube_plates := plate_borders(mc)
+	defer delete(cc)
+	check(failures, cube_plates == 0, "a cube is not a plate (%d)", cube_plates)
+}

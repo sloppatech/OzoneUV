@@ -42,7 +42,6 @@ Stack_Match :: struct {
 }
 
 // Units: faces connected across edges that are not borders.
-@(private = "file")
 find_units :: proc(m: Mesh, borders: []bool) -> (unit: []i32, count: int) {
 	nf := triangle_count(m)
 	nc := len(m.indices)
@@ -378,7 +377,6 @@ apply_stacking :: proc(m: Mesh, c: ^Uv_Charts, unit: []i32, count: int, matches:
 
 
 // Eigenvectors (columns) and eigenvalues of a symmetric 3x3 matrix (Jacobi).
-@(private = "file")
 jacobi3 :: proc(A: matrix[3, 3]f64) -> (V: matrix[3, 3]f64, ev: [3]f64) {
 	a := A
 	V = linalg.MATRIX3F64_IDENTITY

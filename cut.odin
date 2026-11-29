@@ -1079,7 +1079,20 @@ process_faces :: proc(cu: ^Cutter, sh: ^Shared_Work, faces: []i32, trace: bool) 
 		if split_ok do sync.atomic_add(&cu.splits[root], 1)
 	}
 	if trace do fmt.eprintfln("[%5.0f ms] piece %d faces  disk %v  energy %.4f  disk %.0f ms  flatten %.0f ms  split %.0f ms -> %s", time.duration_milliseconds(time.tick_since(cu.t0)), len(faces), disk, energy, ms_disk, ms_flat, time.duration_milliseconds(time.tick_since(t_split)), split_ok ? "split" : "accepted")
-	if trace && len(faces) < 200 do fmt.eprintfln("small piece %d faces  disk %v  energy %.4f  why: %s", len(faces), disk, energy, small ? "too small to split" : energy <= cu.max_energy ? "good enough" : capped ? "round cap" : "split failed")
+	if trace && len(faces) < 200 {
+		// Where it is and which way it faces (to tell pieces apart).
+		cen, nrm: [3]f32
+		area: f32
+		for f in faces {
+			p0, p1, p2 := cu.m.positions[cu.m.indices[3 * f]], cu.m.positions[cu.m.indices[3 * f + 1]], cu.m.positions[cu.m.indices[3 * f + 2]]
+			cr := linalg.cross(p1 - p0, p2 - p0)
+			a := linalg.length(cr) / 2
+			cen += (p0 + p1 + p2) / 3 * a
+			nrm += cr / 2
+			area += a
+		}
+		fmt.eprintfln("small piece %d faces  disk %v  energy %.4f  why: %s  centre %.3v  area %.4g  normal %.2v", len(faces), disk, energy, small ? "too small to split" : energy <= cu.max_energy ? "good enough" : capped ? "round cap" : "split failed", cen / max(area, 1e-20), area, linalg.normalize0(nrm))
+	}
 	if !split_ok {
 		// Accept: good enough, too small to split, or not splittable.
 		if uvs == nil do uvs = project_piece(p)

@@ -49,6 +49,8 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    visible chart of the same outline
   --mirror         also split symmetric pieces into mirrored halves that
                    stack (implies --stack; mirrors their texture too)
+  --no-plates      don't give thin plates (a pull tab, a card, a blade)
+                   separate front, back and edge charts
   --stack-overlap  like --stack, but copies lie exactly on their original
                    (no U + 1 offset; fine for painting, may confuse bakers)
   --stack          identical pieces (buttons, rivets, mirrored parts) share
@@ -160,6 +162,7 @@ cli :: proc(args: []string) -> int {
 				return 2
 			}
 		case "--mirror":    params.stack, params.mirror = true, true
+		case "--no-plates": params.plates = false
 		case "--parts":
 			switch next(args, &i) {
 			case "off":  params.parts = .Off
@@ -363,6 +366,7 @@ selftest :: proc() -> int {
 	stack_selftest(check, &failures)
 	mirror_selftest(check, &failures)
 	hidden_selftest(check, &failures)
+	plates_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

@@ -43,6 +43,7 @@ Unwrap_Params :: struct {
 	mirror:     bool,       // with stack: split symmetric pieces into mirrored halves that stack
 	stack_offset: bool,     // stacked copies moved by U + 1 (for bakers); false: exactly on their original
 	hidden:     Hidden_Mode, // faces nobody can see: Normal, Shrink or Stack onto a visible match (hidden.odin)
+	plates:     bool,        // thin plates (a pull tab, a card) get front, back and edge charts (plates.odin)
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -58,7 +59,7 @@ Flatten :: enum i32 {
 }
 FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
-DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few, feature_lines = 0.5, stack_offset = true}
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few, feature_lines = 0.5, stack_offset = true, plates = true}
 
 // The artist's own marks, painted with the seam brush (brush.odin):
 // edges that must be seams, faces where no seam may go.
@@ -94,6 +95,7 @@ Chart_Key :: struct {
 	stack:   bool,
 	mirror:  bool,
 	hidden:  Hidden_Mode,
+	plates:  bool,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -107,6 +109,7 @@ Atlas_Cache :: struct {
 	layout: Pack_Layout, // the last packing (Ozone mode), for stable repacks
 	parts:  int,         // parts found for the cached charts
 	hidden: int,         // hidden charts stacked or shrunk
+	plates: int,         // thin plates given front, back and edge charts
 }
 
 atlas_cache_destroy :: proc(c: ^Atlas_Cache) {
@@ -138,6 +141,7 @@ Unwrap_Result :: struct {
 	parts:        int,  // parts found (parts.odin; 0 = not used)
 	stacked:      int,  // charts stacked onto an identical original (stack.odin)
 	hidden:       int,  // hidden charts stacked onto a visible match or shrunk (hidden.odin)
+	plates:       int,  // thin plates given front, back and edge charts (plates.odin)
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts
 	slim_tutte:      int, // charts where SLIM had to start from Tutte (LSCM had flips)
@@ -177,7 +181,7 @@ unwrap :: proc(m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: 
 
 unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, marks = marks != nil ? marks.version : 0}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).
@@ -255,6 +259,30 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 					cut_marks = &part_marks
 				}
 			}
+			// Thin plates (plates.odin): front, back and edge apart from the start.
+			cache.plates = 0
+			if params.plates {
+				arena: mem.Dynamic_Arena
+				mem.dynamic_arena_init(&arena)
+				defer mem.dynamic_arena_destroy(&arena)
+				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+				pb, n_plates := plate_borders(m)
+				if n_plates > 0 {
+					if part_marks.cut == nil {
+						part_marks = {cut = pb, keep = make([]bool, triangle_count(m)), version = key.marks}
+						if marks != nil {
+							for c in 0 ..< len(pb) do if c < len(marks.cut) && marks.cut[c] do part_marks.cut[c] = true
+							if len(marks.keep) == len(part_marks.keep) do copy(part_marks.keep, marks.keep)
+						}
+					} else {
+						for c in 0 ..< len(pb) do if pb[c] do part_marks.cut[c] = true
+						delete(pb)
+					}
+					for c in 0 ..< len(part_marks.cut) do if part_marks.cut[c] && part_marks.keep[c / 3] && !(marks != nil && c < len(marks.cut) && marks.cut[c]) do part_marks.cut[c] = false
+					cut_marks = &part_marks
+				}
+				cache.plates = n_plates
+			}
 			// Hidden faces (hidden.odin): their borders are seams from the start.
 			hidden: []bool
 			defer delete(hidden)
@@ -308,6 +336,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 		r.parts = cache.parts
 		cache.ozone.stack_overlap = !params.stack_offset // packing only: no new cut needed
 		r.hidden = cache.hidden
+		r.plates = cache.plates
 		err = pack_uv_charts(m, cache.ozone, params, &r, &cache.layout, stable)
 		return
 	}

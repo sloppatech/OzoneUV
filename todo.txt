@@ -17,6 +17,8 @@ NEXT(artist's list)
     (unchanged charts now keep their place after a stroke; the re-unwrap itself still runs)
 - if seems are already pre-existing within the mesh files, utilize those (make it a toggle)
 - Clicking on a UV-Mapped part should allow to only highlight said part in both the 3D view and the 2D view
+    DONE (2026-11-29): click selects the chart, outlined in both views
+- resizable panes (drag the borders between panel, 3D view and UV view)
 
 OPEN (from the research)
 1. Packer: charts that share a seam placed next to each other, in matching orientation;
@@ -26,12 +28,15 @@ OPEN (from the research)
 3. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
    hard-surface charts get straight edges (Boundary First Flattening)
 4. In Laterne_UV_Test instead of making rectangles for the frame it would be better to make the frame parts independant
+5. When stacking add option to not export hidden faces (e.g. W wouldn't be exported on the new UDIM)
+6. UDIM slider for layer up down and option UDIM side-by-side
 
 FROM THE GAME UV RULES (docs/uv-rules.md)
 - hard edges in the file (split normals / smoothing groups) become seams, toggle together with
   "use pre-existing seams"
 - Lightmap: a "Lightmap" preset (low resolution, larger padding, no overlaps) written as a second UV set
 - mirrored / stacked charts: offset mirrored copies by one UV unit for baking; don't stack charts that touch
+    DONE: copies at U + 1 (Offset, default on); touching charts never stack (Halves allows it knowingly)
 
 SMALLER FIXES
 - cap single badly stretched slivers (worst triangle on the lion is still 10x or more)
@@ -42,7 +47,8 @@ SMALLER FIXES
 - part borders are jagged where a line runs through triangles (waifu026: the pants hem, the bra):
   DONE (2026-11-29): band min-cut refinement (Katz & Tal 2003), colour edges and feature lines as cost.
   open: edges themselves are jagged where large triangles meet the outline (waifu026 thigh): a crisp
-  line needs vertices added along the outline (split the triangles it crosses) - changes the mesh, ask
+  line needs vertices added along the outline (split the triangles it crosses) - DECLINED by the user
+  (2026-11-29): the mesh stays as it is
 - performance: profile first (OZONE_TRACE on waifu026); then CPU: parallel factorisation of one big
   piece, incremental Box Cutter estimates, supernodal Cholesky; then GPU (D3D11/Vulkan compute) only
   for exact work: packing tests (integer bitmasks) and visibility rays (hit counts, quantised), so

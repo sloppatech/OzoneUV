@@ -401,3 +401,22 @@ options (Shrink and Stack).
 - **Autotest:** `OZONE_TIPAT="x y"` draws tooltips as if the mouse rested
   there (the real cursor isn't moved), and `OZONE_WINDOW="w h"` sets the
   window size.
+
+## Thin plates (2026-11-29)
+
+- **The can's pull tab had different top and bottom charts.** Its top is
+  bevelled, which isn't sharp, so it stayed one piece with the walls; its
+  bottom has a sharp edge and was cut off.
+- **Followed the artists' convention** of front, back and edge charts for
+  thin pieces. The groups come from the faces' directions, as in Variational
+  Shape Approximation (Cohen-Steiner et al. 2004), but with three fixed
+  proxies (front, back, edge) instead of a fitted number of planes. A plate's
+  orientation is known from its thin axis, so fitting proxies isn't needed.
+- **One-sided plates included,** because the tab is modelled as two shells.
+  That case gets a stricter thinness limit (10% instead of 25%), so gently
+  curved sheets aren't cut at 45°.
+- **On by default:** it improved stretch on every model it fired on. The
+  cost is more seams where there are many plates (reloj +60% seam length),
+  so it is a setting.
+- **The outer wall can still come out as several thin bands** where sharp
+  edges cross it. That is left as it is for now.
