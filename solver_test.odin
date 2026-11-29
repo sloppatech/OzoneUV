@@ -817,3 +817,49 @@ feature_lines_selftest :: proc(check: proc(failures: ^int, ok: bool, what: strin
 		"groove: %.0f%% of the line length lies at the groove, valley found along %.2f (circumference %.2f), band edges covered %.0f%%",
 		precision * 100, valley, 2 * math.PI * 0.94, recall * 100)
 }
+
+// Parts: a tube with a red band around its middle (like a belt) splits into
+// three parts, with borders exactly at the band's edges.
+parts_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("parts (colour regions)")
+	N, M :: 48, 40
+	b: Builder
+	defer delete(b.index)
+	pos :: proc(j, i: int) -> [3]f32 {
+		a := 2 * math.PI * f32(j % N) / N
+		return {math.cos(a), f32(i) * 4 / M, math.sin(a)}
+	}
+	for i in 0 ..< M do for j in 0 ..< N {
+		c := [4][2]int{{j, i}, {j + 1, i}, {j + 1, i + 1}, {j, i + 1}}
+		for k in ([6]int{0, 2, 1, 0, 3, 2}) {
+			append(&b.mesh.indices, builder_add(&b, pos(c[k][0], c[k][1])))
+			append(&b.mesh.uvs, [2]f32{f32(c[k][0]) / N, f32(c[k][1]) / M})
+		}
+		append(&b.mesh.face_material, 0, 0)
+	}
+	m := b.mesh
+	defer mesh_destroy(&m)
+	img := Material_Image{w = 64, h = 64, rgba = make([]u8, 64 * 64 * 4)}
+	for y in 0 ..< 64 do for x in 0 ..< 64 {
+		v := 1 - (f32(y) + 0.5) / 64 // row 0 is v = 1
+		red := v >= 0.4 && v < 0.6 // the band: tube heights 1.6 .. 2.4
+		img.rgba[(y * 64 + x) * 4 + 0] = red ? 200 : 40
+		img.rgba[(y * 64 + x) * 4 + 1] = red ? 40 : 90
+		img.rgba[(y * 64 + x) * 4 + 2] = red ? 40 : 200
+		img.rgba[(y * 64 + x) * 4 + 3] = 255
+	}
+	append(&m.images, img)
+	part, count := find_parts(m, .Main, nil)
+	defer delete(part)
+	at_band := true
+	if part != nil {
+		borders := part_borders(m, part)
+		defer delete(borders)
+		for c in 0 ..< len(borders) do if borders[c] {
+			a, bb := m.positions[m.indices[c]], m.positions[m.indices[c - c % 3 + (c + 1) % 3]]
+			on_ring := abs(a.y - bb.y) < 1e-4 && (abs(a.y - 1.6) < 1e-3 || abs(a.y - 2.4) < 1e-3)
+			if !on_ring { at_band = false; if os.get_env("OZONE_PARTSDEBUG", context.temp_allocator) != "" do fmt.printfln("    off-band border: y %.3f -> %.3f", a.y, bb.y) }
+		}
+	}
+	check(failures, count == 3 && at_band, "tube with a band: %d parts (3), borders only at the band's edges %v", count, at_band)
+}

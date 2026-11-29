@@ -232,3 +232,49 @@ section 1 and section 5), then built and tuned on screenshots of the new
 
    Texture edges stays off by default: its results were mixed (teapot at 1:
    57% packed). See `docs/feature-lines.md`.
+
+## Parts: charts per texturable part, `parts.odin` (2026-11-29)
+
+The user saw that the belt, the bra and the arm gizmo on waifu026 still
+shared charts with the body, and asked whether we were solving the right
+problem. Agreed: the cutter only cuts where distortion forces it to, while
+artists want parts they texture on their own to be separate charts. The
+user decided: make it an option; small repeated pieces (belt loops,
+buttons) separate, so stacking can use them later.
+
+1. **Research:**
+   - the face adjacency graph (Shamir 2008);
+   - Felzenszwalb–Huttenlocher graph segmentation (2004), also used on
+     meshes;
+   - part salience (Hoffman & Singh 1997).
+
+   No paper segments a textured mesh by its colours for UV unwrapping
+   (texture-aware remeshing 2025 comes closest; the learned part unwrappers
+   can't ship in one executable).
+2. **Edge weight:**
+   - the larger of the face colour difference (CIELAB ΔE, from the mean
+     texture colour of each face) and 40 × feature-line strength, so a
+     full-strength line weighs like a clear colour change;
+   - material borders always separate.
+3. **Sizes as shares of the surface,** so the result doesn't depend on mesh
+   density:
+   - "Main parts": k = 100, minimum 1% of the surface, minimum width 1% of
+     the model size;
+   - "Every accessory": k = 30, minimum 0.03%, minimum width 0.3%.
+
+   These were tuned on waifu026 (k = 3000 gave 1 part, 300 gave 7, 100 gave
+   11 garment-like parts).
+4. **Minimum width** (salience: a part has a body): without it, "Every
+   accessory" turned painted hair strokes into sliver charts (seams 26 → 42,
+   worst triangle 100). Width = 2 × area / border length.
+5. **Majority filter on the borders:**
+   - colour edges often run through a row of triangles, which left a
+     zig-zag border;
+   - a triangle whose neighbours across two of its three edges agree joins
+     them;
+   - it is updated in place, in face order: a simultaneous update made the
+     two triangles of a quad swap forever (found by the selftest).
+6. **Part borders are seams from the start,** like painted seams (never
+   through faces painted Keep). The cutter then works inside each part.
+7. **Off by default** (the user's decision). GUI: "Parts: Off / Main / All"
+   in the FOLLOW row. CLI: `--parts off|main|all`.

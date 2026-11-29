@@ -79,6 +79,15 @@ The file has five sections:
 | D. D. Hoffman, W. A. Richards. *Parts of Recognition.* Cognition 18, 1984 (the minima rule). Y. Lee, S. Lee, A. Shamir, D. Cohen-Or, H.-P. Seidel. *Intelligent Mesh Scissoring Using 3D Snakes.* Pacific Graphics 2004. | Concave lines are where people see part boundaries; the strongly concave band is made cheap and the cut optimisation finds its middle. Valleys count fully, ridges half |
 | J. Canny 1986 (above). | Hysteresis: strong curvature starts a line, weaker connected curvature continues it |
 
+### Parts: what an artist textures on its own (`parts.odin`)
+
+| Source | Used for |
+|---|---|
+| A. Shamir. *A Survey on Mesh Segmentation Techniques.* Computer Graphics Forum 27(6), 2008. | The face adjacency graph (one node per triangle) as the basis of segmentation |
+| P. F. Felzenszwalb, D. P. Huttenlocher. *Efficient Graph-Based Image Segmentation.* International Journal of Computer Vision 59(2), 2004. | The segmentation: edges in increasing weight, merge when no stronger than the regions' internal variation plus k/size; small regions joined afterwards |
+| CIE 1976 L\*a\*b\* colour space (ΔE\*ab). | Colour differences between faces as the eye sees them |
+| D. D. Hoffman, M. Singh. *Salience of Visual Parts.* Cognition 63, 1997. | What counts as a part: size relative to the whole and a body (a minimum width), not a stroke |
+
 ### Seam brush (`brush.odin`)
 
 | Source | Used for |

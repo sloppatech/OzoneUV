@@ -43,6 +43,10 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    LSCM followed by SLIM, on its own sparse solver
   --hide H         0..1: pull seams into occluded and downward-facing places
                    (default 0.6; Ozone seam search)
+  --parts P        off (default), main or all: cut the model into the parts
+                   an artist textures on their own first (colour regions of
+                   the texture, feature lines, materials); "all" down to
+                   buttons and belt loops
   --feature-lines F  0..1: pull seams onto valleys and ridges of the surface
                    (default 0.5)
                    (curvature feature lines, e.g. where a belt meets the body)
@@ -134,6 +138,15 @@ cli :: proc(args: []string) -> int {
 		case "--hide":
 			h, _ := strconv.parse_f32(next(args, &i))
 			params.hide = clamp(h, 0, 1)
+		case "--parts":
+			switch next(args, &i) {
+			case "off":  params.parts = .Off
+			case "main": params.parts = .Main
+			case "all":  params.parts = .All
+			case:
+				fmt.eprintln("--parts takes off, main or all")
+				return 2
+			}
 		case "--feature-lines":
 			fl, _ := strconv.parse_f32(next(args, &i))
 			params.feature_lines = clamp(fl, 0, 1)
@@ -165,6 +178,12 @@ cli :: proc(args: []string) -> int {
 		textured := 0
 		for img in m.images do if img.w > 0 do textured += 1
 		fmt.printfln("materials: %d, %d with a base colour texture", len(m.images), textured)
+	}
+	if os.get_env("OZONE_PARTSONLY", context.temp_allocator) != "" {
+		// Debug: only the part segmentation (quick tuning).
+		lines := feature_line_strength(m)
+		for mode in ([]Parts_Mode{.Main, .All}) { part, _ := find_parts(m, mode, lines); delete(part) }
+		return 0
 	}
 	if own, has_own := result_from_mesh_uvs(m); has_own {
 		// The file's own UVs, measured the same way (to compare with an artist's map).
@@ -318,6 +337,7 @@ selftest :: proc() -> int {
 	boxcut_selftest(check, &failures)
 	texture_edges_selftest(check, &failures)
 	feature_lines_selftest(check, &failures)
+	parts_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

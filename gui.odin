@@ -634,6 +634,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			case phase == 0 && frame == 3:
 				if os.get_env("OZONE_UP", context.temp_allocator) == "z" { app.params.up = .Z; build_gpu(&app) }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "lines" { app.view = .Lines; app.show_seams = false; build_gpu(&app) }
+				if os.get_env("OZONE_VIEW", context.temp_allocator) == "charts" { app.view = .Charts; build_gpu(&app) }
+				switch os.get_env("OZONE_PARTS", context.temp_allocator) { case "main": app.params.parts = .Main; case "all": app.params.parts = .All }
 				if os.get_env("OZONE_PAINT", context.temp_allocator) != "" && app.has_mesh {
 					// Paint a seam from the highest to the lowest vertex, as a stroke would.
 					top, bottom: i32
@@ -875,7 +877,14 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		app.params.texture_edges = math.round(app.params.texture_edges * 20) / 20
 		if ozone && !tex do row_label(&r, "(no texture with its own UVs)", ACCENT_DIM)
 		row_space(&r, 10)
-		row_label(&r, "Lines view: green = valleys and ridges, cyan = colour edges", ACCENT_MID)
+		row_label(&r, "Parts", ozone ? ACCENT : ACCENT_DIM)
+		{
+			pm := i32(app.params.parts)
+			row_choice(&r, PARTS_NAMES, &pm, ozone)
+			app.params.parts = Parts_Mode(pm)
+		}
+		row_space(&r, 10)
+		row_label(&r, "Lines view: green = lines, cyan = colours", ACCENT_MID)
 
 		// VIEW
 		r = row_start(12 + 4 * (ROW_H + 8), "VIEW")
