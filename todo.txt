@@ -34,6 +34,20 @@ OPEN (from the research)
    speed of the pack cuts (each candidate is a full coarse pack; Lion +26 s)
 2. Smoother seams: distance fields by the heat method ("Geodesics in Heat") instead of
    edge-hopping shortest paths, so seams on organic models are cleaner and shorter
+   Papers in papers/ (2026-11-30), garment pattern making = seam placement on clothes:
+   - Pietroni et al. 2022, "Computational Pattern Making from 3D Garment Models" (SIGGRAPH,
+     doi 10.1145/3528223.3530145): MOST RELEVANT. Patch layout from quad remeshing (field-aligned,
+     seams along principal directions), seam symmetry, darts, grain alignment, distortion kept within
+     bounds per piece. The PDF in papers/ is truncated (2 of 14 pages): download again.
+   - Bang, Korosteleva & Lee 2021, "Estimating Garment Patterns from Static Scan Data" (CGF 40,
+     doi 10.1111/cgf.14272): garment / skin border as the zero line of a signed geodesic distance,
+     moved by a colour probability (GMM in CIELAB) and smoothed by a heat-flow step (Sharp & Crane
+     2018). Better placement of part borders than our min-cut; the line runs through triangles,
+     so on our edges it stays jagged where triangles are large (splitting declined).
+   - Fang & Ding 2014 (IJCST 26(2)) and Fang, Ding & Huang 2008 (IJCST 20(1)): darts = slits
+     from a piece's border towards where it can't flatten (largest deformation energy). For UVs:
+     instead of splitting a chart in two, a short slit relieves the stretch (fewer, shorter seams);
+     the same idea as cone points in Boundary First Flattening.
 3. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
    hard-surface charts get straight edges (Boundary First Flattening)
    Strips (2026-11-29, Monster can): walls and bevels of thin plates, rims and hole walls come out
