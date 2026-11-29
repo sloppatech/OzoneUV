@@ -1179,14 +1179,7 @@ refine_split :: proc(cu: ^Cutter, faces: []i32, side: []u8) {
 	nn: i32 = 0
 	for i in 0 ..< nf { node[i] = -1; if ring[i] >= 0 { node[i] = nn; nn += 1 } }
 	S, T := nn, nn + 1
-	Arc :: struct { to: i32, cap: f64 }
-	arcs := make([dynamic]Arc, context.temp_allocator)
-	first := make([][dynamic]i32, nn + 2, context.temp_allocator) // arc indices per node
-	add :: proc(arcs: ^[dynamic]Arc, first: [][dynamic]i32, a, b: i32, cab, cba: f64) {
-		append(&first[a], i32(len(arcs))); append(arcs, Arc{b, cab})
-		append(&first[b], i32(len(arcs))); append(arcs, Arc{a, cba})
-	}
-	INF :: 1e300
+	links := make([dynamic]Cut_Link, context.temp_allocator)
 	for i in 0 ..< nf {
 		if node[i] < 0 do continue
 		for k in 0 ..< 3 {
@@ -1195,87 +1188,16 @@ refine_split :: proc(cu: ^Cutter, faces: []i32, side: []u8) {
 			gc := 3 * int(faces[i]) + k
 			w := f64(cu.topo.length[gc]) * (0.05 + f64(cu.topo.cost[gc]))
 			if node[j] >= 0 {
-				if j > i do add(&arcs, first, node[i], node[j], w, w)
+				if j > i do append(&links, Cut_Link{node[i], node[j], w, w})
 			} else if side[j] == 0 {
-				add(&arcs, first, S, node[i], INF, 0)
+				append(&links, Cut_Link{S, node[i], CUT_INF, 0})
 			} else {
-				add(&arcs, first, node[i], T, INF, 0)
+				append(&links, Cut_Link{node[i], T, CUT_INF, 0})
 			}
 		}
 	}
-	// Dinic: BFS levels, then blocking flows by DFS with per-node iterators.
-	n := int(nn) + 2
-	level := make([]i32, n, context.temp_allocator)
-	iter := make([]i32, n, context.temp_allocator)
-	bfs_q := make([]i32, n, context.temp_allocator)
-	for _ in 0 ..< 1000 {
-		for &l in level do l = -1
-		level[S] = 0
-		head, tail := 0, 1
-		bfs_q[0] = S
-		for head < tail {
-			v := bfs_q[head]; head += 1
-			for ai in first[v] {
-				a := arcs[ai]
-				if a.cap > 1e-12 && level[a.to] < 0 {
-					level[a.to] = level[v] + 1
-					bfs_q[tail] = a.to; tail += 1
-				}
-			}
-		}
-		if level[T] < 0 do break
-		for &it in iter do it = 0
-		// Iterative DFS for augmenting paths.
-		Frame :: struct { v: i32 }
-		path := make([dynamic]i32, context.temp_allocator) // arc indices on the current path
-		for {
-			clear(&path)
-			v := S
-			found := false
-			for {
-				if v == T { found = true; break }
-				advanced := false
-				for int(iter[v]) < len(first[v]) {
-					ai := first[v][iter[v]]
-					a := arcs[ai]
-					if a.cap > 1e-12 && level[a.to] == level[v] + 1 {
-						append(&path, ai)
-						v = a.to
-						advanced = true
-						break
-					}
-					iter[v] += 1
-				}
-				if advanced do continue
-				// Dead end: retreat.
-				if len(path) == 0 do break
-				level[v] = -1
-				last := pop(&path)
-				v = arcs[last ~ 1].to
-				iter[v] += 1
-			}
-			if !found do break
-			push := f64(INF)
-			for ai in path do push = min(push, arcs[ai].cap)
-			for ai in path {
-				arcs[ai].cap -= push
-				arcs[ai ~ 1].cap += push
-			}
-		}
-	}
-	// Min cut: band faces reachable from the source in the residual graph
-	// take side 0, the rest side 1.
-	reach := make([]bool, n, context.temp_allocator)
-	reach[S] = true
-	head, tail := 0, 1
-	bfs_q[0] = S
-	for head < tail {
-		v := bfs_q[head]; head += 1
-		for ai in first[v] {
-			a := arcs[ai]
-			if a.cap > 1e-12 && !reach[a.to] { reach[a.to] = true; bfs_q[tail] = a.to; tail += 1 }
-		}
-	}
+	// Band faces on the source side of the minimum cut take side 0, the rest side 1.
+	reach := min_cut(int(nn) + 2, S, T, links[:])
 	for i in 0 ..< nf do if node[i] >= 0 do side[i] = reach[node[i]] ? 0 : 1
 }
 

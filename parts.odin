@@ -42,7 +42,10 @@ PARTS_NAMES := []string{"Off", "Main", "All"} // All: every accessory, down to b
 
 // Per triangle: its part (0..count-1). nil if parts can't be found (no
 // texture, no lines, no materials) or the mode is Off.
-find_parts :: proc(m: Mesh, mode: Parts_Mode, lines: []f32) -> (part: []i32, count: int) {
+// `lines`: feature-line strength per corner; `tex_edges`: colour-edge
+// strength of the texture per corner (texedges.odin), used to lay borders
+// exactly on the colour edge. Either may be nil.
+find_parts :: proc(m: Mesh, mode: Parts_Mode, lines: []f32, tex_edges: []f32 = nil) -> (part: []i32, count: int) {
 	if mode == .Off do return
 	nf := triangle_count(m)
 	nc := len(m.indices)
@@ -73,7 +76,7 @@ find_parts :: proc(m: Mesh, mode: Parts_Mode, lines: []f32) -> (part: []i32, cou
 	}
 
 	// Graph edges: neighbouring faces and their weight.
-	Edge :: struct { a, b: i32, w: f32 }
+	Edge :: Part_Edge
 	edges := make([dynamic]Edge, 0, nc / 2, context.temp_allocator)
 	first := make(map[[2]u32]int, nc / 2, context.temp_allocator)
 	LINE_SCALE :: 40 // a full-strength feature line weighs like a ΔE of 40 (a clear colour change)
@@ -89,7 +92,9 @@ find_parts :: proc(m: Mesh, mode: Parts_Mode, lines: []f32) -> (part: []i32, cou
 		if lines != nil do w = max(w, LINE_SCALE * max(lines[c], lines[o]))
 		if textured && m.face_material[f] != m.face_material[g] do w = max(f32)
 		if w > 0 do any_signal = true
-		append(&edges, Edge{i32(f), i32(g), w})
+		t: f32
+		if len(tex_edges) == nc do t = max(tex_edges[c], tex_edges[o])
+		append(&edges, Edge{i32(f), i32(g), w, linalg.length(m.positions[vb] - m.positions[va]), t})
 	}
 	if !any_signal do return
 
@@ -223,6 +228,7 @@ find_parts :: proc(m: Mesh, mode: Parts_Mode, lines: []f32) -> (part: []i32, cou
 			if os.get_env("OZONE_PARTSDEBUG", context.temp_allocator) != "" do fmt.printfln("parts: majority filter changed %d faces", changed)
 			if changed == 0 do break
 		}
+		if os.get_env("OZONE_PARTS_NOREFINE", context.temp_allocator) == "" do refine_part_borders(m, label, edges[:])
 		// Back into the union-find: one representative face per label (the first
 		// face that carries it), every face pointing straight to it.
 		rep := make(map[i32]i32, 256, context.temp_allocator)
@@ -250,6 +256,191 @@ find_parts :: proc(m: Mesh, mode: Parts_Mode, lines: []f32) -> (part: []i32, cou
 		fmt.printfln("parts: %d (largest %v %% of the surface)", count, sizes[:min(len(sizes), 12)])
 	}
 	return
+}
+
+// A neighbourhood of two faces: their colour difference / feature-line weight
+// (max(f32) across a material border), the shared edge's length and the
+// texture's colour-edge strength along it.
+@(private = "file")
+Part_Edge :: struct { a, b: i32, w: f32, len: f32, t: f32 }
+
+// Lays every border between two parts along the cheapest path near it
+// (S. Katz, A. Tal, "Hierarchical Mesh Decomposition Using Fuzzy Clustering
+// and Cuts", SIGGRAPH 2003: a band of undecided faces around the boundary,
+// then a minimum cut through it). Faces in a band around the border may
+// change between the two parts; the cut costs, per edge,
+//     length / (1 + s / mean s),
+// with s the edge's strength (colour difference, feature line, colour edge
+// of the texture): short and along the outline, instead of the zig-zag of
+// face-by-face labels.
+@(private = "file")
+refine_part_borders :: proc(m: Mesh, label: []i32, edges: []Part_Edge) {
+	nf := len(label)
+	lo, hi := mesh_bounds(m)
+	size := f64(linalg.length(hi - lo))
+	BAND :: 0.015 // band half-width: 1.5% of the model's size, at most
+	LINE_SCALE :: 40
+	// Per face: its edges (indices into `edges`).
+	fe := make([][3]i32, nf, context.temp_allocator)
+	fe_n := make([]u8, nf, context.temp_allocator)
+	for e, i in edges {
+		if fe_n[e.a] < 3 { fe[e.a][fe_n[e.a]] = i32(i); fe_n[e.a] += 1 }
+		if fe_n[e.b] < 3 { fe[e.b][fe_n[e.b]] = i32(i); fe_n[e.b] += 1 }
+	}
+	other :: #force_inline proc(e: Part_Edge, f: i32) -> i32 { return e.a == f ? e.b : e.a }
+	centre := make([][3]f32, nf, context.temp_allocator)
+	area := make([]f64, nf, context.temp_allocator)
+	for f in 0 ..< nf {
+		p0, p1, p2 := m.positions[m.indices[3 * f]], m.positions[m.indices[3 * f + 1]], m.positions[m.indices[3 * f + 2]]
+		centre[f] = (p0 + p1 + p2) / 3
+		area[f] = f64(linalg.length(linalg.cross(p1 - p0, p2 - p0))) / 2
+	}
+
+	// The pairs of parts that touch, in a fixed order; skip pairs split by a
+	// material border (those never move).
+	Pair :: struct { a, b: i32 }
+	pairs := make(map[Pair]bool, 64, context.temp_allocator)
+	for e in edges {
+		la, lb := label[e.a], label[e.b]
+		if la == lb do continue
+		p := Pair{min(la, lb), max(la, lb)}
+		if e.w == max(f32) do pairs[p] = false
+		else if !(p in pairs) do pairs[p] = true
+	}
+	order := make([dynamic]Pair, context.temp_allocator)
+	for p, ok in pairs do if ok do append(&order, p)
+	slice.sort_by(order[:], proc(x, y: Pair) -> bool { return x.a < y.a || (x.a == y.a && x.b < y.b) })
+	// Per part: area and border length (for its mean width); per pair: the
+	// faces along their border (where the band grows from). From the labels
+	// before refinement.
+	part_area := make(map[i32]f64, 64, context.temp_allocator)
+	part_border := make(map[i32]f64, 64, context.temp_allocator)
+	pair_seeds := make(map[Pair][dynamic]i32, 64, context.temp_allocator)
+	for f in 0 ..< nf do part_area[label[f]] += area[f]
+	for e in edges {
+		la, lb := label[e.a], label[e.b]
+		if la == lb do continue
+		part_border[la] += f64(e.len)
+		part_border[lb] += f64(e.len)
+		p := Pair{min(la, lb), max(la, lb)}
+		if !pairs[p] do continue
+		if !(p in pair_seeds) do pair_seeds[p] = make([dynamic]i32, context.temp_allocator)
+		s := &pair_seeds[p]
+		append(s, e.a); append(s, e.b)
+	}
+
+	dist := make([]f32, nf, context.temp_allocator)
+	node := make([]i32, nf, context.temp_allocator)
+	for &d in dist do d = -1
+	for &n in node do n = -1
+	moved := 0
+	for p in order {
+		// Each part's mean width (2 x area / border length) bounds the band, so
+		// small parts (buttons) can't be cut away.
+		seeds := pair_seeds[p]
+		if len(seeds) == 0 do continue
+		width := min(2 * part_area[p.a] / max(part_border[p.a], 1e-12), 2 * part_area[p.b] / max(part_border[p.b], 1e-12))
+		radius := f32(min(BAND * size, 0.5 * width))
+
+		// The band: faces of the two parts within `radius` of their border
+		// (Dijkstra between face centres).
+		band := make([dynamic]i32, context.temp_allocator)
+		Item :: struct { d: f32, f: i32 }
+		heap := make([dynamic]Item, context.temp_allocator)
+		less :: proc(x, y: Item) -> bool { return x.d < y.d || (x.d == y.d && x.f < y.f) }
+		for s in seeds do if dist[s] < 0 && (label[s] == p.a || label[s] == p.b) { dist[s] = 0; append(&band, s); heap_push(&heap, Item{0, s}, less) }
+		for len(heap) > 0 {
+			it := heap_pop(&heap, less)
+			if it.d > dist[it.f] do continue
+			for k in 0 ..< int(fe_n[it.f]) {
+				e := edges[fe[it.f][k]]
+				if e.w == max(f32) do continue
+				g := other(e, it.f)
+				if label[g] != p.a && label[g] != p.b do continue
+				d := it.d + linalg.length(centre[g] - centre[it.f])
+				if d > radius do continue
+				if dist[g] < 0 do append(&band, g)
+				else if d >= dist[g] do continue
+				dist[g] = d
+				heap_push(&heap, Item{d, g}, less)
+			}
+		}
+		slice.sort(band[:])
+		for f, i in band do node[f] = i32(i)
+		nn := i32(len(band))
+		S, T := nn, nn + 1
+
+		// Mean strength in the band, for the cost scale.
+		mean_s: f64
+		count := 0
+		strength :: #force_inline proc(e: Part_Edge) -> f64 { return f64(max(e.w, LINE_SCALE * e.t)) }
+		for f in band do for k in 0 ..< int(fe_n[f]) {
+			e := edges[fe[f][k]]
+			if e.w == max(f32) do continue
+			mean_s += strength(e); count += 1
+		}
+		mean_s = max(mean_s / f64(max(count, 1)), 1e-3)
+
+		links := make([dynamic]Cut_Link, context.temp_allocator)
+		anchored: [2]bool
+		for f in band do for k in 0 ..< int(fe_n[f]) {
+			ei := fe[f][k]
+			e := edges[ei]
+			if e.w == max(f32) do continue
+			g := other(e, f)
+			if node[g] >= 0 {
+				if f < g {
+					w := f64(e.len) / (1 + strength(e) / mean_s)
+					append(&links, Cut_Link{node[f], node[g], w, w})
+				}
+			} else if label[g] == p.a {
+				append(&links, Cut_Link{S, node[f], CUT_INF, 0}); anchored[0] = true
+			} else if label[g] == p.b {
+				append(&links, Cut_Link{node[f], T, CUT_INF, 0}); anchored[1] = true
+			}
+		}
+		if anchored[0] && anchored[1] {
+			reach := min_cut(int(nn) + 2, S, T, links[:])
+			for f in band {
+				l := reach[node[f]] ? p.a : p.b
+				if l != label[f] { label[f] = l; moved += 1 }
+			}
+		}
+		for f in band { dist[f] = -1; node[f] = -1 }
+	}
+	if os.get_env("OZONE_PARTSDEBUG", context.temp_allocator) != "" do fmt.printfln("parts: border refinement moved %d faces (%d borders)", moved, len(order))
+}
+
+@(private = "file")
+heap_push :: proc(h: ^[dynamic]$T, x: T, less: proc(a, b: T) -> bool) {
+	append(h, x)
+	i := len(h) - 1
+	for i > 0 {
+		parent := (i - 1) / 2
+		if !less(h[i], h[parent]) do break
+		h[i], h[parent] = h[parent], h[i]
+		i = parent
+	}
+}
+
+@(private = "file")
+heap_pop :: proc(h: ^[dynamic]$T, less: proc(a, b: T) -> bool) -> T {
+	top := h[0]
+	last := pop(h)
+	if len(h) > 0 {
+		h[0] = last
+		i := 0
+		for {
+			l, r := 2 * i + 1, 2 * i + 2
+			best := i
+			if l < len(h) && less(h[l], h[best]) do best = l
+			if r < len(h) && less(h[r], h[best]) do best = r
+			if best == i do break
+			h[i], h[best] = h[best], h[i]
+			i = best
+		}
+	}
+	return top
 }
 
 // Per corner: whether its edge is a border between two parts.

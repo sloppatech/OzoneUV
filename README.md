@@ -44,6 +44,13 @@ or use **Open…**:
   selects none. Chart textures stay on the same triangles after another
   unwrap, and are a preview only: saving writes the UVs, not the textures.
 
+All settings are in the panel on the left, grouped as FILE, UNWRAP, SEAMS,
+FOLLOW and VIEW. Rest the mouse on any setting or option for a moment to see
+what it does; a greyed-out one also says what it needs. If the window is too
+short for the panel, the mouse wheel scrolls it. When a chart is selected, the
+top of the UV view shows its texture, with **Remove texture** and **Select
+none**.
+
 | Control | What it does |
 |---|---|
 | Unwrap / Space | Run in the background; the window stays responsive |
@@ -51,24 +58,24 @@ or use **Open…**:
 | Save as… | Choose where and the format: `.glb`, `.gltf`, `.fbx` (binary FBX 7.4) or `.obj`; the layout PNG goes next to it |
 | Size 512 / 1K / 2K / 4K | Texture size the charts are packed for |
 | Padding | Texels between charts, so mipmaps don't bleed |
-| Fewer seams ↔ Less stretch | How much distortion a piece may keep before it is split: fewer, larger charts or more, flatter ones |
+| Seams/stretch | Left: fewer seams, right: less stretch. How much distortion a piece may keep before it is split: fewer, larger charts or more, flatter ones |
 | Rotate | Let the packer rotate charts to fit tighter |
 | Upright | Turn charts so the model's up points up in the UV map (bricks, wood grain, text). Flat-lying charts (tops, floors) still turn freely. Costs some packing density |
-| Cuts: Off / Few / More | Cut charts that hold the packing back (after Box Cutter, SIGGRAPH 2018): long bands and charts that leave big empty spaces. Every triangle keeps its UVs, so distortion stays the same. Seam cost grows by at most 30% (Few, the default) or 50% (More). Round objects get at most one cut, mirroring their seam |
+| Pack cuts: Off / Few / More | Cut charts that hold the packing back (after Box Cutter, SIGGRAPH 2018): long bands and charts that leave big empty spaces. Every triangle keeps its UVs, so distortion stays the same. Seam cost grows by at most 30% (Few, the default) or 50% (More). Round objects get at most one cut, mirroring their seam |
 | Hide seams (0..1) | Pulls Ozone's seams into occluded and downward-facing places (ambient occlusion + facing). Default 0.6 |
 | Parts: Off / Main / All | Cut the model into the parts an artist textures on their own (a belt, a bra, boots, an arm gizmo) before anything else, from the colour regions of its texture, feature lines and materials; each part gets charts of its own. Main: the larger parts; All: every accessory down to buttons and belt loops. Default Off. See `docs/parts.md` |
-| Stack copies | Identical pieces (buttons, rivets, mirrored halves) share their UV space: the copies get the original's UVs exactly, moved by one whole unit (U + 1), so a repeating texture reads the same texels while bakers see one copy. Charts of the same outline within one piece stack too (a letter's top and bottom). "Offset copies" (on by default) moves copies by U + 1 for bakers; off, they lie exactly on the original. Default off. See `docs/stacking.md` |
-| Mirror halves | With Stack copies: a mirror-symmetric piece (one welded mesh) is split along its plane of symmetry and the halves stack as mirrored copies. The texture then mirrors too (lettering reads backwards on one side). Default off |
-| Hidden: Normal / Shrink / Stack | Faces nobody can see because they lie against another surface (the bottom of a letter on a dial, the underside of a glued-on part) get charts of their own. Shrink: 1% of the texture space. Stack: stacked onto a visible chart of the same outline (the letter's top), else shrunk. Default Normal. See `docs/hidden.md` |
+| Stack: Copies, Offset | Identical pieces (buttons, rivets, mirrored halves) share their UV space: the copies get the original's UVs exactly, moved by one whole unit (U + 1), so a repeating texture reads the same texels while bakers see one copy. Charts of the same outline within one piece stack too (a letter's top and bottom). "Offset" (on by default) moves copies by U + 1 for bakers; off, they lie exactly on the original. Default off. See `docs/stacking.md` |
+| Stack: Halves | With Copies: a mirror-symmetric piece (one welded mesh) is split along its plane of symmetry and the halves stack as mirrored copies. The texture then mirrors too (lettering reads backwards on one side). Default off |
+| Hidden faces: Normal / Shrink / Stack | Faces nobody can see because they lie against another surface (the bottom of a letter on a dial, the underside of a glued-on part) get charts of their own. Shrink: 1% of the texture space. Stack: stacked onto a visible chart of the same outline (the letter's top), else shrunk. Default Normal. See `docs/hidden.md` |
 | Feature lines (0..1) | Pulls Ozone's seams onto valleys and ridges of the surface (where a belt meets the body, hems, rims, folds), found from its curvature. Default 0.5. See `docs/feature-lines.md` |
 | Texture edges (0..1) | Pulls Ozone's seams onto colour edges of the model's own texture (skin against cloth, paint against metal), where the colour change hides them. Needs a base colour texture (glTF/GLB, or OBJ with `map_Kd`) and the file's UVs. Default 0 (off); 0.5 works well. See `docs/texture-edges.md` |
 | Up: Y / Z | Which axis points up: for "facing down", and to stand Z-up files upright in the view |
-| Seam search: xatlas / xatlas fast / Ozone | Who places the seams. **Ozone** (default): ozone's own cutting, few seams in creases, round objects one seam or two mirrored halves (`docs/cutting.md`). xatlas: many small charts; "fast" is our quicker patch of it |
+| Cut by: xatlas / xatlas fast / Ozone | Who places the seams. **Ozone** (default): ozone's own cutting, few seams in creases, round objects one seam or two mirrored halves (`docs/cutting.md`). xatlas: many small charts; "fast" is our quicker patch of it |
 | Flatten: xatlas / LSCM / SLIM | Who flattens the charts: xatlas, ozone's own LSCM (keeps angles), or SLIM (keeps angles *and* areas, never flips; the best quality) |
 | Brush: Off / Cut (S) / Keep (P) / Erase (E) | Paint on the model. **Cut**: drag across the surface; the stroke snaps to the cheapest edge path (creases) and becomes a seam (magenta). **Keep**: paint an area where no seam may go (tinted blue). **Erase**: clear both. Brush on: left-drag paints, right-drag orbits, middle-drag pans, `[` `]` size, Ctrl+Z undo, Esc off. Ozone re-unwraps when you let go |
-| Checker / Texture / Stretch / Charts / Hidden / Lines (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched. Hidden: dark = occluded or facing down, where seams are cheap. Lines: green = valleys and ridges, cyan = colour edges of the texture |
+| Show: Checker / Texture / Stretch / Charts / Hidden / Lines (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched. Hidden: dark = occluded or facing down, where seams are cheap. Lines: green = valleys and ridges, cyan = colour edges of the texture |
 | Tiles | How often the checker or texture repeats |
-| Wireframe (W), Seams | Overlays |
+| Overlay: Wireframe (W), Seams | Lines over the views |
 | 3D view | Click: select the chart. Drag: orbit. Right-drag: pan. Wheel: zoom. F: reset |
 | UV view | Click: select the chart. Drag: pan. Wheel: zoom at the cursor |
 

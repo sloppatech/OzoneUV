@@ -189,7 +189,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			atlas_cache_destroy(cache)
 			cache.layout = layout
 			guide: []f32
-			if params.texture_edges > 0 {
+			if params.texture_edges > 0 || params.parts != .Off { // parts lay their borders on colour edges
 				arena: mem.Dynamic_Arena
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
@@ -216,7 +216,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
-				part, n_parts := find_parts(m, params.parts, lines)
+				part, n_parts := find_parts(m, params.parts, lines, guide)
 				defer delete(part)
 				if n_parts > 1 {
 					borders := part_borders(m, part)

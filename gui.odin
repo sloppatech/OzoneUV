@@ -14,6 +14,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:os"
 import "core:path/filepath"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -79,7 +80,10 @@ App :: struct {
 	face_tex:      []i32, // per triangle: index into part_tex, -1 = the model's texture
 	sel_face:      int,   // a face of the selected chart, -1 = none (a face, so it survives re-unwraps)
 	sel_outline:   [dynamic][2][2]f32, // the selected chart's border in UV space
+	sel_lines:     [dynamic][2][3]f32, // and on the model, display space
 	press_pos:     [2]f32, // where the last mouse button went down (click or drag?)
+	panel_scroll:  f32, // settings panel: how far it is scrolled (only when the window is too short)
+	panel_h:       f32, // and how tall its content was last frame
 	seam_lines:    [dynamic][2][3]f32, // display space
 	outline:       [dynamic][2][2]f32, // chart borders in UV space
 	yaw, pitch:    f32,
@@ -218,6 +222,7 @@ build_gpu :: proc(app: ^App) {
 	clear(&app.seam_lines)
 	clear(&app.outline)
 	clear(&app.sel_outline)
+	clear(&app.sel_lines)
 	if !app.has_mesh do return
 	m := &app.mesh
 	n := len(m.indices)
@@ -282,7 +287,11 @@ build_gpu :: proc(app: ^App) {
 		for t in 0 ..< nf do if r.face_chart[t] == sel do for k in 0 ..< 3 {
 			e := [2]u32{r.uv_index[3 * t + k], r.uv_index[3 * t + (k + 1) % 3]}
 			if e[0] > e[1] do e[0], e[1] = e[1], e[0]
-			if count[e] == 1 do append(&app.sel_outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
+			if count[e] == 1 {
+				append(&app.sel_outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
+				a, b := m.positions[m.indices[3 * t + k]], m.positions[m.indices[3 * t + (k + 1) % 3]]
+				append(&app.sel_lines, [2][3]f32{display_pos(app, a), display_pos(app, b)})
+			}
 		}
 	}
 }
@@ -319,8 +328,9 @@ build_corner :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, g3_, guv_: ^rl.
 		if len(app.marks.keep) == triangle_count(m^) && app.marks.keep[t] {
 			col = {u8(f32(col.r) * 0.55), u8(f32(col.g) * 0.75), u8(min(f32(col.b) * 0.8 + 70, 255)), 255}
 		}
-		// The selected chart is tinted warm.
-		if sel >= 0 && has_uv && r.face_chart[t] == sel {
+		// The selected chart is tinted warm, except where a texture is shown (the
+		// tint would change its colours; the outline marks it there).
+		if sel >= 0 && has_uv && r.face_chart[t] == sel && app.view != .Checker && app.view != .Texture {
 			col = {u8(f32(col.r) * 0.6 + 102), u8(f32(col.g) * 0.6 + 80), u8(f32(col.b) * 0.6 + 20), 255}
 		}
 		for k in 0 ..< 3 {
@@ -351,7 +361,11 @@ is_image_path :: proc(path: string) -> bool {
 }
 
 load_texture :: proc(app: ^App, path: string) {
-	tex := rl.LoadTexture(strings.clone_to_cstring(path, context.temp_allocator))
+	// Our own stb_image (texedges.odin): also progressive JPEGs, always RGBA.
+	img := image_from_file(path)
+	defer material_image_destroy(&img)
+	tex: rl.Texture2D
+	if img.w > 0 do tex = rl.LoadTextureFromImage(rl.Image{raw_data(img.rgba), c.int(img.w), c.int(img.h), 1, .UNCOMPRESSED_R8G8B8A8})
 	if tex.id == 0 {
 		set_status(app, "Could not load texture %s", filepath.base(path))
 		return
@@ -683,6 +697,12 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 			rl.DrawLine3D(a, b, SEAM)
 		}
 	}
+	// The selected chart's border (yellow).
+	for s in app.sel_lines {
+		a := s[0] + (eye - s[0]) * 0.005
+		b := s[1] + (eye - s[1]) * 0.005
+		rl.DrawLine3D(a, b, rl.Color{255, 220, 120, 255})
+	}
 	// Painted seams (magenta) and the brush cursor.
 	PAINTED :: rl.Color{255, 60, 200, 255}
 	for s in app.mark_lines {
@@ -762,6 +782,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	rl.InitWindow(1440, 900, "ozone - UV unwrapper")
 	defer rl.CloseWindow()
 	rl.SetTargetFPS(60)
+	rl.SetWindowMinSize(1100, 640)
 	rl.SetExitKey(.KEY_NULL)
 	theme_apply()
 	defer theme_unload()
@@ -796,6 +817,35 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			switch {
 			case phase == 0 && frame == 3:
 				if os.get_env("OZONE_UP", context.temp_allocator) == "z" { app.params.up = .Z; build_gpu(&app) }
+				// OZONE_WINDOW="w h": the window's size.
+				if ws := os.get_env("OZONE_WINDOW", context.temp_allocator); ws != "" {
+					v: [2]f32
+					for s, i in strings.fields(ws, context.temp_allocator) do if i < 2 { x, _ := strconv.parse_f32(s); v[i] = x }
+					rl.SetWindowSize(i32(v[0]), i32(v[1]))
+				}
+				// OZONE_TIPAT="x y": tooltips as if the mouse rested there.
+				if at := os.get_env("OZONE_TIPAT", context.temp_allocator); at != "" {
+					v: [2]f32
+					for s, i in strings.fields(at, context.temp_allocator) do if i < 2 { x, _ := strconv.parse_f32(s); v[i] = x }
+					tip_mouse_at = v
+				}
+				// OZONE_CAM="yaw pitch dist x y z": a close look (display space: unit size, y up).
+				if cam := os.get_env("OZONE_CAM", context.temp_allocator); cam != "" {
+					v: [6]f32
+					for s, i in strings.fields(cam, context.temp_allocator) do if i < 6 { x, _ := strconv.parse_f32(s); v[i] = x }
+					app.yaw, app.pitch, app.dist, app.target = v[0], v[1], v[2], {v[3], v[4], v[5]}
+				}
+				// OZONE_PARTSVIEW=main|all: only the parts, coloured on the model (no unwrap).
+				if pv := os.get_env("OZONE_PARTSVIEW", context.temp_allocator); pv != "" && app.has_original {
+					lines := feature_line_strength(app.mesh)
+					tex := texture_edge_strength(app.mesh)
+					part, _ := find_parts(app.mesh, pv == "all" ? .All : .Main, lines, tex)
+					delete(lines); delete(tex)
+					if part != nil { copy(app.original.face_chart, part); delete(part) }
+					delete(app.original.seams); app.original.seams = nil
+					app.view = .Charts; app.wire = os.get_env("OZONE_WIRE", context.temp_allocator) != ""; build_gpu(&app)
+					shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); quit = true
+				}
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "lines" { app.view = .Lines; app.show_seams = false; build_gpu(&app) }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "charts" { app.view = .Charts; build_gpu(&app) }
 				switch os.get_env("OZONE_PARTS", context.temp_allocator) { case "main": app.params.parts = .Main; case "all": app.params.parts = .All }
@@ -817,7 +867,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					paint_at(&app, 0, app.mesh.positions[bottom], bottom)
 					app.params.quality = 0
 				}
-				if app.has_mesh { start_job(&app); phase = 1 } else { quit = true }
+				if quit {} else if app.has_mesh { start_job(&app); phase = 1 } else { quit = true }
 			case phase == 1 && app.job == nil && app.has_result:
 				// OZONE_SELECT=<image>: drop that texture onto the first face's chart in the UV view.
 				if sel_tex := os.get_env("OZONE_SELECT", context.temp_allocator); sel_tex != "" {
@@ -898,8 +948,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if app.has_result && app.job == nil && changed && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
 
 		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-		bar: f32 = 12 + 5 * (ROW_H + 8) + 6
-		foot: f32 = 34
+		foot := FOOT_H
 		area3, area_uv := view_areas()
 
 		// Mouse in the views: orbit / pan / zoom.
@@ -978,10 +1027,25 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		rl.BeginDrawing()
 		rl.ClearBackground(BLACK)
 
-		// FILE
-		r := row_start(12, "FILE")
-		if row_button(&r, "Unwrap", app.has_mesh) do start_job(&app)
-		if row_button(&r, "Open...") {
+		// Settings panel (left): every option on screen, each with a tooltip.
+		// Scrolls only if the window is too short for it.
+		area_p := panel_area()
+		if app.panel_h > area_p.height {
+			if wheel != 0 && rl.CheckCollisionPointRec(mouse, area_p) do app.panel_scroll -= wheel * 60
+			app.panel_scroll = clamp(app.panel_scroll, 0, app.panel_h - area_p.height)
+		} else {
+			app.panel_scroll = 0
+		}
+		rl.BeginScissorMode(i32(area_p.x), i32(area_p.y), i32(area_p.width), i32(area_p.height))
+		if !rl.CheckCollisionPointRec(mouse, area_p) do rl.GuiLock() // parts scrolled out of sight
+		p := panel_begin(area_p.x, area_p.y - app.panel_scroll, area_p.width)
+		ozone := app.params.mode == .Ozone
+		tex := ozone && mesh_has_texture(app.mesh)
+
+		ui_why = "load a mesh first"
+		panel_section(&p, "FILE")
+		if panel_button(&p, "Unwrap", "Unwrap the model with the settings below (Space or Enter). Once there is a result, changing a setting unwraps again by itself.", app.has_mesh) do start_job(&app)
+		if panel_button(&p, "Open...", "Open a mesh (.obj, .gltf, .glb, .fbx, .dae) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window.") {
 			if paths, ok := open_files_dialog(); ok {
 				if app.job != nil {
 					for p in app.pending_drop do delete(p)
@@ -994,137 +1058,211 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				}
 			}
 		}
-		if row_button(&r, "Save", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
-		if row_button(&r, "Save as...", app.has_result) {
+		if panel_button(&p, "Save", "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats ozone can't write), and the UV layout as <name>_uv_layout.png (Ctrl+S).", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
+		if panel_button(&p, "Save as...", "Choose where to save the mesh with its new UVs; the layout PNG goes next to it.", app.has_result) {
 			if path, ok := save_file_dialog(default_out_path(app.mesh_path)); ok {
 				save_output(&app, path)
 				delete(path)
 			}
 		}
-		if app.has_mesh {
-			row_space(&r, 24)
-			row_label(&r, filepath.base(app.mesh_path), ACCENT_MID)
-		}
 
-		// UNWRAP
-		r = row_start(12 + (ROW_H + 8), "UNWRAP")
-		row_label(&r, "Size", ACCENT)
+		panel_section(&p, "UNWRAP")
+		panel_field(&p, "Size", "The texture size the charts are packed for. Padding and the packing grid are in texels of this size.")
 		{
 			sel: i32 = 2
 			for v, i in RESOLUTIONS do if v == app.params.resolution do sel = i32(i)
-			row_choice(&r, RESOLUTION_NAMES, &sel)
+			panel_choice(&p, RESOLUTION_NAMES, &sel)
 			app.params.resolution = RESOLUTIONS[sel]
 		}
-		row_space(&r, 10)
+		panel_field(&p, "Padding", "Empty texels between charts, so filtering and smaller mip levels don't bleed one chart into the next. About 4 px suits 2K; more for textures that are viewed from far away.")
 		{
 			pad := f32(app.params.padding)
-			row_slider(&r, "Padding", fmt.tprintf("%d px", app.params.padding), &pad, 0, 16, 110)
+			panel_slider(&p, &pad, 0, 16, fmt.tprintf("%d px", app.params.padding), "Empty texels between charts.")
 			app.params.padding = int(math.round(pad))
 		}
-		row_slider(&r, "Fewer seams", "", &app.params.quality, 0, 1, 160)
-		r.x -= text_width("0.00") + GAP + 8 // the slider's own value slot is unused
-		row_label(&r, "Less stretch", ACCENT)
+		panel_field(&p, "Seams/stretch", "Left: fewer, longer seams, charts may stretch more. Right: less stretch, more and smaller charts.")
+		panel_slider(&p, &app.params.quality, 0, 1, fmt.tprintf("%.2f", app.params.quality), "0 = fewest seams, 1 = least stretch.")
 		app.params.quality = math.round(app.params.quality * 20) / 20
-		row_space(&r, 10)
-		row_check(&r, "Rotate", &app.params.rotate)
-		row_check(&r, "Upright", &app.params.upright, app.params.rotate)
-		row_label(&r, "Cuts", app.params.mode == .Ozone ? ACCENT : ACCENT_DIM)
+		panel_field(&p, "Charts", "How the packer may place charts.")
+		panel_check(&p, "Rotate", &app.params.rotate, "Let the packer turn charts (any angle that packs tighter). Off: every chart keeps the direction it was flattened in.")
+		ui_why = "needs Rotate"
+		panel_check(&p, "Upright", &app.params.upright, "Turn charts so the model's up points up in the UV map: for bricks, wood grain, text. Charts lying flat (tops, bottoms) still turn freely.", app.params.rotate)
+		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		panel_field(&p, "Pack cuts", "Cut charts that hold the packing back (Box Cutter, Limper et al. 2018): long or L-shaped charts are split where it packs tighter. Ozone seams only.", ozone)
 		{
 			pc := i32(app.params.pack_cuts)
-			row_choice(&r, PACK_CUT_NAMES, &pc, app.params.mode == .Ozone)
+			panel_choice(&p, PACK_CUT_NAMES, &pc, {
+				"No extra cuts.",
+				"Cuts that pack tighter, adding at most 30% seam length (default).",
+				"More cuts, adding at most 50% seam length.",
+			}, ozone)
 			app.params.pack_cuts = Pack_Cuts(pc)
 		}
 
-		// SEAMS: who places them, and how hard they are pushed out of sight.
-		r = row_start(12 + 2 * (ROW_H + 8), "SEAMS")
+		panel_section(&p, "SEAMS")
+		panel_field(&p, "Cut by", "Who decides where the seams go.")
 		{
 			mode := i32(app.params.mode)
-			row_choice(&r, SEAM_MODE_NAMES, &mode)
+			panel_choice(&p, SEAM_MODE_NAMES, &mode, {
+				"xatlas as published: grows charts face by face. For comparison.",
+				"xatlas, grown incrementally: faster, nearly the same charts.",
+				"Ozone's own cutter: few seams, placed in creases and hidden places, round objects one seam or two halves; flattened with SLIM. Needed for most options below.",
+			})
 			app.params.mode = Seam_Mode(mode)
 		}
-		row_space(&r, 10)
-		ozone := app.params.mode == .Ozone
-		row_slider(&r, "Hide seams", fmt.tprintf("%.2f", app.params.hide), &app.params.hide, 0, 1, 110, ozone)
+		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		panel_field(&p, "Hide seams", "How hard seams are pulled into places that are rarely seen: occluded, facing down, in creases. 0 = ignore visibility.", ozone)
+		panel_slider(&p, &app.params.hide, 0, 1, fmt.tprintf("%.2f", app.params.hide), "0 = ignore where seams are seen, 1 = hide them as much as possible.", ozone)
 		app.params.hide = math.round(app.params.hide * 20) / 20
-		tex := ozone && mesh_has_texture(app.mesh)
-		row_label(&r, "Up", ACCENT)
+		panel_field(&p, "Up", "Which axis points up in the file: Y (glTF, most tools) or Z (Blender, 3ds Max exports). Hiding seams underneath and Upright use it.")
 		{
 			u := i32(app.params.up)
-			if row_choice(&r, UP_NAMES, &u) {
+			if panel_choice(&p, UP_NAMES, &u, {"Y is up (glTF, Maya, most game engines).", "Z is up (Blender, 3ds Max, CAD)."}) {
 				app.params.up = Up_Axis(u)
 				build_gpu(&app) // the view turns with it
 			}
 		}
-		row_space(&r, 10)
-		row_label(&r, "Flatten", ozone ? ACCENT_DIM : ACCENT)
+		ui_why = "Ozone seams always flatten with SLIM"
+		panel_field(&p, "Flatten", "How xatlas's charts are flattened. Ozone seams always use SLIM.", !ozone)
 		{
 			fl := i32(app.params.flatten)
-			// Ozone cutting always flattens with SLIM.
-			row_choice(&r, FLATTEN_NAMES, &fl, !ozone)
+			panel_choice(&p, FLATTEN_NAMES, &fl, {
+				"xatlas's own flattening.",
+				"Ozone's LSCM (conformal): angles kept, areas may vary.",
+				"LSCM followed by SLIM: the least stretch, a little slower.",
+			}, !ozone)
 			app.params.flatten = Flatten(fl)
 		}
 
-		// FOLLOW: lines on the model that seams are drawn to.
-		r = row_start(12 + 3 * (ROW_H + 8), "FOLLOW")
-		row_slider(&r, "Feature lines", fmt.tprintf("%.2f", app.params.feature_lines), &app.params.feature_lines, 0, 1, 110, ozone)
+		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		panel_section(&p, "FOLLOW")
+		panel_field(&p, "Feature lines", "Pull seams onto valleys and ridges of the surface (curvature feature lines), e.g. where a belt meets the body. Ozone seams.", ozone)
+		panel_slider(&p, &app.params.feature_lines, 0, 1, fmt.tprintf("%.2f", app.params.feature_lines), "0 = off, 1 = seams follow feature lines strongly.", ozone)
 		app.params.feature_lines = math.round(app.params.feature_lines * 20) / 20
-		row_slider(&r, "Texture edges", fmt.tprintf("%.2f", app.params.texture_edges), &app.params.texture_edges, 0, 1, 110, tex)
+		tex_tip := tex ? "Pull seams onto colour edges of the model's own texture (where one colour region meets another), sampled with the file's UVs." : "Pull seams onto colour edges of the model's own texture. Needs Ozone seams and a model with a base colour texture and its own UVs."
+		panel_field(&p, "Texture edges", tex_tip, tex)
+		panel_slider(&p, &app.params.texture_edges, 0, 1, fmt.tprintf("%.2f", app.params.texture_edges), tex_tip, tex)
 		app.params.texture_edges = math.round(app.params.texture_edges * 20) / 20
-		if ozone && !tex do row_label(&r, "(no texture with its own UVs)", ACCENT_DIM)
-		row_space(&r, 10)
-		row_label(&r, "Parts", ozone ? ACCENT : ACCENT_DIM)
+		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		panel_field(&p, "Parts", "Cut the model into the parts an artist textures on their own first (a belt, gloves, boots), found from the texture's colour regions, feature lines and materials. Each part gets charts of its own.", ozone)
 		{
 			pm := i32(app.params.parts)
-			row_choice(&r, PARTS_NAMES, &pm, ozone)
+			panel_choice(&p, PARTS_NAMES, &pm, {
+				"No parts: the cutter decides alone.",
+				"Main parts only (at least 1% of the surface): clothes, limbs, boots.",
+				"Every accessory, down to buttons and belt loops (repeated ones can stack).",
+			}, ozone)
 			app.params.parts = Parts_Mode(pm)
 		}
-		row_check(&r, "Stack copies", &app.params.stack, ozone)
-		row_check(&r, "Mirror halves", &app.params.mirror, ozone && app.params.stack)
-		row_check(&r, "Offset copies", &app.params.stack_offset, ozone && app.params.stack)
-		row_label(&r, "Hidden", ozone ? ACCENT : ACCENT_DIM)
+		panel_field(&p, "Stack", "Charts of the same shape share texture space: Copies, mirrored Halves, and whether copies are Offset by one UV unit.", ozone)
+		panel_check(&p, "Copies", &app.params.stack, "Identical pieces (buttons, rivets, copies) and charts of the same outline (a letter's top and bottom) are laid on top of each other, so they are textured once.", ozone)
+		ui_why = ozone ? "needs Copies" : "needs Ozone seams (SEAMS, Cut by)"
+		panel_check(&p, "Halves", &app.params.mirror, "Also split mirror-symmetric pieces at their plane, so both halves stack. Their texture is mirrored too: lettering reads backwards on one side.", ozone && app.params.stack)
+		panel_check(&p, "Offset", &app.params.stack_offset, "On: stacked copies are moved one UV unit to the right (U + 1); same texels when the texture repeats, and bakers see only one. Off: copies lie exactly on their original inside the square.", ozone && app.params.stack)
+		ui_why = "needs Ozone seams (SEAMS, Cut by)"
+		panel_field(&p, "Hidden faces", "Faces nobody can see because they lie against another surface (the bottom of a letter on a dial).", ozone)
 		{
 			hm := i32(app.params.hidden)
-			row_choice(&r, HIDDEN_NAMES, &hm, ozone)
+			panel_choice(&p, HIDDEN_NAMES, &hm, {
+				"Hidden faces are unwrapped like all others.",
+				"Hidden faces get charts of their own, packed at a tenth of their size (1% of the space).",
+				"Hidden faces stack onto a visible chart of the same outline; shrunk if there is none.",
+			}, ozone)
 			app.params.hidden = Hidden_Mode(hm)
 		}
-		row_space(&r, 10)
 
-		// VIEW
-		r = row_start(12 + 4 * (ROW_H + 8), "VIEW")
+		panel_section(&p, "VIEW")
+		panel_field(&p, "Show", "What the model and the UV square are coloured with (C: next).")
 		{
 			v := i32(app.view)
-			if row_choice(&r, VIEW_NAMES, &v) { app.view = View(v); build_gpu(&app) }
+			if panel_choice(&p, VIEW_NAMES, &v, {
+				"A checker in which every cell is different: stretched, flipped or turned charts are easy to spot.",
+				"A texture you dropped in (on the whole model, or on single charts).",
+				"Stretch per triangle: blue = squashed, white = even, red = stretched.",
+				"Every chart in its own colour.",
+				"How visible each place is: dark = occluded or facing down, where seams are cheap.",
+				"Green: valleys and ridges of the surface (feature lines). Cyan: colour edges of the model's texture.",
+			}) { app.view = View(v); build_gpu(&app) }
 		}
-		row_slider(&r, "Tiles", fmt.tprintf("%dx", int(app.tiles)), &app.tiles, 1, 8, 110, app.view == .Checker || app.view == .Texture)
+		ui_why = "only for the Checker and Texture views"
+		panel_field(&p, "Tiles", "How often the checker or texture repeats across the UV square.", app.view == .Checker || app.view == .Texture)
+		panel_slider(&p, &app.tiles, 1, 8, fmt.tprintf("%dx", int(app.tiles)), "How often the checker or texture repeats.", app.view == .Checker || app.view == .Texture)
 		app.tiles = math.round(app.tiles)
-		row_check(&r, "Wireframe", &app.wire)
-		row_check(&r, "Seams", &app.show_seams)
-		row_space(&r, 6)
-		row_label(&r, "Brush", ACCENT)
+		panel_field(&p, "Overlay", "Lines drawn over the views.")
+		panel_check(&p, "Wireframe", &app.wire, "Show the triangles (W).")
+		panel_check(&p, "Seams", &app.show_seams, "Show the seams on the model (orange).")
+		ui_why = "load a mesh first"
+		panel_field(&p, "Brush", "Paint on the model: seams where you want them, areas that must not be cut. The next unwrap follows them. Right-drag orbits while a brush is on.", app.has_mesh)
 		{
 			bm := i32(app.brush.mode)
-			row_choice(&r, BRUSH_NAMES, &bm, app.has_mesh)
+			panel_choice(&p, BRUSH_NAMES, &bm, {
+				"No brush: dragging orbits, clicking selects a chart (Esc).",
+				"Cut (S): drag across the surface to paint a seam; it follows the cheapest edges between the points.",
+				"Keep (P): paint areas that must not be cut (tinted blue).",
+				"Erase (E): remove painted seams and kept areas.",
+			}, app.has_mesh)
 			app.brush.mode = Brush_Mode(bm)
 		}
-		if app.view == .Texture && !app.has_user_tex do row_label(&r, "drop a texture (e.g. a tileit result)", ACCENT_DIM)
-		if app.view == .Stretch do row_label(&r, "blue = squashed  white = even  red = stretched", ACCENT_MID)
-		if app.view == .Hidden do row_label(&r, "dark = hidden (occluded or facing down): seams are cheap there", ACCENT_MID)
-		rl.DrawRectangleRec({12, bar - 8, sw - 24, 1}, ACCENT_DARK)
+
+		app.panel_h = panel_end(&p) - (area_p.y - app.panel_scroll)
+		ui_why = ""
+		rl.GuiUnlock()
+		rl.EndScissorMode()
+		if app.panel_h > area_p.height {
+			// Scroll bar.
+			frac := area_p.height / app.panel_h
+			bh := area_p.height * frac
+			by := area_p.y + (area_p.height - bh) * app.panel_scroll / max(app.panel_h - area_p.height, 1)
+			rl.DrawRectangleRec({area_p.x + area_p.width + 4, by, 3, bh}, ACCENT_MID)
+		}
 
 		// Views
 		draw_view_3d(&app, area3)
 		draw_view_uv(&app, area_uv)
 		rl.DrawRectangleLinesEx(area3, 1, ACCENT_DARK)
 		rl.DrawRectangleLinesEx(area_uv, 1, ACCENT_DARK)
-		draw_text("MODEL", area3.x + 10, area3.y + 8, 15, ACCENT_MID)
+		draw_text(app.has_mesh ? fmt.tprintf("MODEL   %s", filepath.base(app.mesh_path)) : "MODEL", area3.x + 10, area3.y + 8, 15, ACCENT_MID)
+		// What the colours mean, in the views that need it.
+		legend := ""
+		#partial switch app.view {
+		case .Stretch: legend = "blue = squashed   white = even   red = stretched"
+		case .Hidden: legend = "dark = hidden (occluded or facing down): seams are cheap there"
+		case .Lines: legend = "green = valleys and ridges   cyan = colour edges of the texture"
+		case .Texture: if !app.has_user_tex && len(app.part_tex) == 0 do legend = "drop a texture into the window (onto a chart: that chart only)"
+		}
+		if legend != "" && app.has_mesh do draw_text(legend, area3.x + 10, area3.y + 28, 15, ACCENT_DIM)
 		uv_title := app.has_result ? "UV" : app.has_original ? "UV  (the file's own)" : "UV"
 		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, 15, ACCENT_MID)
+		// The selected chart: what it carries, and its buttons, at the top of the UV view.
+		if sel := selected_chart(&app); sel >= 0 {
+			r, _ := displayed(&app)
+			faces := 0
+			own := ""
+			for ch, f in r.face_chart do if ch == sel {
+				faces += 1
+				if x := app.face_tex[f]; x >= 0 do own = app.part_tex[x].name
+			}
+			draw_text(fmt.tprintf("chart %d  (%d triangles)  %s", sel, faces, own != "" ? own : "the model's texture"), area_uv.x + 10, area_uv.y + 28, 15, ACCENT)
+			sp := panel_begin(area_uv.x + 10, area_uv.y + 48, area_uv.width - 20, 0)
+			sp.used = true
+			sp.x = sp.x0
+			if panel_button(&sp, "Remove texture", "Show the model's texture on this chart again (Del).", own != "") do clear_chart_texture(&app)
+			if panel_button(&sp, "Select none", "Clear the selection (Esc, or click empty space). A texture dropped anywhere but onto a chart then goes on the whole model.") {
+				app.sel_face = -1
+				build_gpu(&app)
+			}
+		}
 		if !app.has_mesh {
 			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
 		} else {
-			hint := brushing ? "drag: paint   right-drag: orbit   [ ]: size   Ctrl+Z: undo   Esc: brush off" : "click: select chart   drag: orbit   right-drag: pan   wheel: zoom   F: reset   S/P/E: brush"
+			hint := brushing ? "drag: paint   right-drag: orbit   [ ]: size   Ctrl+Z: undo   Esc: off" : "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset"
+			// Each hint stays inside its own view.
+			rl.BeginScissorMode(i32(area3.x), i32(area3.y), i32(area3.width), i32(area3.height))
 			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, 15, ACCENT_DIM)
-			draw_text("click: select chart   drag: pan   wheel: zoom   C: next view   W: wireframe", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, ACCENT_DIM)
+			rl.EndScissorMode()
+			rl.BeginScissorMode(i32(area_uv.x), i32(area_uv.y), i32(area_uv.width), i32(area_uv.height))
+			draw_text("click: select   drag: pan   wheel: zoom", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, ACCENT_DIM)
+			rl.EndScissorMode()
 		}
 		if app.job != nil {
 			rl.DrawRectangleRec(area_uv, {0, 0, 0, 190})
@@ -1140,6 +1278,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		rl.DrawRectangleRec({0, sh - foot, sw, foot}, PANEL)
 		rl.DrawRectangleRec({0, sh - foot, sw, 1}, ACCENT_DARK)
 		draw_text(app.status, 14, sh - foot + (foot - FONT_SIZE) / 2, FONT_SIZE, ACCENT)
+		ui_tooltip_draw()
 		if shot != nil {
 			rlgl.DrawRenderBatchActive()
 			rl.TakeScreenshot(shot)
@@ -1159,14 +1298,24 @@ pick_drop_target :: proc(app: ^App, pos: [2]f32) {
 	else if rl.CheckCollisionPointRec(pos, a3) do pick_chart_3d(app, a3, pos)
 }
 
-// Where the 3D view and the UV view are in the window.
+PANEL_W :: f32(410) // the settings panel on the left
+FOOT_H :: f32(34)  // the status bar
+
+// The settings panel.
+panel_area :: proc() -> rl.Rectangle {
+	sh := f32(rl.GetScreenHeight())
+	return {14, 10, PANEL_W, sh - FOOT_H - 18}
+}
+
+// Where the 3D view and the UV view are in the window, right of the panel.
 view_areas :: proc() -> (area3, area_uv: rl.Rectangle) {
 	sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-	bar: f32 = 12 + 5 * (ROW_H + 8) + 6
-	foot: f32 = 34
-	w3 := math.floor((sw - 36) * 0.55)
-	area3 = {12, bar, w3, sh - bar - foot - 8}
-	area_uv = {24 + w3, bar, sw - 36 - w3, sh - bar - foot - 8}
+	x := 14 + PANEL_W + 18
+	avail := sw - x - 12
+	w3 := math.floor((avail - 12) * 0.55)
+	h := sh - FOOT_H - 20
+	area3 = {x, 12, w3, h}
+	area_uv = {x + w3 + 12, 12, avail - w3 - 12, h}
 	return
 }
 

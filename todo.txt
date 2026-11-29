@@ -25,6 +25,7 @@ OPEN (from the research)
    edge-hopping shortest paths, so seams on organic models are cleaner and shorter
 3. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
    hard-surface charts get straight edges (Boundary First Flattening)
+4. In Laterne_UV_Test instead of making rectangles for the frame it would be better to make the frame parts independant
 
 FROM THE GAME UV RULES (docs/uv-rules.md)
 - hard edges in the file (split normals / smoothing groups) become seams, toggle together with
@@ -39,8 +40,9 @@ SMALLER FIXES
 - textures for FBX and Collada (texture edges read glTF/GLB and OBJ only)
 - the xatlas pipeline (comparison only) mirrors 5-37% of the UV area (OZONE_MIRROR=1)
 - part borders are jagged where a line runs through triangles (waifu026: the pants hem, the bra):
-  refine each border to the cheapest smooth path within a band, with feature lines and colour edges
-  as cost (the min-cut refinement the cutter uses for splits, Katz & Tal 2003)
+  DONE (2026-11-29): band min-cut refinement (Katz & Tal 2003), colour edges and feature lines as cost.
+  open: edges themselves are jagged where large triangles meet the outline (waifu026 thigh): a crisp
+  line needs vertices added along the outline (split the triangles it crosses) - changes the mesh, ask
 - performance: profile first (OZONE_TRACE on waifu026); then CPU: parallel factorisation of one big
   piece, incremental Box Cutter estimates, supernodal Cholesky; then GPU (D3D11/Vulkan compute) only
   for exact work: packing tests (integer bitmasks) and visibility rays (hit counts, quantised), so
