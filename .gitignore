@@ -7,3 +7,4 @@ out/
 *.obj.bak
 test_assets/
 *.pdf
+git release/

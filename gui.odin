@@ -225,7 +225,6 @@ build_gpu :: proc(app: ^App) {
 	clear(&app.sel_lines)
 	if !app.has_mesh do return
 	m := &app.mesh
-	n := len(m.indices)
 	r, has_uv := displayed(app)
 	if app.view == .Hidden && (app.vis == nil || app.vis_up != app.params.up) {
 		delete(app.vis)
