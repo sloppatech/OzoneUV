@@ -43,6 +43,10 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    LSCM followed by SLIM, on its own sparse solver
   --hide H         0..1: pull seams into occluded and downward-facing places
                    (default 0.6; Ozone seam search)
+  --hidden H       normal (default), shrink or stack: faces nobody can see
+                   (lying against another surface, like the bottom of a
+                   letter on a dial) get 1% of the space, or stack onto a
+                   visible chart of the same outline
   --mirror         also split symmetric pieces into mirrored halves that
                    stack (implies --stack; mirrors their texture too)
   --stack          identical pieces (buttons, rivets, mirrored parts) share
@@ -143,6 +147,15 @@ cli :: proc(args: []string) -> int {
 			h, _ := strconv.parse_f32(next(args, &i))
 			params.hide = clamp(h, 0, 1)
 		case "--stack":     params.stack = true
+		case "--hidden":
+			switch next(args, &i) {
+			case "normal": params.hidden = .Normal
+			case "shrink": params.hidden = .Shrink
+			case "stack":  params.hidden = .Stack
+			case:
+				fmt.eprintln("--hidden takes normal, shrink or stack")
+				return 2
+			}
 		case "--mirror":    params.stack, params.mirror = true, true
 		case "--parts":
 			switch next(args, &i) {
@@ -346,6 +359,7 @@ selftest :: proc() -> int {
 	parts_selftest(check, &failures)
 	stack_selftest(check, &failures)
 	mirror_selftest(check, &failures)
+	hidden_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

@@ -321,3 +321,25 @@ limit.
 4. **Off by default, and a separate checkbox** from Stack copies: mirrored
    halves mirror the texture, which is wrong for lettering (the Kompass) and
    right for characters.
+
+## Hidden faces, `hidden.odin` (2026-11-29)
+
+The user asked why the Kompass letters appear twice, and chose to have both
+options (Shrink and Stack).
+
+1. **Hidden = in contact,** not facing down:
+   - a straight ray along the normal from four points of the face hits a
+     surface facing back within 0.2% of the model size;
+   - or 90% of 16 hemisphere rays hit within 1%.
+2. **Coplanar contact:** the rays start just inside the face and skip it,
+   since a coplanar floor is otherwise missed. `bvh_raycast` got an
+   optional face to skip.
+3. **The gap was tuned on the Kompass:** 3% made the inner walls of narrow
+   letter strokes count as hidden; 0.2% found exactly the letters' bottoms.
+4. **Shrink to a tenth in each direction:** enough texels for any colour
+   that bleeds there, and practically no space. Shrunk charts count as
+   compressed in the stretch figures, by design.
+5. **Stack reuses the stacking code** with charts as units: hidden charts
+   may only be copies, visible charts only originals. Earlier stacking is
+   carried through the rebuild.
+6. **Default Normal.**

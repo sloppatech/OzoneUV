@@ -11,6 +11,8 @@ DONE
 - [done 2026-11-29] cutting is deterministic: same file, same settings -> byte-identical result
 - [done 2026-11-29] parts: charts per texturable part ("Parts: Off/Main/All", default Off; docs/parts.md)
 - [done 2026-11-29] stacking: identical pieces share UV space, copies at U + 1 ("Stack copies"; docs/stacking.md)
+- [done 2026-11-29] hidden faces (lying against another surface): "Hidden: Normal/Shrink/Stack" (docs/hidden.md);
+  the Kompass letters now appear once
 - [done 2026-11-29] seams on feature lines of the geometry ("Feature lines", default 0.5; docs/feature-lines.md)
   and a "Lines" view (green = valleys/ridges, cyan = colour edges)
 

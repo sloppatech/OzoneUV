@@ -969,3 +969,51 @@ mirror_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 	check(failures, err == "" && r.stacked > 0 && pos_inside && neg_moved,
 		"welded symmetric shape: %d chart(s) stacked, one half inside 0..1 %v, the other at U + 1 %v", r.stacked, pos_inside, neg_moved)
 }
+
+// Hidden faces: an asymmetric flat prism (like a letter) resting on a plate.
+// Its bottom lies on the plate and is found hidden; with "Stack" it is
+// stacked under the prism's top (copy at U + 1); the plate's top stays visible.
+hidden_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("hidden faces")
+	b: Builder
+	defer delete(b.index)
+	tri :: proc(b: ^Builder, p0, p1, p2: [3]f32) { for p in ([3][3]f32{p0, p1, p2}) do append(&b.mesh.indices, builder_add(b, p)) }
+	quad :: proc(b: ^Builder, p0, p1, p2, p3: [3]f32) { tri(b, p0, p1, p2); tri(b, p0, p2, p3) }
+	// Plate: a 4 x 4 grid at y = 0, facing up, plus its bottom at y = -0.2.
+	for i in 0 ..< 8 do for j in 0 ..< 8 {
+		x0, z0 := f32(i) - 4, f32(j) - 4
+		quad(&b, {x0, 0, z0}, {x0, 0, z0 + 1}, {x0 + 1, 0, z0 + 1}, {x0 + 1, 0, z0})
+		quad(&b, {x0, -0.2, z0}, {x0 + 1, -0.2, z0}, {x0 + 1, -0.2, z0 + 1}, {x0, -0.2, z0 + 1})
+	}
+	// Prism on the plate: an L-shaped outline, top at y = 0.3, bottom at y = 0.
+	outline := [6][2]f32{{-1, -1}, {1, -1}, {1, -0.5}, {-0.5, -0.5}, {-0.5, 1}, {-1, 1}}
+	centre := [2]f32{-0.6, -0.6}
+	for k in 0 ..< 6 {
+		a, c := outline[k], outline[(k + 1) % 6]
+		tri(&b, {centre.x, 0.3, centre.y}, {c.x, 0.3, c.y}, {a.x, 0.3, a.y}) // top (fan, facing up)
+		tri(&b, {centre.x, 0, centre.y}, {a.x, 0, a.y}, {c.x, 0, c.y})       // bottom (facing down)
+		quad(&b, {a.x, 0, a.y}, {a.x, 0.3, a.y}, {c.x, 0.3, c.y}, {c.x, 0, c.y}) // side
+	}
+	m := b.mesh
+	defer mesh_destroy(&m)
+	compute_smooth_normals(&m)
+	hidden := hidden_faces(m)
+	defer delete(hidden)
+	bottoms_hidden, others_hidden := 0, 0
+	plate_faces := 8 * 8 * 4
+	for t in 0 ..< triangle_count(m) {
+		if t < plate_faces {
+			if hidden[t] do others_hidden += 1
+			continue
+		}
+		k := (t - plate_faces) % 4 // per outline edge: top, bottom, side, side
+		if k == 1 && hidden[t] do bottoms_hidden += 1
+		if k != 1 && hidden[t] do others_hidden += 1
+	}
+	p := DEFAULT_UNWRAP
+	p.mode, p.resolution, p.pack_cuts, p.hidden = .Ozone, 512, .Off, .Stack
+	r, err := unwrap(m, p)
+	defer unwrap_result_destroy(&r)
+	check(failures, err == "" && bottoms_hidden == 6 && others_hidden == 0 && r.hidden >= 1 && r.stacked >= 1,
+		"prism on a plate: %d of 6 bottom faces hidden, %d other faces hidden (0), %d hidden chart(s) handled, %d stacked", bottoms_hidden, others_hidden, r.hidden, r.stacked)
+}

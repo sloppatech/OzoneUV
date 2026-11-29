@@ -128,7 +128,7 @@ largest_eigenvector4 :: proc(A: matrix[4, 4]f64) -> [4]f64 {
 // Finds the copies among the units. Returns per unit its match (master < 0:
 // not a copy).
 @(private = "file")
-find_copies :: proc(m: Mesh, unit: []i32, count: int, allow_touching := false) -> []Stack_Match {
+find_copies :: proc(m: Mesh, unit: []i32, count: int, allow_touching := false, role: []i8 = nil) -> []Stack_Match {
 	nf := triangle_count(m)
 	matches := make([]Stack_Match, count, context.temp_allocator)
 	for &s in matches do s.master = -1
@@ -186,14 +186,16 @@ find_copies :: proc(m: Mesh, unit: []i32, count: int, allow_touching := false) -
 	slice.sort_by(order, proc(a, b: i32) -> bool { return a < b })
 	for u in 0 ..< count {
 		if matches[u].master >= 0 || sigs[u].faces < 1 do continue
+		if role != nil && role[u] != 1 do continue // with roles: originals are the units marked 1, copies those marked -1
 		su := sigs[u]
-		for w in u + 1 ..< count {
+		for w in (role != nil ? 0 : u + 1) ..< count {
+			if role != nil && role[w] != -1 do continue
 			if matches[w].master >= 0 do continue
 			sw := sigs[w]
 			if sw.faces != su.faces || sw.verts != su.verts do continue
 			if !close(sw.area, su.area, 0.005) do continue
 			if !close(sw.moments[0], su.moments[0], 0.01) || !close(sw.moments[1], su.moments[1], 0.02) do continue
-			if !allow_touching && ([2]i32{i32(u), i32(w)} in touching) do continue // rule 13 (Mirror halves: the user's choice)
+			if !allow_touching && ([2]i32{i32(min(u, w)), i32(max(u, w))} in touching) do continue // rule 13 (Mirror halves: the user's choice)
 			// Corresponding corners in order (and reversed for mirror copies).
 			for reversed in ([2]bool{false, true}) {
 				a := make([][3]f64, 3 * su.faces, context.temp_allocator) // the copy, centred
@@ -248,6 +250,30 @@ stack_charts :: proc(m: Mesh, c: ^Uv_Charts, borders: []bool, mirror := false) -
 	unit, count := find_units(m, borders)
 	if count < 2 do return 0
 	matches := find_copies(m, unit, count, mirror)
+	return apply_stacking(m, c, unit, count, matches)
+}
+
+// Hidden charts (every face hidden, see hidden.odin) are stacked onto a
+// visible chart of the same outline, mirrored or not: the bottom of a letter
+// onto its top. Returns the number stacked.
+stack_hidden_charts :: proc(m: Mesh, c: ^Uv_Charts, hidden: []bool) -> int {
+	nf := triangle_count(m)
+	if nf == 0 || c.chart_count < 2 do return 0
+	unit := make([]i32, nf, context.temp_allocator)
+	copy(unit, c.face_chart)
+	role := make([]i8, c.chart_count, context.temp_allocator)
+	for &r in role do r = -1 // hidden until a visible face is seen
+	for f in 0 ..< nf do if ch := c.face_chart[f]; ch >= 0 && !hidden[f] do role[ch] = 1
+	// Charts that are already stacked copies take no part.
+	if c.stack_of != nil do for s, ch in c.stack_of do if s >= 0 do role[ch] = 0
+	matches := find_copies(m, unit, c.chart_count, true, role)
+	return apply_stacking(m, c, unit, c.chart_count, matches)
+}
+
+// Gives every unit that is a copy its original's charts (same UVs).
+@(private = "file")
+apply_stacking :: proc(m: Mesh, c: ^Uv_Charts, unit: []i32, count: int, matches: []Stack_Match) -> int {
+	nf := triangle_count(m)
 	n_copies := 0
 	for s in matches do if s.master >= 0 do n_copies += 1
 	if n_copies == 0 do return 0
@@ -288,6 +314,11 @@ stack_charts :: proc(m: Mesh, c: ^Uv_Charts, borders: []bool, mirror := false) -
 	stack := make([dynamic]i32, kept, context.temp_allocator)
 	mirror := make([dynamic]bool, kept, context.temp_allocator)
 	for &s in stack do s = -1
+	// Charts kept from an earlier stacking stay stacked.
+	if c.stack_of != nil do for ch in 0 ..< min(len(c.stack_of), len(new_id)) {
+		if new_id[ch] < 0 do continue
+		if s := c.stack_of[ch]; s >= 0 && int(s) < len(new_id) && new_id[s] >= 0 do stack[new_id[ch]] = new_id[s]
+	}
 	next := i32(kept)
 	for s, u in matches {
 		if s.master < 0 do continue

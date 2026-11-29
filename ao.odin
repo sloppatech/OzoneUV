@@ -228,7 +228,7 @@ seam_visibility :: proc(m: Mesh, up: [3]f32) -> []f32 {
 }
 
 // Closest hit along a ray: distance and triangle, ok = false if none.
-bvh_raycast :: proc(b: ^Bvh, origin, dir: [3]f32) -> (t: f32, face: int, ok: bool) {
+bvh_raycast :: proc(b: ^Bvh, origin, dir: [3]f32, skip := -1) -> (t: f32, face: int, ok: bool) {
 	inv := [3]f32{1 / dir.x, 1 / dir.y, 1 / dir.z}
 	best := max(f32)
 	face = -1
@@ -252,6 +252,7 @@ bvh_raycast :: proc(b: ^Bvh, origin, dir: [3]f32) -> (t: f32, face: int, ok: boo
 		}
 		for i in node.first ..< node.first + node.count {
 			tri := int(b.order[i])
+			if tri == skip do continue // e.g. the face the ray starts on
 			p0 := b.m.positions[b.m.indices[3 * tri]]
 			e1 := b.m.positions[b.m.indices[3 * tri + 1]] - p0
 			e2 := b.m.positions[b.m.indices[3 * tri + 2]] - p0

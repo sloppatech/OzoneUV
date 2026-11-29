@@ -409,6 +409,7 @@ poll_job :: proc(app: ^App) {
 	if app.result.kept_charts > 0 do again = fmt.tprintf("  (%d of %d charts kept their place)", app.result.kept_charts, app.result.chart_count)
 	if app.result.pack_cuts > 0 do again = fmt.tprintf("%s  (%d cuts to pack tighter)", again, app.result.pack_cuts)
 	if app.result.stacked > 0 do again = fmt.tprintf("%s  (%d charts stacked)", again, app.result.stacked)
+	if app.result.hidden > 0 do again = fmt.tprintf("%s  (%d hidden charts)", again, app.result.hidden)
 	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
 	if app.rerun || app.params != app.last_params || app.marks.version != app.last_marks do start_job(app)
 }
@@ -639,6 +640,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				switch os.get_env("OZONE_PARTS", context.temp_allocator) { case "main": app.params.parts = .Main; case "all": app.params.parts = .All }
 				if os.get_env("OZONE_STACK", context.temp_allocator) != "" do app.params.stack = true
 				if os.get_env("OZONE_STACK", context.temp_allocator) == "mirror" do app.params.mirror = true
+				switch os.get_env("OZONE_HIDDEN", context.temp_allocator) { case "shrink": app.params.hidden = .Shrink; case "stack": app.params.hidden = .Stack }
 				if os.get_env("OZONE_PAINT", context.temp_allocator) != "" && app.has_mesh {
 					// Paint a seam from the highest to the lowest vertex, as a stroke would.
 					top, bottom: i32
@@ -888,6 +890,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 		row_check(&r, "Stack copies", &app.params.stack, ozone)
 		row_check(&r, "Mirror halves", &app.params.mirror, ozone && app.params.stack)
+		row_label(&r, "Hidden", ozone ? ACCENT : ACCENT_DIM)
+		{
+			hm := i32(app.params.hidden)
+			row_choice(&r, HIDDEN_NAMES, &hm, ozone)
+			app.params.hidden = Hidden_Mode(hm)
+		}
 		row_space(&r, 10)
 
 		// VIEW
