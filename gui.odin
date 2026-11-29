@@ -966,8 +966,14 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			else if app.sel_face >= 0 { app.sel_face = -1; build_gpu(&app); set_status(&app, "No chart selected") }
 		}
 		if rl.IsKeyPressed(.DELETE) || rl.IsKeyPressed(.BACKSPACE) do clear_chart_texture(&app)
-		if rl.IsKeyPressed(.LEFT_BRACKET) do app.brush.radius = max(app.brush.radius * 0.8, 0.002)
-		if rl.IsKeyPressed(.RIGHT_BRACKET) do app.brush.radius = min(app.brush.radius * 1.25, 0.3)
+		// Brush size: the characters typed, not key positions, so it works on any keyboard
+		// layout (on a German one [ ] need AltGr; + and - are plain keys there, numpad too).
+		for ch := rl.GetCharPressed(); ch != 0; ch = rl.GetCharPressed() {
+			switch ch {
+			case '-', '[': app.brush.radius = max(app.brush.radius * 0.8, 0.002)
+			case '+', ']': app.brush.radius = min(app.brush.radius * 1.25, 0.3)
+			}
+		}
 		if ctrl && rl.IsKeyPressed(.Z) && brush_undo(&app.brush, &app.marks) { rebuild_mark_lines(&app); build_gpu(&app) }
 
 		// Re-run automatically once a control is released.
@@ -1065,7 +1071,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			pane_split = clamp((mouse.x - x - 6) / max(avail - 12, 1), 260 / max(avail - 12, 1), 1 - 260 / max(avail - 12, 1))
 		case .None:
 		}
-		if wheel != 0 && in3 do app.dist = clamp(app.dist * math.pow(f32(0.88), wheel), 0.05, 50)
+		if wheel != 0 && in3 && ctrl && app.brush.mode != .Off {
+			// Ctrl + wheel over the model: brush size.
+			app.brush.radius = clamp(app.brush.radius * math.pow(f32(1.15), wheel), 0.002, 0.3)
+		} else if wheel != 0 && in3 {
+			app.dist = clamp(app.dist * math.pow(f32(0.88), wheel), 0.05, 50)
+		}
 		if wheel != 0 && in_uv {
 			// Zoom about the point under the cursor.
 			before := screen_to_uv(&app, area_uv, mouse)
@@ -1317,7 +1328,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if !app.has_mesh {
 			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
 		} else {
-			hint := brushing ? "drag: paint   right-drag: orbit   [ ]: size   Ctrl+Z: undo   Esc: off" : "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset"
+			hint := brushing ? "drag: paint   right-drag: orbit   Ctrl+wheel or + -: size   Ctrl+Z: undo   Esc: off" : "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset"
 			// Each hint stays inside its own view.
 			rl.BeginScissorMode(i32(area3.x), i32(area3.y), i32(area3.width), i32(area3.height))
 			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, 15, ACCENT_DIM)
