@@ -88,6 +88,14 @@ The file has five sections:
 | CIE 1976 L\*a\*b\* colour space (ΔE\*ab). | Colour differences between faces as the eye sees them |
 | D. D. Hoffman, M. Singh. *Salience of Visual Parts.* Cognition 63, 1997. | What counts as a part: size relative to the whole and a body (a minimum width), not a stroke |
 
+### Stacking identical pieces (`stack.odin`)
+
+| Source | Used for |
+|---|---|
+| N. J. Mitra, L. Guibas, M. Pauly. *Partial and Approximate Symmetry Detection for 3D Geometry.* ACM Transactions on Graphics 25(3), 560–568, SIGGRAPH 2006. | The scheme: match signatures, align, verify |
+| B. K. P. Horn. *Closed-Form Solution of Absolute Orientation Using Unit Quaternions.* Journal of the Optical Society of America A 4(4), 1987. | The best rigid motion between corresponding vertices (and, with the copy reflected first, mirrored copies) |
+| C. G. J. Jacobi's eigenvalue method (1846), as in standard numerical texts. | Eigenvectors of the small symmetric matrices (Horn's 4×4, the 3×3 covariance) |
+
 ### Seam brush (`brush.odin`)
 
 | Source | Used for |

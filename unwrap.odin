@@ -38,6 +38,7 @@ Unwrap_Params :: struct {
 	texture_edges: f32,   // 0..1: pull seams onto colour edges of the model's own texture (texedges.odin)
 	feature_lines: f32,   // 0..1: pull seams onto valleys and ridges of the surface (featurelines.odin)
 	parts:      Parts_Mode, // cut the model into texturable parts first (parts.odin)
+	stack:      bool,       // identical pieces share their UV space (stack.odin)
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -86,6 +87,7 @@ Chart_Key :: struct {
 	texture_edges: f32,
 	feature_lines: f32,
 	parts:   Parts_Mode,
+	stack:   bool,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -127,6 +129,7 @@ Unwrap_Result :: struct {
 	kept_charts:  int,  // charts that kept their place from the last layout (stable repack)
 	pack_cuts:    int,  // cuts made to pack tighter (boxcut.odin)
 	parts:        int,  // parts found (parts.odin; 0 = not used)
+	stacked:      int,  // charts stacked onto an identical original (stack.odin)
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts
 	slim_tutte:      int, // charts where SLIM had to start from Tutte (LSCM had flips)
@@ -166,12 +169,12 @@ unwrap :: proc(m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: 
 
 unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, marks = marks != nil ? marks.version : 0}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).
 		old := cache.key
-		stable := cache.has_ozone && old.marks != key.marks && old.quality == key.quality && old.mode == key.mode && old.hide == key.hide && old.up == key.up && old.texture_edges == key.texture_edges && old.feature_lines == key.feature_lines && old.parts == key.parts
+		stable := cache.has_ozone && old.marks != key.marks && old.quality == key.quality && old.mode == key.mode && old.hide == key.hide && old.up == key.up && old.texture_edges == key.texture_edges && old.feature_lines == key.feature_lines && old.parts == key.parts && old.stack == key.stack
 		if !cache.has_ozone || cache.key != key {
 			layout := cache.layout
 			cache.layout = {}
@@ -220,6 +223,14 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				cache.parts = n_parts
 			}
 			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines)
+			// Stacking (stack.odin): identical pieces get their original's charts.
+			if params.stack {
+				arena: mem.Dynamic_Arena
+				mem.dynamic_arena_init(&arena)
+				defer mem.dynamic_arena_destroy(&arena)
+				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+				stack_charts(m, &cache.ozone, part_marks.cut)
+			}
 			cache.has_ozone, cache.key = true, key
 		} else {
 			r.repacked = true

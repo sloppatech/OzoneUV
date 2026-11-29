@@ -28,7 +28,7 @@ Status: **done**, **partly** or **planned** (with where it is planned).
 
 | # | Rule | OzoneUV status |
 |---|---|---|
-| 12 | Symmetric parts may share UV space (stacked or mirrored shells), which doubles their texel density. For baking, the mirrored copies are moved by a whole UV unit (for example U + 1), so only one copy is inside 0–1 when the bake runs. The texture still repeats onto them. | **Planned.** |
+| 12 | Symmetric parts may share UV space (stacked or mirrored shells), which doubles their texel density. For baking, the mirrored copies are moved by a whole UV unit (for example U + 1), so only one copy is inside 0–1 when the bake runs. The texture still repeats onto them. | **Done** ("Stack copies", `docs/stacking.md`): copies at U + 1. |
 | 13 | Shells that touch each other on the model (for example the two halves of a face across the centre line) shouldn't be stacked carelessly. Tangent-space normal maps can show a seam on the mirror line, especially where the centre line isn't flat. | **Planned:** stack only charts that don't touch, or put the mirror seam on the centre line and say so. |
 | 14 | Overlapping is fine for texture UVs, never for lightmap UVs (rule 15). | Planned with the lightmap set. |
 

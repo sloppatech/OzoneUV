@@ -408,6 +408,7 @@ poll_job :: proc(app: ^App) {
 	again := app.result.repacked ? "  (packed again, seams kept)" : ""
 	if app.result.kept_charts > 0 do again = fmt.tprintf("  (%d of %d charts kept their place)", app.result.kept_charts, app.result.chart_count)
 	if app.result.pack_cuts > 0 do again = fmt.tprintf("%s  (%d cuts to pack tighter)", again, app.result.pack_cuts)
+	if app.result.stacked > 0 do again = fmt.tprintf("%s  (%d charts stacked)", again, app.result.stacked)
 	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
 	if app.rerun || app.params != app.last_params || app.marks.version != app.last_marks do start_job(app)
 }
@@ -636,6 +637,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "lines" { app.view = .Lines; app.show_seams = false; build_gpu(&app) }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "charts" { app.view = .Charts; build_gpu(&app) }
 				switch os.get_env("OZONE_PARTS", context.temp_allocator) { case "main": app.params.parts = .Main; case "all": app.params.parts = .All }
+				if os.get_env("OZONE_STACK", context.temp_allocator) != "" do app.params.stack = true
 				if os.get_env("OZONE_PAINT", context.temp_allocator) != "" && app.has_mesh {
 					// Paint a seam from the highest to the lowest vertex, as a stroke would.
 					top, bottom: i32
@@ -883,8 +885,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			row_choice(&r, PARTS_NAMES, &pm, ozone)
 			app.params.parts = Parts_Mode(pm)
 		}
+		row_check(&r, "Stack copies", &app.params.stack, ozone)
 		row_space(&r, 10)
-		row_label(&r, "Lines view: green = lines, cyan = colours", ACCENT_MID)
 
 		// VIEW
 		r = row_start(12 + 4 * (ROW_H + 8), "VIEW")

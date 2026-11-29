@@ -19,11 +19,12 @@ Uv_Charts :: struct {
 	chart_count: int,
 	edge_cost:   []f32,  // per corner: seam cost of its edge (length x crease/visibility factor); nil = plain length
 	no_cut:      []bool, // per triangle: no new seam may touch it (round objects); may be nil
+	stack_of:    []i32,  // per chart: the chart it is a stacked copy of (-1: none); nil = no stacking (stack.odin)
 }
 
 uv_charts_destroy :: proc(c: ^Uv_Charts) {
 	delete(c.uvs); delete(c.src); delete(c.uv_index); delete(c.face_chart)
-	delete(c.edge_cost); delete(c.no_cut)
+	delete(c.edge_cost); delete(c.no_cut); delete(c.stack_of)
 	c^ = {}
 }
 
@@ -35,6 +36,7 @@ uv_charts_clone :: proc(c: Uv_Charts) -> (o: Uv_Charts) {
 	o.chart_count = c.chart_count
 	if c.edge_cost != nil { o.edge_cost = make([]f32, len(c.edge_cost)); copy(o.edge_cost, c.edge_cost) }
 	if c.no_cut != nil { o.no_cut = make([]bool, len(c.no_cut)); copy(o.no_cut, c.no_cut) }
+	if c.stack_of != nil { o.stack_of = make([]i32, len(c.stack_of)); copy(o.stack_of, c.stack_of) }
 	return
 }
 

@@ -51,6 +51,7 @@ or use **Open…**:
 | Cuts: Off / Few / More | Cut charts that hold the packing back (after Box Cutter, SIGGRAPH 2018): long bands and charts that leave big empty spaces. Every triangle keeps its UVs, so distortion stays the same. Seam cost grows by at most 30% (Few, the default) or 50% (More). Round objects get at most one cut, mirroring their seam |
 | Hide seams (0..1) | Pulls Ozone's seams into occluded and downward-facing places (ambient occlusion + facing). Default 0.6 |
 | Parts: Off / Main / All | Cut the model into the parts an artist textures on their own (a belt, a bra, boots, an arm gizmo) before anything else, from the colour regions of its texture, feature lines and materials; each part gets charts of its own. Main: the larger parts; All: every accessory down to buttons and belt loops. Default Off. See `docs/parts.md` |
+| Stack copies | Identical pieces (buttons, rivets, mirrored halves) share their UV space: the copies get the original's UVs exactly, moved by one whole unit (U + 1), so a repeating texture reads the same texels while bakers see one copy. Default off. See `docs/stacking.md` |
 | Feature lines (0..1) | Pulls Ozone's seams onto valleys and ridges of the surface (where a belt meets the body, hems, rims, folds), found from its curvature. Default 0.5. See `docs/feature-lines.md` |
 | Texture edges (0..1) | Pulls Ozone's seams onto colour edges of the model's own texture (skin against cloth, paint against metal), where the colour change hides them. Needs a base colour texture (glTF/GLB, or OBJ with `map_Kd`) and the file's UVs. Default 0 (off); 0.5 works well. See `docs/texture-edges.md` |
 | Up: Y / Z | Which axis points up: for "facing down", and to stand Z-up files upright in the view |
@@ -88,6 +89,7 @@ ozone IN OUT [options]        unwrap IN (.obj .gltf .glb .fbx .dae, or via a con
   --upright        turn charts so the model's up points up in the UV map
   --pack-cuts C    off | few (default) | more: cut charts to pack tighter
   --parts P        off (default) | main | all: charts per texturable part
+  --stack          identical pieces share UV space (copies at U + 1)
   --feature-lines F  0..1: seams onto valleys and ridges (default 0.5)
   --texture-edges T  0..1: seams onto colour edges of the model's texture
   --pack P         ozone (default) | xatlas

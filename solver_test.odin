@@ -863,3 +863,60 @@ parts_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args:
 	}
 	check(failures, count == 3 && at_band, "tube with a band: %d parts (3), borders only at the band's edges %v", count, at_band)
 }
+
+// Stacking: two copies of a shape, one rotated and mirrored with its vertices
+// in another order. The copy takes the original's UVs exactly, moved by U + 1;
+// an unrelated shape is left alone.
+stack_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("stacking (identical pieces share UV space)")
+	// A lumpy, asymmetric shape (distinct principal axes): a deformed sphere.
+	base := make_test_sphere(6)
+	defer mesh_destroy(&base)
+	b: Builder
+	defer delete(b.index)
+	shape :: proc(p: [3]f32) -> [3]f32 { return {p.x * 1.6, p.y * 0.9 + 0.2 * p.x * p.x, p.z * 0.6} }
+	n := triangle_count(base)
+	// The original.
+	for c in 0 ..< len(base.indices) do append(&b.mesh.indices, builder_add(&b, shape(base.positions[base.indices[c]]) + {-5, 0, 0}))
+	// The copy: mirrored (x -> -x), turned 90° about y, moved; faces in
+	// reverse order, corners rotated (another vertex order).
+	for t := n - 1; t >= 0; t -= 1 {
+		for k in ([3]int{0, 2, 1}) { // mirrored: reversed winding
+			p := shape(base.positions[base.indices[3 * t + (k + 1) % 3]])
+			p.x = -p.x
+			p = {p.z, p.y, -p.x}
+			append(&b.mesh.indices, builder_add(&b, p + {5, 1, 0}))
+		}
+	}
+	// Something else: a cube.
+	cube := make_test_cube(3)
+	defer mesh_destroy(&cube)
+	for c in 0 ..< len(cube.indices) do append(&b.mesh.indices, builder_add(&b, cube.positions[cube.indices[c]] + {0, 0, 6}))
+	m := b.mesh
+	defer mesh_destroy(&m)
+	compute_smooth_normals(&m)
+
+	p := DEFAULT_UNWRAP
+	p.mode, p.resolution, p.stack, p.pack_cuts = .Ozone, 512, true, .Off
+	r, err := unwrap(m, p)
+	defer unwrap_result_destroy(&r)
+	// Every face of the copy: its UVs equal the original's (+1 in u), as sets
+	// per face (the corners correspond by position).
+	same := true
+	moved := true
+	for t in 0 ..< n {
+		tc := 2 * n - 1 - t // the copy's face for original face t
+		uo := [3][2]f32{r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]}
+		uc := [3][2]f32{r.uvs[r.uv_index[3 * tc]], r.uvs[r.uv_index[3 * tc + 1]], r.uvs[r.uv_index[3 * tc + 2]]}
+		for q in uc {
+			if q.x < 1 do moved = false
+			hit := false
+			for o in uo do if abs(o.x + 1 - q.x) < 1e-5 && abs(o.y - q.y) < 1e-5 do hit = true
+			if !hit do same = false
+		}
+	}
+	cube_inside := true
+	for c in 2 * 3 * n ..< len(m.indices) { q := r.uvs[r.uv_index[c]]; if q.x < 0 || q.x > 1 || q.y < 0 || q.y > 1 do cube_inside = false }
+	check(failures, err == "" && r.stacked > 0 && same && moved && cube_inside,
+		"mirrored, turned copy: %d chart(s) stacked, same UVs %v, moved by U + 1 %v, other shape untouched %v", r.stacked, same, moved, cube_inside)
+}

@@ -43,6 +43,8 @@ ozone IN OUT.obj [options]    unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    LSCM followed by SLIM, on its own sparse solver
   --hide H         0..1: pull seams into occluded and downward-facing places
                    (default 0.6; Ozone seam search)
+  --stack          identical pieces (buttons, rivets, mirrored parts) share
+                   their UV space; copies are moved by U + 1 for baking
   --parts P        off (default), main or all: cut the model into the parts
                    an artist textures on their own first (colour regions of
                    the texture, feature lines, materials); "all" down to
@@ -138,6 +140,7 @@ cli :: proc(args: []string) -> int {
 		case "--hide":
 			h, _ := strconv.parse_f32(next(args, &i))
 			params.hide = clamp(h, 0, 1)
+		case "--stack":     params.stack = true
 		case "--parts":
 			switch next(args, &i) {
 			case "off":  params.parts = .Off
@@ -338,6 +341,7 @@ selftest :: proc() -> int {
 	texture_edges_selftest(check, &failures)
 	feature_lines_selftest(check, &failures)
 	parts_selftest(check, &failures)
+	stack_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

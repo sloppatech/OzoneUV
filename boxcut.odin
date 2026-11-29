@@ -534,6 +534,14 @@ box_cut :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> (out: Uv_Charts
 	}
 	if trace do fmt.printfln("box cut: %d cut(s) in %.0f ms", cuts, time.duration_milliseconds(time.tick_since(t_start)))
 	seam_ratio = boundary_cost(m, w) / b0
+	if cuts > 0 && w.c.stack_of != nil && len(w.c.stack_of) < w.c.chart_count {
+		// Charts made by cuts are not stacked.
+		s := make([]i32, w.c.chart_count)
+		for &x in s do x = -1
+		copy(s, w.c.stack_of)
+		delete(w.c.stack_of)
+		w.c.stack_of = s
+	}
 	if cuts > 0 {
 		out = w.c
 		w.c = {} // handed over

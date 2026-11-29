@@ -278,3 +278,28 @@ buttons) separate, so stacking can use them later.
    through faces painted Keep). The cutter then works inside each part.
 7. **Off by default** (the user's decision). GUI: "Parts: Off / Main / All"
    in the FOLLOW row. CLI: `--parts off|main|all`.
+
+## Stacking, `stack.odin` (2026-11-29)
+
+The user decided: add stacking; small repeated pieces separate (Parts
+"All"), so they can stack.
+
+1. **Copies at U + 1, always:**
+   - a repeating lookup reads the same texels, and bakers and painters
+     (Substance) see only one copy, which avoids the known glitches with
+     overlapping islands (Polycount);
+   - this is rule 12 of `docs/uv-rules.md`;
+   - engines need wrap/repeat sampling, which is the default.
+2. **Matching:**
+   - exact copies are matched by vertex order first: copy-pasted, arrayed,
+     mirrored or instanced pieces keep it, and this is exact and fast;
+   - otherwise principal axes and nearest vertices, within 1% of the size;
+   - rotationally symmetric shapes in another order are not found
+     (ambiguous axes). Recorded as a limit.
+3. **Touching units are never stacked** (rule 13).
+4. **Stacked charts are excluded from Box Cutter,** so original and copies
+   stay equal.
+5. **"Packed" counts each stack once.**
+6. **Off by default.**
+7. **The GUI's FOLLOW row** lost its "Lines view" hint to make room; the
+   README explains the view.

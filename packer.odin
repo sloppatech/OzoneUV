@@ -463,6 +463,7 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 	rng := seed
 	for ci, rank in order {
 		if done[ci] do continue
+		if is_stacked(c, ci) do continue // stacked copies take their original's place (below)
 		info := infos[ci]
 		best: Shape
 		bx, by, best_crit: i32
@@ -503,6 +504,11 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 		out.placed[ci] = {angle = best.angle, x = bx, y = by}
 		out.shapes_lo[ci] = best.lo
 		mem.dynamic_arena_reset(&arena)
+	}
+	// Stacked copies: exactly their original's place.
+	if c.stack_of != nil do for ci in 0 ..< min(len(infos), len(c.stack_of)) do if s := c.stack_of[ci]; s >= 0 {
+		out.placed[ci] = out.placed[s]
+		out.shapes_lo[ci] = out.shapes_lo[s]
 	}
 	return true
 }
@@ -646,6 +652,9 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 			if !finite(u) || !finite(w) { u, w = 0, 0 }
 			q := [2]f64{(u * co - w * si) * best_scale, (u * si + w * co) * best_scale} - lo
 			r.uvs[v] = {f32((f64(p.x) + q.x) / f64(res)), f32((f64(p.y) + q.y) / f64(res))}
+			// Stacked copies one whole unit to the right: the same texels with a
+			// repeating lookup, but outside the 0..1 square bakers and painters read.
+			if is_stacked(c, ch) do r.uvs[v].x += 1
 		}
 	}
 	r.uv_index = make([]u32, len(c.uv_index))
@@ -656,6 +665,17 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 	r.kept_charts = best.kept
 	measure(m, r)
 	r.utilization = r.uv_area
+	if c.stack_of != nil {
+		// Stacked copies share their original's texels: count each stack once.
+		dup: f32
+		for t in 0 ..< nf do if ch := c.face_chart[t]; ch >= 0 && is_stacked(c, int(ch)) {
+			q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+			dup += abs(linalg.cross(q1 - q0, q2 - q0)) / 2
+		}
+		r.utilization = r.uv_area - dup
+		r.stacked = 0
+		for s in c.stack_of do if s >= 0 do r.stacked += 1
+	}
 
 	if layout != nil {
 		clear(&layout.placed)
@@ -952,4 +972,9 @@ pack_estimate_layout :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, want_
 		}
 	}
 	return
+}
+
+// Whether a chart is a stacked copy (charts made by later cuts never are).
+is_stacked :: #force_inline proc(c: Uv_Charts, ch: int) -> bool {
+	return c.stack_of != nil && ch < len(c.stack_of) && c.stack_of[ch] >= 0
 }
