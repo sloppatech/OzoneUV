@@ -36,7 +36,11 @@ or use **Open…**:
   format you add a converter for in `converters.ini`. If it already has UVs,
   they are shown and measured, so you can compare them with a fresh unwrap.
 - **A texture** (`.png`, `.jpg`, …), for example a tileit result: it is shown
-  on the model and in the UV square.
+  on the model and in the UV square. With a chart selected (click it in either
+  view; it turns warm, with a yellow border in the UV view), the texture goes
+  on that chart only. Del removes a chart's own texture, Esc or a click on empty
+  space selects none. Chart textures stay on the same triangles after another
+  unwrap, and are a preview only: saving writes the UVs, not the textures.
 
 | Control | What it does |
 |---|---|
@@ -63,8 +67,8 @@ or use **Open…**:
 | Checker / Texture / Stretch / Charts / Hidden / Lines (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched. Hidden: dark = occluded or facing down, where seams are cheap. Lines: green = valleys and ridges, cyan = colour edges of the texture |
 | Tiles | How often the checker or texture repeats |
 | Wireframe (W), Seams | Overlays |
-| 3D view | Drag: orbit. Right-drag: pan. Wheel: zoom. F: reset |
-| UV view | Drag: pan. Wheel: zoom at the cursor |
+| 3D view | Click: select the chart. Drag: orbit. Right-drag: pan. Wheel: zoom. F: reset |
+| UV view | Click: select the chart. Drag: pan. Wheel: zoom at the cursor |
 
 Changing a setting re-runs the unwrap when you let go of the control. After a
 brush stroke, the charts that didn't change keep their place in the square,

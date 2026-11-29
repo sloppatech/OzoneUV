@@ -73,9 +73,13 @@ App :: struct {
 	loc_tiles:     c.int,
 	loc_flat:      c.int,
 	material:      rl.Material,
-	gpu_3d:        rl.Mesh, // corners of the model, normalised
-	gpu_uv:        rl.Mesh, // the same corners at their UVs
+	gpu:           [dynamic]Gpu_Part, // one per texture in use
 	gpu_ready:     bool,
+	part_tex:      [dynamic]Part_Texture, // textures put on single charts
+	face_tex:      []i32, // per triangle: index into part_tex, -1 = the model's texture
+	sel_face:      int,   // a face of the selected chart, -1 = none (a face, so it survives re-unwraps)
+	sel_outline:   [dynamic][2][2]f32, // the selected chart's border in UV space
+	press_pos:     [2]f32, // where the last mouse button went down (click or drag?)
 	seam_lines:    [dynamic][2][3]f32, // display space
 	outline:       [dynamic][2][2]f32, // chart borders in UV space
 	yaw, pitch:    f32,
@@ -92,6 +96,25 @@ App :: struct {
 	hover_point:   [3]f32,
 	hover_normal:  [3]f32,
 	status:        string,
+}
+
+// The triangles that show one texture: the corners of the model, normalised,
+// and the same corners at their UVs.
+Gpu_Part :: struct {
+	g3, guv: rl.Mesh,
+	tex:     i32, // index into part_tex, -1 = the model's texture
+}
+
+Part_Texture :: struct {
+	tex:  rl.Texture2D,
+	name: string,
+}
+
+// The chart the selected face belongs to in the shown UVs, -1 = none.
+selected_chart :: proc(app: ^App) -> i32 {
+	r, ok := displayed(app)
+	if !ok || app.sel_face < 0 || app.sel_face >= len(r.face_chart) do return -1
+	return r.face_chart[app.sel_face]
 }
 
 set_status :: proc(app: ^App, format: string, args: ..any) {
@@ -188,12 +211,13 @@ display_dir :: proc(app: ^App, d: [3]f32) -> [3]f32 {
 // Rebuilds what the views draw from the mesh, the shown UVs and the view.
 build_gpu :: proc(app: ^App) {
 	if app.gpu_ready {
-		rl.UnloadMesh(app.gpu_3d)
-		rl.UnloadMesh(app.gpu_uv)
+		for &g in app.gpu { rl.UnloadMesh(g.g3); rl.UnloadMesh(g.guv) }
+		clear(&app.gpu)
 		app.gpu_ready = false
 	}
 	clear(&app.seam_lines)
 	clear(&app.outline)
+	clear(&app.sel_outline)
 	if !app.has_mesh do return
 	m := &app.mesh
 	n := len(m.indices)
@@ -216,8 +240,59 @@ build_gpu :: proc(app: ^App) {
 			normals = rl_array(f32, 3 * n), colors = rl_array(u8, 4 * n),
 		}
 	}
-	g3, guv := make_mesh(n), make_mesh(n)
-	for ci in 0 ..< n {
+	// One pair of meshes per texture in use: the model's, then each chart texture.
+	nf := triangle_count(m^)
+	if len(app.face_tex) != nf {
+		delete(app.face_tex)
+		app.face_tex = make([]i32, nf)
+		for &x in app.face_tex do x = -1
+	}
+	sel := selected_chart(app)
+	for tex in -1 ..< i32(len(app.part_tex)) {
+		count := 0
+		for x in app.face_tex do if x == tex do count += 1
+		if count == 0 do continue
+		g3, guv := make_mesh(3 * count), make_mesh(3 * count)
+		gi := 0
+		for t in 0 ..< nf do if app.face_tex[t] == tex {
+			for k in 0 ..< 3 { build_corner(app, r, has_uv, &g3, &guv, 3 * t + k, gi, sel); gi += 1 }
+		}
+		rl.UploadMesh(&g3, false)
+		rl.UploadMesh(&guv, false)
+		append(&app.gpu, Gpu_Part{g3, guv, tex})
+	}
+	app.gpu_ready = true
+
+	if !has_uv do return
+	for s in r.seams {
+		a := display_pos(app, m.positions[s[0]])
+		b := display_pos(app, m.positions[s[1]])
+		append(&app.seam_lines, [2][3]f32{a, b})
+	}
+	// Chart borders: atlas edges used by one triangle only.
+	count := make(map[[2]u32]int, context.temp_allocator)
+	for t in 0 ..< triangle_count(m^) do for k in 0 ..< 3 {
+		e := [2]u32{r.uv_index[3 * t + k], r.uv_index[3 * t + (k + 1) % 3]}
+		if e[0] > e[1] do e[0], e[1] = e[1], e[0]
+		count[e] += 1
+	}
+	for e, k in count do if k == 1 do append(&app.outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
+	// The selected chart's border, drawn brighter.
+	if sel >= 0 {
+		for t in 0 ..< nf do if r.face_chart[t] == sel do for k in 0 ..< 3 {
+			e := [2]u32{r.uv_index[3 * t + k], r.uv_index[3 * t + (k + 1) % 3]}
+			if e[0] > e[1] do e[0], e[1] = e[1], e[0]
+			if count[e] == 1 do append(&app.sel_outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
+		}
+	}
+}
+
+// Corner ci of the model into slot gi of a part's two meshes.
+@(private = "file")
+build_corner :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, g3_, guv_: ^rl.Mesh, ci, gi: int, sel: i32) {
+	m := &app.mesh
+	g3, guv := g3_, guv_
+	{
 		t := ci / 3
 		p := display_pos(app, m.positions[m.indices[ci]])
 		nrm := display_dir(app, m.normals[ci])
@@ -244,37 +319,22 @@ build_gpu :: proc(app: ^App) {
 		if len(app.marks.keep) == triangle_count(m^) && app.marks.keep[t] {
 			col = {u8(f32(col.r) * 0.55), u8(f32(col.g) * 0.75), u8(min(f32(col.b) * 0.8 + 70, 255)), 255}
 		}
+		// The selected chart is tinted warm.
+		if sel >= 0 && has_uv && r.face_chart[t] == sel {
+			col = {u8(f32(col.r) * 0.6 + 102), u8(f32(col.g) * 0.6 + 80), u8(f32(col.b) * 0.6 + 20), 255}
+		}
 		for k in 0 ..< 3 {
-			g3.vertices[3 * ci + k] = p[k]
-			g3.normals[3 * ci + k] = nrm[k]
+			g3.vertices[3 * gi + k] = p[k]
+			g3.normals[3 * gi + k] = nrm[k]
 		}
-		guv.vertices[3 * ci], guv.vertices[3 * ci + 1], guv.vertices[3 * ci + 2] = uv.x, uv.y, 0
-		guv.normals[3 * ci], guv.normals[3 * ci + 1], guv.normals[3 * ci + 2] = 0, 0, 1
+		guv.vertices[3 * gi], guv.vertices[3 * gi + 1], guv.vertices[3 * gi + 2] = uv.x, uv.y, 0
+		guv.normals[3 * gi], guv.normals[3 * gi + 1], guv.normals[3 * gi + 2] = 0, 0, 1
 		// Texture rows run top to bottom; v runs bottom to top.
-		for g in ([]^rl.Mesh{&g3, &guv}) {
-			g.texcoords[2 * ci], g.texcoords[2 * ci + 1] = uv.x, 1 - uv.y
-			for k in 0 ..< 4 do g.colors[4 * ci + k] = col[k]
+		for g in ([]^rl.Mesh{g3, guv}) {
+			g.texcoords[2 * gi], g.texcoords[2 * gi + 1] = uv.x, 1 - uv.y
+			for k in 0 ..< 4 do g.colors[4 * gi + k] = col[k]
 		}
 	}
-	rl.UploadMesh(&g3, false)
-	rl.UploadMesh(&guv, false)
-	app.gpu_3d, app.gpu_uv = g3, guv
-	app.gpu_ready = true
-
-	if !has_uv do return
-	for s in r.seams {
-		a := display_pos(app, m.positions[s[0]])
-		b := display_pos(app, m.positions[s[1]])
-		append(&app.seam_lines, [2][3]f32{a, b})
-	}
-	// Chart borders: atlas edges used by one triangle only.
-	count := make(map[[2]u32]int, context.temp_allocator)
-	for t in 0 ..< triangle_count(m^) do for k in 0 ..< 3 {
-		e := [2]u32{r.uv_index[3 * t + k], r.uv_index[3 * t + (k + 1) % 3]}
-		if e[0] > e[1] do e[0], e[1] = e[1], e[0]
-		count[e] += 1
-	}
-	for e, k in count do if k == 1 do append(&app.outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
 }
 
 // ---------------------------------------------------------------------------
@@ -296,10 +356,24 @@ load_texture :: proc(app: ^App, path: string) {
 		set_status(app, "Could not load texture %s", filepath.base(path))
 		return
 	}
-	if app.has_user_tex do rl.UnloadTexture(app.user_tex)
 	rl.GenTextureMipmaps(&tex)
 	rl.SetTextureFilter(tex, .TRILINEAR)
 	rl.SetTextureWrap(tex, .REPEAT)
+	// A chart is selected: the texture goes on that chart only.
+	if sel := selected_chart(app); sel >= 0 && len(app.face_tex) == triangle_count(app.mesh) {
+		r, _ := displayed(app)
+		append(&app.part_tex, Part_Texture{tex, strings.clone(filepath.base(path))})
+		idx := i32(len(app.part_tex) - 1)
+		faces := 0
+		for ch, f in r.face_chart do if ch == sel { app.face_tex[f] = idx; faces += 1 }
+		free_unused_part_textures(app)
+		app.view = .Texture
+		build_gpu(app)
+		set_status(app, "Texture %s (%dx%d) on the selected chart (%d triangles)  -  Del removes it, click outside the charts to select none",
+			filepath.base(path), tex.width, tex.height, faces)
+		return
+	}
+	if app.has_user_tex do rl.UnloadTexture(app.user_tex)
 	app.user_tex = tex
 	app.has_user_tex = true
 	delete(app.user_tex_name)
@@ -307,6 +381,84 @@ load_texture :: proc(app: ^App, path: string) {
 	app.view = .Texture
 	build_gpu(app)
 	set_status(app, "Texture %s (%dx%d) on the model  -  Tiles sets how often it repeats", app.user_tex_name, tex.width, tex.height)
+}
+
+// Unloads chart textures no face uses any more, and renumbers the rest.
+free_unused_part_textures :: proc(app: ^App) {
+	n := len(app.part_tex)
+	if n == 0 do return
+	used := make([]bool, n, context.temp_allocator)
+	for x in app.face_tex do if x >= 0 do used[x] = true
+	remap := make([]i32, n, context.temp_allocator)
+	kept := 0
+	for i in 0 ..< n {
+		if used[i] {
+			remap[i] = i32(kept)
+			app.part_tex[kept] = app.part_tex[i]
+			kept += 1
+		} else {
+			rl.UnloadTexture(app.part_tex[i].tex)
+			delete(app.part_tex[i].name)
+		}
+	}
+	resize(&app.part_tex, kept)
+	for &x in app.face_tex do if x >= 0 do x = remap[x]
+}
+
+// Removes the selected chart's own texture: it shows the model's again.
+clear_chart_texture :: proc(app: ^App) {
+	sel := selected_chart(app)
+	if sel < 0 || len(app.face_tex) != triangle_count(app.mesh) do return
+	r, _ := displayed(app)
+	any := false
+	for ch, f in r.face_chart do if ch == sel && app.face_tex[f] >= 0 { app.face_tex[f] = -1; any = true }
+	if !any do return
+	free_unused_part_textures(app)
+	build_gpu(app)
+	set_status(app, "The selected chart shows the model's texture again")
+}
+
+// Selects the chart under the mouse in the UV view, or none.
+pick_chart_uv :: proc(app: ^App, area: rl.Rectangle, mouse: [2]f32) {
+	r, ok := displayed(app)
+	app.sel_face = -1
+	if ok {
+		p := screen_to_uv(app, area, mouse)
+		for t in 0 ..< len(r.face_chart) {
+			a, b, c := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+			cross2 :: proc(o, x, y: [2]f32) -> f32 { return (x.x - o.x) * (y.y - o.y) - (x.y - o.y) * (y.x - o.x) }
+			d1, d2, d3 := cross2(a, b, p), cross2(b, c, p), cross2(c, a, p)
+			if (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0) { app.sel_face = t; break }
+		}
+	}
+	after_pick(app)
+}
+
+// Selects the chart of the face under the mouse in the 3D view, or none.
+pick_chart_3d :: proc(app: ^App, area: rl.Rectangle, mouse: [2]f32) {
+	app.sel_face = -1
+	if _, ok := displayed(app); ok && app.has_mesh {
+		brush_prepare(&app.brush, app.mesh)
+		origin, dir := view_ray(app, {area.x, area.y, area.width, area.height}, mouse)
+		if face, _, _, hit := brush_pick(&app.brush, app.mesh, origin, dir); hit do app.sel_face = face
+	}
+	after_pick(app)
+}
+
+@(private = "file")
+after_pick :: proc(app: ^App) {
+	build_gpu(app)
+	sel := selected_chart(app)
+	if sel < 0 { set_status(app, "No chart selected  -  a dropped texture goes on the whole model"); return }
+	r, _ := displayed(app)
+	faces := 0
+	own := ""
+	for ch, f in r.face_chart do if ch == sel {
+		faces += 1
+		if x := app.face_tex[f]; x >= 0 do own = app.part_tex[x].name
+	}
+	if own != "" do set_status(app, "Chart %d selected (%d triangles, texture %s)  -  drop a texture to replace it, Del removes it", sel, faces, own)
+	else do set_status(app, "Chart %d selected (%d triangles)  -  drop a texture to put it on this chart only", sel, faces)
 }
 
 load_mesh :: proc(app: ^App, path: string) {
@@ -327,6 +479,12 @@ load_mesh :: proc(app: ^App, path: string) {
 	app.marks = {cut = make([]bool, len(m.indices)), keep = make([]bool, triangle_count(m))}
 	app.last_marks = 0
 	clear(&app.mark_lines)
+	// Chart textures and the selection belong to the mesh too.
+	for &x in app.face_tex do x = -1
+	free_unused_part_textures(app)
+	delete(app.face_tex)
+	app.face_tex = nil
+	app.sel_face = -1
 	if app.has_result do unwrap_result_destroy(&app.result)
 	if app.has_original do unwrap_result_destroy(&app.original)
 	app.has_result = false
@@ -459,24 +617,26 @@ end_view :: proc() {
 }
 
 @(private = "file")
-current_texture :: proc(app: ^App) -> rl.Texture2D {
+current_texture :: proc(app: ^App, part: i32) -> rl.Texture2D {
 	switch app.view {
 	case .Checker: return app.checker
-	case .Texture: return app.has_user_tex ? app.user_tex : app.checker
+	case .Texture:
+		if part >= 0 && int(part) < len(app.part_tex) do return app.part_tex[part].tex
+		return app.has_user_tex ? app.user_tex : app.checker
 	case .Stretch, .Charts, .Hidden, .Lines: return white_texture()
 	}
 	return app.checker
 }
 
 @(private = "file")
-draw_mesh_with :: proc(app: ^App, mesh: rl.Mesh, light: [3]f32, flat: f32, wire: bool) {
+draw_mesh_with :: proc(app: ^App, mesh: rl.Mesh, part: i32, light: [3]f32, flat: f32, wire: bool) {
 	l := light
 	tiles := app.view == .Texture || app.view == .Checker ? app.tiles : 1
 	fl := flat
 	rl.SetShaderValue(app.shader, app.loc_light, &l, .VEC3)
 	rl.SetShaderValue(app.shader, app.loc_tiles, &tiles, .FLOAT)
 	rl.SetShaderValue(app.shader, app.loc_flat, &fl, .FLOAT)
-	app.material.maps[0].texture = current_texture(app)
+	app.material.maps[0].texture = current_texture(app, part)
 	app.material.maps[0].color = rl.WHITE
 	rl.DrawMesh(mesh, app.material, rl.Matrix(1))
 	if wire {
@@ -514,7 +674,7 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 	rlgl.EnableDepthTest()
 	rlgl.DisableBackfaceCulling() // open meshes are seen from both sides
 
-	draw_mesh_with(app, app.gpu_3d, linalg.normalize(eye - app.target), 0, app.wire)
+	for g in app.gpu do draw_mesh_with(app, g.g3, g.tex, linalg.normalize(eye - app.target), 0, app.wire)
 	if app.show_seams {
 		// Pulled slightly towards the eye so they win against the surface.
 		for s in app.seam_lines {
@@ -584,8 +744,9 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 	rlgl.DrawRenderBatchActive() // the square is batched; DrawMesh is not, so flush first
 	_, has_uv := displayed(app)
 	if has_uv {
-		draw_mesh_with(app, app.gpu_uv, {0, 0, 1}, 1, app.wire)
+		for g in app.gpu do draw_mesh_with(app, g.guv, g.tex, {0, 0, 1}, 1, app.wire)
 		for e in app.outline do rl.DrawLine3D({e[0].x, e[0].y, 0.5}, {e[1].x, e[1].y, 0.5}, SEAM)
+		for e in app.sel_outline do rl.DrawLine3D({e[0].x, e[0].y, 0.6}, {e[1].x, e[1].y, 0.6}, rl.Color{255, 220, 120, 255})
 	}
 	sq := [5][3]f32{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {0, 0, 1}}
 	for i in 0 ..< 4 do rl.DrawLine3D(sq[i], sq[i + 1], ACCENT_MID)
@@ -605,7 +766,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	theme_apply()
 	defer theme_unload()
 
-	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}}
+	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1}
 	frame_model(&app)
 	app.checker = make_checker()
 	app.shader = rl.LoadShaderFromMemory(VS, FS)
@@ -658,6 +819,11 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				}
 				if app.has_mesh { start_job(&app); phase = 1 } else { quit = true }
 			case phase == 1 && app.job == nil && app.has_result:
+				// OZONE_SELECT=<image>: select the chart of the first face and put that texture on it.
+				if sel_tex := os.get_env("OZONE_SELECT", context.temp_allocator); sel_tex != "" {
+					app.sel_face = 0
+					load_texture(&app, sel_tex)
+				}
 				shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); phase = 2
 			case phase == 2:
 				// A packing-only change: keeps the seams.
@@ -703,7 +869,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if !ctrl && rl.IsKeyPressed(.S) do app.brush.mode = .Cut
 		if !ctrl && rl.IsKeyPressed(.P) do app.brush.mode = .Keep
 		if !ctrl && rl.IsKeyPressed(.E) do app.brush.mode = .Erase
-		if rl.IsKeyPressed(.ESCAPE) do app.brush.mode = .Off
+		if rl.IsKeyPressed(.ESCAPE) {
+			// Esc: brush off first, then the selection.
+			if app.brush.mode != .Off do app.brush.mode = .Off
+			else if app.sel_face >= 0 { app.sel_face = -1; build_gpu(&app); set_status(&app, "No chart selected") }
+		}
+		if rl.IsKeyPressed(.DELETE) || rl.IsKeyPressed(.BACKSPACE) do clear_chart_texture(&app)
 		if rl.IsKeyPressed(.LEFT_BRACKET) do app.brush.radius = max(app.brush.radius * 0.8, 0.002)
 		if rl.IsKeyPressed(.RIGHT_BRACKET) do app.brush.radius = min(app.brush.radius * 1.25, 0.3)
 		if ctrl && rl.IsKeyPressed(.Z) && brush_undo(&app.brush, &app.marks) { rebuild_mark_lines(&app); build_gpu(&app) }
@@ -746,6 +917,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if app.drag == .Paint && !rl.IsMouseButtonDown(.LEFT) {
 			// Stroke done: show kept areas, then the auto re-unwrap picks it up.
 			build_gpu(&app)
+		}
+		if rl.IsMouseButtonPressed(.LEFT) || rl.IsMouseButtonPressed(.RIGHT) || rl.IsMouseButtonPressed(.MIDDLE) do app.press_pos = mouse
+		// A left click that didn't move selects the chart under the mouse (or none).
+		if rl.IsMouseButtonReleased(.LEFT) && linalg.length(mouse - app.press_pos) < 4 {
+			if app.drag == .UV_Pan do pick_chart_uv(&app, area_uv, mouse)
+			else if app.drag == .Orbit && !brushing do pick_chart_3d(&app, area3, mouse)
 		}
 		if !rl.IsMouseButtonDown(.LEFT) && !rl.IsMouseButtonDown(.RIGHT) && !rl.IsMouseButtonDown(.MIDDLE) do app.drag = .None
 		// Brush cursor and painting.
@@ -933,9 +1110,9 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if !app.has_mesh {
 			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
 		} else {
-			hint := brushing ? "drag: paint   right-drag: orbit   [ ]: size   Ctrl+Z: undo   Esc: brush off" : "drag: orbit   right-drag: pan   wheel: zoom   F: reset   S/P/E: brush"
+			hint := brushing ? "drag: paint   right-drag: orbit   [ ]: size   Ctrl+Z: undo   Esc: brush off" : "click: select chart   drag: orbit   right-drag: pan   wheel: zoom   F: reset   S/P/E: brush"
 			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, 15, ACCENT_DIM)
-			draw_text("drag: pan   wheel: zoom   C: next view   W: wireframe", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, ACCENT_DIM)
+			draw_text("click: select chart   drag: pan   wheel: zoom   C: next view   W: wireframe", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, ACCENT_DIM)
 		}
 		if app.job != nil {
 			rl.DrawRectangleRec(area_uv, {0, 0, 0, 190})

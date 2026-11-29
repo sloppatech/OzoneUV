@@ -1,24 +1,7 @@
-DONE
-- [done] support for *.fbx, *.blend, *.usd/*.usdz, *.dae (fbx and dae built in; blend and usd through Blender; export glb/gltf/fbx/obj)
-- [done] UI theme in complimentary blue but keep contrast high so is easy to use / view
-- [done] simple interface for additional file types (so that people can program their own filetypes into it) -> converters.ini next to ozone.exe
-- [done] own packer (docs/packing.md): one texel density for every chart, grid packing with
-  several strategies on all cores, "Upright" toggle, stable layout after painting seams
-- [done 2026-11-29] cuts to pack tighter after Box Cutter ("Cuts: Off/Few/More", default Few):
-  long bands and charts with big empty spaces are split, distortion unchanged (docs/packing.md)
-- [done 2026-11-29] seams along colour edges of the model's own texture ("Texture edges", off by
-  default, 0.5 works well; docs/texture-edges.md). Please judge it on a textured model in 3D.
-- [done 2026-11-29] cutting is deterministic: same file, same settings -> byte-identical result
-- [done 2026-11-29] parts: charts per texturable part ("Parts: Off/Main/All", default Off; docs/parts.md)
-- [done 2026-11-29] stacking: identical pieces share UV space, copies at U + 1 ("Stack copies"; docs/stacking.md)
-- [done 2026-11-29] hidden faces (lying against another surface): "Hidden: Normal/Shrink/Stack" (docs/hidden.md);
-  the Kompass letters now appear once
-- [done 2026-11-29] seams on feature lines of the geometry ("Feature lines", default 0.5; docs/feature-lines.md)
-  and a "Lines" view (green = valleys/ridges, cyan = colour edges)
-
-OPEN (artist's list)
+NEXT(artist's list)
 - drag and drop textures onto individual surfaces / uv maps, should work both in 3D-Preview and 2D UV Map
-    (the loaders now read materials and their base colour textures for glTF/GLB and OBJ: a first step)
+    DONE (2026-11-29): click a chart in either view to select it, drop a texture onto it (preview only)
+    open: select several charts (Ctrl+click), save the per-chart textures (material per chart / baked atlas)
 - Multi-UV map technique (as in Poulpe_all)
 - Overlay: Check "monster", which creates two very similar shapes that could be overlaid allowing for higher texel density in games
     (stacking does this for identical pieces, within 1%; "monster" is a can: which two shapes are meant?)
@@ -35,7 +18,7 @@ OPEN (artist's list)
 - if seems are already pre-existing within the mesh files, utilize those (make it a toggle)
 - Clicking on a UV-Mapped part should allow to only highlight said part in both the 3D view and the 2D view
 
-NEXT (from the research)
+OPEN (from the research)
 1. Packer: charts that share a seam placed next to each other, in matching orientation;
    speed of the pack cuts (each candidate is a full coarse pack; Lion +26 s)
 2. Smoother seams: distance fields by the heat method ("Geodesics in Heat") instead of
