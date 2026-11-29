@@ -36,10 +36,12 @@ or use **Open…**:
   format you add a converter for in `converters.ini`. If it already has UVs,
   they are shown and measured, so you can compare them with a fresh unwrap.
 - **A texture** (`.png`, `.jpg`, …), for example a tileit result: it is shown
-  on the model and in the UV square. With a chart selected (click it in either
-  view; it turns warm, with a yellow border in the UV view), the texture goes
-  on that chart only. Del removes a chart's own texture, Esc or a click on empty
-  space selects none. Chart textures stay on the same triangles after another
+  on the model and in the UV square. Dropped onto a chart (in either view), it
+  goes on that chart only, which is then selected: it turns warm, with a yellow
+  border in the UV view. Dropped onto empty space in a view, it goes on the
+  whole model; dropped anywhere else, on the selected chart (click a chart to
+  select it). Del removes a chart's own texture, Esc or a click on empty space
+  selects none. Chart textures stay on the same triangles after another
   unwrap, and are a preview only: saving writes the UVs, not the textures.
 
 | Control | What it does |

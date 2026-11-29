@@ -369,8 +369,8 @@ load_texture :: proc(app: ^App, path: string) {
 		free_unused_part_textures(app)
 		app.view = .Texture
 		build_gpu(app)
-		set_status(app, "Texture %s (%dx%d) on the selected chart (%d triangles)  -  Del removes it, click outside the charts to select none",
-			filepath.base(path), tex.width, tex.height, faces)
+		set_status(app, "Texture %s (%dx%d) on chart %d (%d triangles)  -  Del removes it; drop onto empty space for the whole model",
+			filepath.base(path), tex.width, tex.height, sel, faces)
 		return
 	}
 	if app.has_user_tex do rl.UnloadTexture(app.user_tex)
@@ -819,9 +819,17 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				}
 				if app.has_mesh { start_job(&app); phase = 1 } else { quit = true }
 			case phase == 1 && app.job == nil && app.has_result:
-				// OZONE_SELECT=<image>: select the chart of the first face and put that texture on it.
+				// OZONE_SELECT=<image>: drop that texture onto the first face's chart in the UV view.
 				if sel_tex := os.get_env("OZONE_SELECT", context.temp_allocator); sel_tex != "" {
-					app.sel_face = 0
+					r := &app.result
+					uv := (r.uvs[r.uv_index[0]] + r.uvs[r.uv_index[1]] + r.uvs[r.uv_index[2]]) / 3
+					_, auv := view_areas()
+					centre, half := uv_window(&app, auv)
+					pos := [2]f32{
+						auv.x + (uv.x - centre.x + half.x) / (2 * half.x) * auv.width,
+						auv.y + (centre.y + half.y - uv.y) / (2 * half.y) * auv.height,
+					}
+					pick_drop_target(&app, pos)
 					load_texture(&app, sel_tex)
 				}
 				shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); phase = 2
@@ -847,6 +855,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			rl.UnloadDroppedFiles(files)
 			meshes_while_busy := false
 			if app.job != nil do for p in paths do if !is_image_path(p) do meshes_while_busy = true
+			// A texture dropped over a view goes on the chart under the mouse (or,
+			// over empty space, on the whole model). GLFW moves the cursor to the
+			// drop point. Dropped elsewhere, it goes on the selected chart.
+			all_images := true
+			for p in paths do if !is_image_path(p) do all_images = false
+			if all_images do pick_drop_target(&app, rl.GetMousePosition())
 			if meshes_while_busy {
 				for p in app.pending_drop do delete(p)
 				delete(app.pending_drop)
@@ -886,9 +900,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 		bar: f32 = 12 + 5 * (ROW_H + 8) + 6
 		foot: f32 = 34
-		w3 := math.floor((sw - 36) * 0.55)
-		area3 := rl.Rectangle{12, bar, w3, sh - bar - foot - 8}
-		area_uv := rl.Rectangle{24 + w3, bar, sw - 36 - w3, sh - bar - foot - 8}
+		area3, area_uv := view_areas()
 
 		// Mouse in the views: orbit / pan / zoom.
 		mouse := rl.GetMousePosition()
@@ -1135,6 +1147,27 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		rl.EndDrawing()
 		if quit do break
 	}
+}
+
+// A texture dropped at `pos`: over a view, select the chart under it (none
+// over empty space, so the texture goes on the whole model). Elsewhere the
+// selection stays.
+pick_drop_target :: proc(app: ^App, pos: [2]f32) {
+	if !app.has_mesh do return
+	a3, auv := view_areas()
+	if rl.CheckCollisionPointRec(pos, auv) do pick_chart_uv(app, auv, pos)
+	else if rl.CheckCollisionPointRec(pos, a3) do pick_chart_3d(app, a3, pos)
+}
+
+// Where the 3D view and the UV view are in the window.
+view_areas :: proc() -> (area3, area_uv: rl.Rectangle) {
+	sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+	bar: f32 = 12 + 5 * (ROW_H + 8) + 6
+	foot: f32 = 34
+	w3 := math.floor((sw - 36) * 0.55)
+	area3 = {12, bar, w3, sh - bar - foot - 8}
+	area_uv = {24 + w3, bar, sw - 36 - w3, sh - bar - foot - 8}
+	return
 }
 
 // One step of a brush stroke at the point under the cursor.
