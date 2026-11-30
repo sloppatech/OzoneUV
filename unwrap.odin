@@ -410,7 +410,9 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 		r.plates = cache.plates
 		r.forced_cuts = cache.forced
 		r.file_seams = cache.file_seams
+		prof_find, prof_shape, prof_find_calls = 0, 0, 0
 		err = pack_uv_charts(m, cache.ozone, params, &r, &cache.layout, stable)
+		if os.get_env("OZONE_TRACE", context.temp_allocator) != "" do fmt.eprintfln("packing work (all threads): placement search %.0f ms in %d searches, rasterising %.0f ms", f64(prof_find) / 1e6, prof_find_calls, f64(prof_shape) / 1e6)
 		phase_mark("packing")
 		return
 	}

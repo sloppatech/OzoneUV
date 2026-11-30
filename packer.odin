@@ -76,6 +76,7 @@ Shape :: struct {
 Chart_Info :: struct {
 	faces:  []i32,
 	verts:  []u32,
+	tris:   [][3]i32, // per face: its corners as indices into verts (for the rasteriser)
 	angles: [4]f64,
 	n_angles: int,
 	order:  f64, // sort keys (scale-free): smallest bounding box area,
@@ -238,36 +239,15 @@ make_shape :: proc(c: Uv_Charts, info: Chart_Info, angle, scale: f64, pad: i32) 
 	s.h = i32(math.floor(hi.y - lo.y)) + 1
 	words := (s.w + 63) / 64
 	bits := make([]u64, int(words) * int(s.h), context.temp_allocator)
-	for f in info.faces {
-		p: [3][2]f64
-		for k in 0 ..< 3 do p[k] = tf(c.uvs[c.uv_index[3 * int(f) + k]], co, si, scale) - lo
-		if linalg.cross(p[1] - p[0], p[2] - p[0]) < 0 do p[1], p[2] = p[2], p[1]
-		bx0 := clamp(i32(math.floor(min(p[0].x, p[1].x, p[2].x))), 0, s.w - 1)
-		bx1 := clamp(i32(math.floor(max(p[0].x, p[1].x, p[2].x))), 0, s.w - 1)
-		by0 := clamp(i32(math.floor(min(p[0].y, p[1].y, p[2].y))), 0, s.h - 1)
-		by1 := clamp(i32(math.floor(max(p[0].y, p[1].y, p[2].y))), 0, s.h - 1)
-		// Edge normals pointing inwards; a texel square is outside the
-		// triangle only if one edge has all four corners outside.
-		n: [3][2]f64
-		reach: [3]f64
-		for k in 0 ..< 3 {
-			e := p[(k + 1) % 3] - p[k]
-			n[k] = {-e.y, e.x}
-			reach[k] = 0.5 * (abs(n[k].x) + abs(n[k].y)) + 1e-9 * linalg.length(e)
-		}
-		for j in by0 ..= by1 {
-			row := bits[int(j) * int(words):][:words]
-			cy := f64(j) + 0.5
-			for i in bx0 ..= bx1 {
-				cx := f64(i) + 0.5
-				inside := true
-				for k in 0 ..< 3 {
-					if n[k].x * (cx - p[k].x) + n[k].y * (cy - p[k].y) + reach[k] < 0 { inside = false; break }
-				}
-				if inside do row[i >> 6] |= u64(1) << u64(i & 63)
-			}
-		}
+	// Corners snapped to 1/256 texel (fixed point); the coverage test below is
+	// then exact integer arithmetic, so the GPU (gpu.odin) gets the very same
+	// bits.
+	fixed := make([][2]i32, len(info.verts), context.temp_allocator)
+	for v, i in info.verts {
+		q := tf(c.uvs[v], co, si, scale) - lo
+		fixed[i] = {i32(math.floor(q.x * RASTER_ONE + 0.5)), i32(math.floor(q.y * RASTER_ONE + 0.5))}
 	}
+	raster_tris(fixed, info.tris, s.w, s.h, bits, words)
 	// Runs of the raw mask, then the mask grown by `pad` in x and y.
 	runs_of :: proc(bits: []u64, words, w, h, row_offset: i32, out: ^[dynamic]Run) {
 		for j in 0 ..< h {
@@ -478,12 +458,17 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 		sx, sy, second_crit: i32
 		have_second := false
 		for k in 0 ..< n_angles {
+			t_s := time.tick_now()
 			s := make_shape(c, info, info.angles[k], scale, pad)
+			sync.atomic_add(&prof_shape, i64(time.tick_since(t_s)))
 			// Tiny charts: a quarter turn is enough (the half turns only
 			// help irregular shapes nest).
 			if k == 0 && n_angles == 4 && max(s.w, s.h) <= 8 do n_angles = 2
 			from := hints[s.hash] or_else {0, 0}
+			t_f := time.tick_now()
 			x, y, ok := find_place(&g, s, pad, border, res - border, stop, from)
+			sync.atomic_add(&prof_find, i64(time.tick_since(t_f)))
+			sync.atomic_add(&prof_find_calls, 1)
 			if ok do hints[s.hash] = {x, y}
 			else do hints[s.hash] = {0, max(from.y, min(res - border - s.h, stop - s.h) + 1)}
 			if !ok do continue
@@ -859,11 +844,15 @@ prepare_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> Prepared
 
 	up := up_vector(params.up)
 	infos := make([]Chart_Info, n, context.temp_allocator)
+	local_of := make([]i32, len(c.uvs), context.temp_allocator) // chart vertex -> index in its chart's verts
 	total_area: f64
 	for ch in 0 ..< n {
 		info := &infos[ch]
 		info.faces = faces[face_count[ch]:face_count[ch + 1]]
 		info.verts = verts[vert_count[ch]:vert_count[ch + 1]]
+		info.tris = make([][3]i32, len(info.faces), context.temp_allocator)
+		for v, i in info.verts do local_of[v] = i32(i)
+		for f, i in info.faces do for k in 0 ..< 3 do info.tris[i][k] = local_of[c.uv_index[3 * int(f) + k]]
 		info.key = chart_key(c, info.faces)
 		for f in info.faces {
 			q0, q1, q2 := c.uvs[c.uv_index[3 * int(f)]], c.uvs[c.uv_index[3 * int(f) + 1]], c.uvs[c.uv_index[3 * int(f) + 2]]
@@ -988,3 +977,6 @@ pack_estimate_layout :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, want_
 is_stacked :: #force_inline proc(c: Uv_Charts, ch: int) -> bool {
 	return c.stack_of != nil && ch < len(c.stack_of) && c.stack_of[ch] >= 0
 }
+
+// OZONE_TRACE: time spent in the placement search and in rasterising shapes (ns, all threads).
+prof_find, prof_shape, prof_find_calls: i64

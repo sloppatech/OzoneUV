@@ -888,7 +888,7 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 	sync.atomic_store(&unwrap_progress, 0)
 	nf := triangle_count(m)
 	vis: []f32
-	if hide > 0 do vis = seam_visibility(m, up)
+	if hide > 0 { phase_mark("(before visibility)"); vis = seam_visibility(m, up); phase_mark("seam visibility (rays)") }
 	defer delete(vis)
 	trace := os.get_env("OZONE_TRACE", context.temp_allocator) != ""
 	cu := Cutter{
