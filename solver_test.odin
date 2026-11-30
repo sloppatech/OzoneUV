@@ -164,6 +164,40 @@ solver_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 		check(failures, ok && perm_ok && relative_residual(sa.matrix_, x, b) < 1e-12, "disconnected parts: valid ordering, residual %.1e", relative_residual(sa.matrix_, x, b))
 	}
 
+	// 5. Big systems (supernodal.odin): same answer as the up-looking factor,
+	//    and the same bits with one thread or several.
+	{
+		w := 160
+		n := w * w
+		trip := grid_triplets(w, w, 0.01, 0, context.temp_allocator)
+		sa := sparse_assemble(n, trip[:])
+		defer sparse_assembly_destroy(&sa)
+		b := make([]f64, n, context.temp_allocator)
+		for &v in b do v = rand.float64_range(-1, 1)
+		xs := make([][]f64, 3, context.temp_allocator)
+		for threads, k in ([3]int{1, 4, 0}) {
+			solver_set_threads(threads)
+			ch := cholesky_analyze(sa.matrix_)
+			ok := ch.sn != nil && cholesky_factor(&ch, sa.matrix_)
+			xs[k] = make([]f64, n, context.temp_allocator)
+			cholesky_solve(&ch, b, xs[k])
+			check(failures, ok && relative_residual(sa.matrix_, xs[k], b) < 1e-12, "supernodal, %d thread(s): residual %.1e", threads, relative_residual(sa.matrix_, xs[k], b))
+			cholesky_destroy(&ch)
+		}
+		solver_set_threads(0)
+		same := true
+		for i in 0 ..< n do if transmute(u64)xs[0][i] != transmute(u64)xs[1][i] do same = false
+		check(failures, same, "supernodal: identical bits with 1 and 4 threads")
+		nat := cholesky_analyze(sa.matrix_, reorder = false) // up-looking, natural order
+		defer cholesky_destroy(&nat)
+		cholesky_factor(&nat, sa.matrix_)
+		xn := make([]f64, n, context.temp_allocator)
+		cholesky_solve(&nat, b, xn)
+		diff: f64
+		for i in 0 ..< n do diff = max(diff, abs(xn[i] - xs[0][i]))
+		check(failures, diff < 1e-9, "supernodal agrees with up-looking (max diff %.1e)", diff)
+	}
+
 	// 4. A singular matrix is reported, not silently solved.
 	{
 		zero := make([dynamic]Triplet, context.temp_allocator)
@@ -178,6 +212,49 @@ solver_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 
 // --bench-solver: timings on mesh Laplacians of growing size.
 bench_solver :: proc() {
+	// SLIM's systems: two unknowns per vertex, coupled (Laplacian kron [1 .3; .3 1]).
+	fmt.println("2x2 blocks per vertex, as in SLIM (block ordering); factor = mean of 10")
+	fmt.println("vertices   unknowns   analyze ms   factor ms   solve ms   nnz(L)")
+	for n in ([]int{30, 50, 80}) {
+		m := make_test_sphere(n)
+		defer mesh_destroy(&m)
+		lt := mesh_laplacian_triplets(m, 1e-3)
+		defer delete(lt)
+		trip := make([dynamic]Triplet)
+		defer delete(trip)
+		for t in lt {
+			append(&trip, Triplet{2 * t.row, 2 * t.col, t.value}, Triplet{2 * t.row + 1, 2 * t.col + 1, t.value})
+			append(&trip, Triplet{2 * t.row, 2 * t.col + 1, 0.3 * t.value})
+			if t.row != t.col do append(&trip, Triplet{2 * t.row + 1, 2 * t.col, 0.3 * t.value})
+		}
+		nu := 2 * len(m.positions)
+		sa := sparse_assemble(nu, trip[:])
+		defer sparse_assembly_destroy(&sa)
+		t0 := time.tick_now()
+		ch := cholesky_analyze(sa.matrix_, block = 2)
+		defer cholesky_destroy(&ch)
+		an := time.duration_milliseconds(time.tick_since(t0))
+		t1 := time.tick_now()
+		for _ in 0 ..< 10 do cholesky_factor(&ch, sa.matrix_)
+		fa := time.duration_milliseconds(time.tick_since(t1)) / 10
+		b := make([]f64, nu); defer delete(b)
+		for &v, i in b do v = math.sin(f64(i))
+		t2 := time.tick_now()
+		cholesky_solve(&ch, b, b)
+		so := time.duration_milliseconds(time.tick_since(t2))
+		fmt.printfln("%8d %10d %12.1f %11.1f %10.2f %9d", len(m.positions), nu, an, fa, so, cholesky_nnz(ch))
+		if ch.sn != nil {
+			flops: f64
+			small := 0
+			for s in 0 ..< ch.sn.ns {
+				w := f64(ch.sn.first[s + 1] - ch.sn.first[s])
+				mm := f64(ch.sn.rptr[s + 1] - ch.sn.rptr[s])
+				if w < 8 do small += 1
+				for t in 0 ..< int(w) do flops += (mm - f64(t)) * (mm - f64(t))
+			}
+			fmt.printfln("    %d supernodes (%d under 8 columns), %.2f Gflop, %.2f Gflop/s", ch.sn.ns, small, flops / 1e9, flops / 1e9 / (fa / 1000))
+		}
+	}
 	fmt.println("mesh graph Laplacian + 1e-3 I on cube-spheres (rows = vertices)")
 	fmt.println("vertices   order ms   symbolic ms   factor ms   solve ms   nnz(L)/nnz(A)   residual   natural-order factor ms")
 	for n in ([]int{20, 40, 80, 130, 200}) {

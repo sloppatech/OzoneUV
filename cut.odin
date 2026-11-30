@@ -37,6 +37,7 @@ import "core:os"
 import "core:time"
 import "core:slice"
 import "core:strconv"
+import "core:strings"
 import "core:sync"
 import "core:thread"
 
@@ -623,6 +624,24 @@ fiedler :: proc(cu: ^Cutter, p: Piece_Mesh, edges: []Piece_Edge, start: []f64) -
 	return x
 }
 
+@(private = "file")
+Fiedler_Job :: struct {
+	cu:    ^Cutter,
+	p:     ^Piece_Mesh,
+	edges: []Piece_Edge,
+	start: []f64,
+	out:   []f64,
+}
+
+@(private = "file")
+fiedler_job :: proc(j: ^Fiedler_Job) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+	copy(j.out, fiedler(j.cu, j.p^, j.edges, j.start))
+}
+
 // Splits `faces` in two; false if no useful split exists.
 @(private = "file")
 split_piece :: proc(cu: ^Cutter, faces: []i32) -> (a, b: []i32, ok: bool) {
@@ -658,7 +677,19 @@ split_piece :: proc(cu: ^Cutter, faces: []i32) -> (a, b: []i32, ok: bool) {
 		for q, i in p.mesh.positions do f[i] = linalg.dot([3]f64{f64(q.x), f64(q.y), f64(q.z)} - centre, d)
 		append(&fields, f)
 	}
-	if n >= 8 && n <= 400_000 do append(&fields, fiedler(cu, p, edges, fields[3]))
+	// Big pieces: the Fiedler vector on its own thread, while the
+	// extremities below are found.
+	fj: Fiedler_Job
+	fiedler_thread: ^thread.Thread
+	if n >= 8 && n <= 400_000 {
+		if nf >= 20_000 {
+			fj = {cu = cu, p = &p, edges = edges, start = fields[3], out = make([]f64, n, context.temp_allocator)}
+			fiedler_thread = thread.create_and_start_with_poly_data(&fj, fiedler_job)
+			append(&fields, fj.out)
+		} else {
+			append(&fields, fiedler(cu, p, edges, fields[3]))
+		}
+	}
 	// Distance from the piece's extremities (farthest-point sampling): level
 	// sets are rings around protrusions (legs, tail, head), and the best ring
 	// is a short one at a narrow place. These may cut off a small part, so
@@ -686,30 +717,58 @@ split_piece :: proc(cu: ^Cutter, faces: []i32) -> (a, b: []i32, ok: bool) {
 		}
 	}
 
-	// Interior edges with their seam cost (for scoring).
+	if fiedler_thread != nil { thread.join(fiedler_thread); thread.destroy(fiedler_thread) }
+	// Every field is swept once from its low end, keeping the seam and the
+	// area of side 0 up to date as faces cross the threshold (scan_field).
+	// Those running sums differ from split_score's in the last bits, so they
+	// only shortlist: each threshold whose score could be the best, within a
+	// bound on the rounding, is scored again exactly as before, in the same
+	// order. The chosen split is the same as scoring every threshold exactly.
+	edge_of := make([]i32, 3 * nf, context.temp_allocator)
+	slice.fill(edge_of, -1)
+	edge_w := make([]f64, len(edges), context.temp_allocator)
+	for e, i in edges do if e.c1 >= 0 {
+		edge_of[e.c0], edge_of[e.c1] = i32(i), i32(i)
+		gc := 3 * int(p.faces[e.c0 / 3]) + int(e.c0) % 3
+		edge_w[i] = f64(cu.topo.length[gc]) * (0.05 + f64(cu.topo.cost[gc]))
+	}
+	scans := make([]Field_Scan, len(fields), context.temp_allocator)
+	for field, fi in fields {
+		extremity := fi >= first_extremity
+		scans[fi] = {
+			cu = cu, p = &p, edges = edges, field = field, edge_of = edge_of, edge_w = edge_w, total = total,
+			lo_frac = extremity ? 0.1 : 0.3, hi_frac = extremity ? 0.9 : 0.7,
+		}
+	}
+	if nf >= 20_000 {
+		// Big pieces: one thread per field (each sweep is independent).
+		threads := make([]^thread.Thread, len(fields), context.temp_allocator)
+		for i in 1 ..< len(fields) do threads[i] = thread.create_and_start_with_poly_data(&scans[i], scan_field)
+		scan_field(&scans[0])
+		for i in 1 ..< len(fields) { thread.join(threads[i]); thread.destroy(threads[i]) }
+	} else {
+		for &s in scans do scan_field(&s)
+	}
+	bound := math.inf_f64(1)
+	for s in scans do for c in s.found do bound = min(bound, c.score + c.err)
 	face_val := make([]f64, nf, context.temp_allocator)
 	side := make([]u8, nf, context.temp_allocator)
 	best_side := make([]u8, nf, context.temp_allocator)
 	best_score := math.inf_f64(1)
-	for field, fi in fields {
-		extremity := fi >= first_extremity
-		lo_frac, hi_frac := extremity ? 0.1 : 0.3, extremity ? 0.9 : 0.7
-		for i in 0 ..< nf {
-			face_val[i] = (field[p.mesh.indices[3 * i]] + field[p.mesh.indices[3 * i + 1]] + field[p.mesh.indices[3 * i + 2]]) / 3
-		}
-		sorted := sort_indices_by(face_val)
-		acc: f64
-		next_target := lo_frac
-		for idx in sorted {
-			acc += cu.topo.area[faces[idx]]
-			for next_target <= hi_frac + 1e-9 && acc >= next_target * total {
-				thr := face_val[idx]
-				for i in 0 ..< nf do side[i] = face_val[i] <= thr ? 0 : 1
-				score := split_score(cu, p, edges, side, total)
-				if score < best_score { best_score = score; copy(best_side, side) }
-				next_target += 0.05
+	for &s, fi in scans {
+		field := fields[fi]
+		have_vals := false
+		for c in s.found {
+			if c.score - c.err > bound do continue // can't be the best
+			if !have_vals {
+				for i in 0 ..< nf do face_val[i] = (field[p.mesh.indices[3 * i]] + field[p.mesh.indices[3 * i + 1]] + field[p.mesh.indices[3 * i + 2]]) / 3
+				have_vals = true
 			}
+			for i in 0 ..< nf do side[i] = face_val[i] <= c.thr ? 0 : 1
+			score := split_score(cu, p, edges, side, total)
+			if score < best_score { best_score = score; copy(best_side, side) }
 		}
+		delete(s.found)
 	}
 	if math.is_inf(best_score) do return
 
@@ -784,16 +843,77 @@ split_piece :: proc(cu: ^Cutter, faces: []i32) -> (a, b: []i32, ok: bool) {
 	return la[:], lb[:], true
 }
 
-// Indices 0..n-1 sorted by key.
+// One field's sweep for split_piece: the thresholds it tries, each with a
+// running-sum score and a bound on how far that can be from split_score's.
 @(private = "file")
-sort_indices_by :: proc(keys: []f64) -> []i32 {
+Field_Scan :: struct {
+	cu:                ^Cutter,
+	p:                 ^Piece_Mesh,
+	edges:             []Piece_Edge,
+	field:             []f64, // per local vertex
+	edge_of:           []i32, // per local corner: its interior edge, or -1
+	edge_w:            []f64, // per edge: seam cost
+	total:             f64,
+	lo_frac, hi_frac:  f64,
+	found:             [dynamic]Field_Threshold, // heap (filled on any thread)
+}
+
+@(private = "file")
+Field_Threshold :: struct {
+	thr, score, err: f64,
+}
+
+@(private = "file")
+scan_field :: proc(s: ^Field_Scan) {
+	p := s.p
+	nf := len(p.faces)
+	area := s.cu.topo.area
 	Pair :: struct { k: f64, i: i32 }
-	pairs := make([]Pair, len(keys), context.temp_allocator)
-	for k, i in keys do pairs[i] = {k, i32(i)}
+	pairs := make([]Pair, nf)
+	defer delete(pairs)
+	for i in 0 ..< nf {
+		pairs[i] = {(s.field[p.mesh.indices[3 * i]] + s.field[p.mesh.indices[3 * i + 1]] + s.field[p.mesh.indices[3 * i + 2]]) / 3, i32(i)}
+	}
 	slice.sort_by(pairs, proc(a, b: Pair) -> bool { return a.k < b.k || (a.k == b.k && a.i < b.i) })
-	out := make([]i32, len(keys), context.temp_allocator)
-	for p, i in pairs do out[i] = p.i
-	return out
+	in0 := make([]bool, nf)
+	defer delete(in0)
+	seam, area0, moved: f64 // moved: all seam cost added or removed (bounds the rounding)
+	ptr := 0
+	acc: f64
+	next_target := s.lo_frac
+	for pr in pairs {
+		acc += area[p.faces[pr.i]]
+		for next_target <= s.hi_frac + 1e-9 && acc >= next_target * s.total {
+			thr := pr.k
+			// Side 0: every face with a value <= thr (ties included).
+			for ptr < nf && pairs[ptr].k <= thr {
+				i := int(pairs[ptr].i)
+				in0[i] = true
+				area0 += area[p.faces[i]]
+				for k in 0 ..< 3 {
+					e := s.edge_of[3 * i + k]
+					if e < 0 do continue
+					ed := s.edges[e]
+					j := int(ed.c0 / 3) == i ? int(ed.c1 / 3) : int(ed.c0 / 3)
+					if j == i do continue
+					w := s.edge_w[e]
+					seam += in0[j] ? -w : w
+					moved += w
+				}
+				ptr += 1
+			}
+			small := min(area0, s.total - area0)
+			score, err := math.inf_f64(1), 0.0
+			if small > 0 {
+				score = max(seam, 0) / math.sqrt(small)
+				// Generous: 1e-9 of all the cost moved (the running sum's
+				// rounding), and 1e-7 relative for the areas and split_score's own.
+				err = (1e-9 * moved + 1e-9 * abs(seam)) / math.sqrt(small) + 1e-7 * score
+			}
+			append(&s.found, Field_Threshold{thr, score, err})
+			next_target += 0.05
+		}
+	}
 }
 
 // Seam cost of a two-sided labelling / sqrt(area of the smaller side).
@@ -980,9 +1100,13 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 	}
 	by_first_face :: proc(a, b: Accepted_Piece) -> bool { return first_face(a) < first_face(b) }
 	slice.sort_by(sh.pieces[:], by_first_face)
+	// Groups refused in one round, by their pieces: the same pieces would be
+	// refused again (nothing they depend on has changed), so they are not retried.
+	refused := make(map[string]bool)
+	defer { for k in refused do delete(k); delete(refused) }
 	if !only_marked do for _ in 0 ..< 3 {
 		// Rounds, so chains (a joins b, b joins c) resolve one step at a time.
-		if merge_small_pieces(&cu, &sh, trace) == 0 do break
+		if merge_small_pieces(&cu, &sh, trace, &refused) == 0 do break
 	}
 
 	slice.sort_by(sh.pieces[:], by_first_face)
@@ -1068,7 +1192,9 @@ cut_worker :: proc(wd: ^Worker_Data) {
 		sh.active += 1
 		sync.mutex_unlock(&sh.mutex)
 
+		sync.atomic_add(&solver_busy, 1) // the solver uses the cores left idle (supernodal.odin)
 		process_faces(&wd.cu, sh, faces, wd.trace)
+		sync.atomic_sub(&solver_busy, 1)
 		delete(faces)
 		free_all(context.temp_allocator)
 
@@ -1308,7 +1434,7 @@ MERGE_FACES :: 200 // pieces smaller than this try to join a neighbour
 // stays within the bound (or within 2% of the neighbour's own). Groups never
 // share faces, so they are merged in parallel.
 @(private = "file")
-merge_small_pieces :: proc(cu: ^Cutter, sh: ^Shared_Work, trace: bool) -> (absorbed: int) {
+merge_small_pieces :: proc(cu: ^Cutter, sh: ^Shared_Work, trace: bool, refused: ^map[string]bool) -> (absorbed: int) {
 	n := len(sh.pieces)
 	if n < 2 do return
 	nf := len(cu.piece_of)
@@ -1354,7 +1480,24 @@ merge_small_pieces :: proc(cu: ^Cutter, sh: ^Shared_Work, trace: bool) -> (absor
 	}
 	owners := make([dynamic]i32)
 	defer delete(owners)
-	for id in 0 ..< n do if len(groups[id]) > 0 do append(&owners, i32(id))
+	keys := make([]string, n, context.temp_allocator)
+	for id in 0 ..< n do if len(groups[id]) > 0 {
+		// The group by its pieces' faces (first face and count; pieces only
+		// ever grow, so this names one face set).
+		b: [dynamic]u8
+		b.allocator = context.temp_allocator
+		key_piece :: proc(b: ^[dynamic]u8, p: Accepted_Piece) {
+			lo := max(i32)
+			for f in p.pm.faces do lo = min(lo, f)
+			v := [2]i32{lo, i32(len(p.pm.faces))}
+			append(b, ..mem.any_to_bytes(v))
+		}
+		key_piece(&b, sh.pieces[id])
+		for s in groups[id] do key_piece(&b, sh.pieces[s])
+		keys[id] = string(b[:])
+		if keys[id] in refused^ do continue
+		append(&owners, i32(id))
+	}
 	if len(owners) == 0 do return
 	results := make([]Accepted_Piece, n)
 	defer delete(results)
@@ -1370,7 +1513,9 @@ merge_small_pieces :: proc(cu: ^Cutter, sh: ^Shared_Work, trace: bool) -> (absor
 			i := sync.atomic_add(j.next, 1)
 			if i >= len(j.owners) do return
 			owner := j.owners[i]
+			sync.atomic_add(&solver_busy, 1)
 			merge_group(&j.cu, j.sh, owner, j.groups[owner][:], &j.results[owner], j.merged)
+			sync.atomic_sub(&solver_busy, 1)
 			free_all(context.temp_allocator)
 		}
 	}
@@ -1390,6 +1535,7 @@ merge_small_pieces :: proc(cu: ^Cutter, sh: ^Shared_Work, trace: bool) -> (absor
 	run(&jobs[0])
 	for i in 1 ..< workers { thread.join(threads[i]); thread.destroy(threads[i]) }
 	for &jb in jobs { delete(jb.cu.in_set); delete(jb.cu.local_of) }
+	for o in owners do if !merged[o] do refused[strings.clone(keys[o])] = true
 
 	// Replace owners by their merged pieces; drop the absorbed ones.
 	kept := make([dynamic]Accepted_Piece)
