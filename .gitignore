@@ -8,3 +8,4 @@ out/
 test_assets/
 *.pdf
 git release/
+*.res
