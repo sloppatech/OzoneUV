@@ -78,3 +78,6 @@ save_file_dialog :: proc(suggested: string, filter := SAVE_FILTER, defext := "gl
 	s, _ := win.wstring_to_utf8(win.wstring(raw_data(buf)), -1, context.allocator)
 	return s, true
 }
+
+// Why the file dialogs can't open ("" if they can): always available here.
+dialog_unavailable :: proc() -> string { return "" }
