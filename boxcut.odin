@@ -513,10 +513,10 @@ box_cut :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> (out: Uv_Charts
 			per_group = i > 0 && prepared[i - 1].l.group == pc.l.group ? per_group + 1 : 0
 			if per_group < 2 do append(&picked, i)
 		}
-		// Packed two at a time, side by side (each estimate already uses six
-		// threads; the machine has room for two). Only two trial copies exist
-		// at once, and they are judged in the same order as one at a time, so
-		// the result is the same.
+		// Packed four at a time, side by side (each estimate uses six threads,
+		// but they wait on each other and on the GPU often). Only four trial
+		// copies exist at once, and they are judged in the same order as one at
+		// a time, so the result is the same.
 		Trial :: struct { w: Work, b: f64, n: int, tl: Coarse_Layout, ok: bool, m: Mesh, params: Unwrap_Params }
 		estimate :: proc(t: ^Trial) {
 			arena: mem.Dynamic_Arena
@@ -525,9 +525,10 @@ box_cut :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> (out: Uv_Charts
 			context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 			t.tl = pack_estimate_layout(t.m, t.w.c, t.params)
 		}
-		for start := 0; start < len(picked); start += 2 {
-			pair: [2]Trial
-			for j in 0 ..< 2 {
+		BATCH :: 4
+		for start := 0; start < len(picked); start += BATCH {
+			pair: [BATCH]Trial
+			for j in 0 ..< BATCH {
 				if start + j >= len(picked) do break
 				pc := prepared[picked[start + j]]
 				plan := plan_cut(m, w, pc.l, pc.pos, &lay, by_chart, pc.coords, pc.min_piece)
@@ -537,13 +538,15 @@ box_cut :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> (out: Uv_Charts
 				if b > budget * b0 { work_destroy(&trial); continue }
 				pair[j] = Trial{w = trial, b = b, n = len(plan.charts), ok = true, m = m, params = params}
 			}
-			if pair[0].ok && pair[1].ok {
-				th := thread.create_and_start_with_poly_data(&pair[1], estimate)
-				estimate(&pair[0])
-				thread.join(th)
-				thread.destroy(th)
-			} else {
-				for &t in pair do if t.ok do estimate(&t)
+			{
+				ths: [BATCH]^thread.Thread
+				first := -1
+				for &t, j in pair do if t.ok {
+					if first < 0 { first = j; continue }
+					ths[j] = thread.create_and_start_with_poly_data(&pair[j], estimate)
+				}
+				if first >= 0 do estimate(&pair[first])
+				for th in ths do if th != nil { thread.join(th); thread.destroy(th) }
 			}
 			for &t, j in pair {
 				if !t.ok do continue

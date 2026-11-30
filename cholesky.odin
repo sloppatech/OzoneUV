@@ -39,6 +39,7 @@ Cholesky :: struct {
 	pattern: []i32,
 	y:       []f64,
 	ok:      bool,
+	sn:      ^Supernodal, // dense-block factor for big systems (supernodal.odin); nil otherwise
 }
 
 cholesky_destroy :: proc(ch: ^Cholesky) {
@@ -46,10 +47,11 @@ cholesky_destroy :: proc(ch: ^Cholesky) {
 	sym_matrix_destroy(&ch.c)
 	delete(ch.a_to_c); delete(ch.parent); delete(ch.l_ptr); delete(ch.l_row); delete(ch.l_val); delete(ch.d)
 	delete(ch.l_len); delete(ch.flag); delete(ch.pattern); delete(ch.y)
+	if ch.sn != nil { supernodal_destroy(ch.sn); free(ch.sn) }
 	ch^ = {}
 }
 
-cholesky_nnz :: proc(ch: Cholesky) -> int { return int(ch.l_ptr[ch.n]) }
+cholesky_nnz :: proc(ch: Cholesky) -> int { return ch.sn != nil ? supernodal_nnz(ch.sn) : int(ch.l_ptr[ch.n]) }
 
 // Pattern-only work: ordering, permuted pattern, elimination tree, column counts.
 // `block` > 1: unknowns come in groups (e.g. u and v of one vertex at 2i and
@@ -77,8 +79,40 @@ cholesky_analyze :: proc(a: Sym_Matrix, reorder := true, block := 1) -> (ch: Cho
 		ch.order.iperm = make([]i32, n)
 		for i in 0 ..< n { ch.order.perm[i] = i32(i); ch.order.iperm[i] = i32(i) }
 	}
-	iperm := ch.order.iperm
+	cholesky_pattern(&ch, a)
+	if reorder && n >= SUPERNODAL_MIN {
+		// Big systems: dense blocks (supernodal.odin). Renumber in a postorder
+		// of the elimination tree first, so each subtree is a range of columns
+		// and chains of columns with the same pattern sit next to each other.
+		post := etree_postorder(ch.parent)
+		defer delete(post)
+		old := ch.order.perm
+		ch.order.perm = make([]i32, n)
+		for k in 0 ..< n do ch.order.perm[k] = old[post[k]]
+		delete(old)
+		for p, i in ch.order.perm do ch.order.iperm[p] = i32(i)
+		delete(ch.c.col_ptr); delete(ch.c.row_idx); delete(ch.c.values); delete(ch.a_to_c); delete(ch.parent); delete(ch.l_len)
+		cholesky_pattern(&ch, a)
+		supernodal_analyze(&ch)
+		return
+	}
+	ch.flag = make([]i32, n)
+	ch.pattern = make([]i32, n)
+	ch.y = make([]f64, n)
+	ch.l_ptr = make([]i32, n + 1)
+	for k in 0 ..< n do ch.l_ptr[k + 1] = ch.l_ptr[k] + ch.l_len[k]
+	ch.l_row = make([]i32, ch.l_ptr[n])
+	ch.l_val = make([]f64, ch.l_ptr[n])
+	ch.d = make([]f64, n)
+	return
+}
 
+// C = P A P^T (upper, by column), where each entry of A lands, the
+// elimination tree and the column counts of L, for the ordering in ch.order.
+@(private = "file")
+cholesky_pattern :: proc(ch: ^Cholesky, a: Sym_Matrix) {
+	n := ch.n
+	iperm := ch.order.iperm
 	// Permuted upper pattern; remember where every entry of A lands.
 	nnz := sym_nnz(a)
 	ch.c.n = n
@@ -107,27 +141,20 @@ cholesky_analyze :: proc(a: Sym_Matrix, reorder := true, block := 1) -> (ch: Cho
 	// from every A(i,k), i < k, until reaching a node already seen for k.
 	ch.parent = make([]i32, n)
 	ch.l_len = make([]i32, n)
-	ch.flag = make([]i32, n)
-	ch.pattern = make([]i32, n)
-	ch.y = make([]f64, n)
+	flag := make([]i32, n)
+	defer delete(flag)
 	for k in 0 ..< n {
 		ch.parent[k] = -1
-		ch.flag[k] = i32(k)
+		flag[k] = i32(k)
 		for p in ch.c.col_ptr[k] ..< ch.c.col_ptr[k + 1] {
 			i := ch.c.row_idx[p]
-			for ; ch.flag[i] != i32(k); i = ch.parent[i] {
+			for ; flag[i] != i32(k); i = ch.parent[i] {
 				if ch.parent[i] == -1 do ch.parent[i] = i32(k)
 				ch.l_len[i] += 1
-				ch.flag[i] = i32(k)
+				flag[i] = i32(k)
 			}
 		}
 	}
-	ch.l_ptr = make([]i32, n + 1)
-	for k in 0 ..< n do ch.l_ptr[k + 1] = ch.l_ptr[k] + ch.l_len[k]
-	ch.l_row = make([]i32, ch.l_ptr[n])
-	ch.l_val = make([]f64, ch.l_ptr[n])
-	ch.d = make([]f64, n)
-	return
 }
 
 // Numeric factorization with the values of `a` (same pattern as analyzed).
@@ -135,6 +162,7 @@ cholesky_analyze :: proc(a: Sym_Matrix, reorder := true, block := 1) -> (ch: Cho
 cholesky_factor :: proc(ch: ^Cholesky, a: Sym_Matrix) -> bool {
 	n := ch.n
 	for v, p in a.values do ch.c.values[ch.a_to_c[p]] = v
+	if ch.sn != nil { ch.ok = supernodal_factor(ch); return ch.ok }
 	c := ch.c
 	y, flag, pattern := ch.y, ch.flag, ch.pattern
 	slice.fill(flag, -1) // marks left by analyze or the last factor would cut walks short
@@ -187,6 +215,7 @@ cholesky_factor :: proc(ch: ^Cholesky, a: Sym_Matrix) -> bool {
 // Solves A x = b (x and b may be the same slice).
 cholesky_solve :: proc(ch: ^Cholesky, b, x: []f64) {
 	n := ch.n
+	if ch.sn != nil { supernodal_solve(ch, b, x); return }
 	w := ch.y // free between factorizations
 	perm := ch.order.perm
 	for k in 0 ..< n do w[k] = b[perm[k]]
