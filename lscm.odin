@@ -232,7 +232,7 @@ reflatten_with_lscm :: proc(m: Mesh, r: ^Unwrap_Result, params: Unwrap_Params) -
 // Frees the per-vertex parts of a result before they are rebuilt.
 unwrap_result_destroy_uvs :: proc(r: ^Unwrap_Result) {
 	delete(r.uvs); delete(r.uv_index); delete(r.xref)
-	delete(r.face_chart); delete(r.face_heat); delete(r.seams)
-	r.uvs, r.uv_index, r.xref, r.face_chart, r.face_heat, r.seams = nil, nil, nil, nil, nil, nil
+	delete(r.face_chart); delete(r.face_heat); delete(r.seams); delete(r.face_stacked)
+	r.uvs, r.uv_index, r.xref, r.face_chart, r.face_heat, r.seams, r.face_stacked = nil, nil, nil, nil, nil, nil, nil
 	r.stretch_l2, r.stretch_max, r.distorted, r.seam_length = 0, 0, 0, 0
 }

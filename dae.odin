@@ -100,7 +100,13 @@ read_source :: proc(d: ^Dae, url: string) -> (s: Source, ok: bool) {
 }
 
 @(private = "file")
-add_geometry :: proc(d: ^Dae, geom: xml.Element_ID, world: matrix[4, 4]f64, bound: map[string]string = nil) {
+add_geometry :: proc(d: ^Dae, geom: xml.Element_ID, world: matrix[4, 4]f64, bound: map[string]string = nil, node_name := "") {
+	// One object per geometry instance (for the export).
+	obj := i32(len(d.b.mesh.objects))
+	gname := attr(d, geom, "name") != "" ? attr(d, geom, "name") : attr(d, geom, "id")
+	wf: matrix[4, 4]f32
+	for r in 0 ..< 4 do for k in 0 ..< 4 do wf[r, k] = f32(world[r, k])
+	append(&d.b.mesh.objects, Mesh_Object{name = strings.clone(node_name != "" ? node_name : gname), group = strings.clone(gname), world = wf})
 	normal_m := linalg.transpose(linalg.inverse(linalg.matrix3_from_matrix4(world)))
 	flip := linalg.determinant(world) < 0
 	for mesh in children(d, geom, "mesh") {
@@ -181,6 +187,8 @@ add_geometry :: proc(d: ^Dae, geom: xml.Element_ID, world: matrix[4, 4]f64, boun
 				for k in 1 ..< nc - 1 {
 					append(&d.b.mesh.face_poly, d.poly_count)
 					append(&d.b.mesh.face_material, mat)
+					append(&d.b.mesh.face_mat, mat)
+					append(&d.b.mesh.face_object, obj)
 					order := flip ? [3]int{0, k + 1, k} : [3]int{0, k, k + 1}
 					for o in order {
 						corner := poly[o * stride:][:stride]
@@ -239,7 +247,8 @@ add_node :: proc(d: ^Dae, node: xml.Element_ID, parent: matrix[4, 4]f64) {
 		for bm in children(d, ig, "bind_material") do for tc in children(d, bm, "technique_common") do for im in children(d, tc, "instance_material") {
 			bound[attr(d, im, "symbol")] = attr(d, im, "target")
 		}
-		if g, ok := lookup(d, attr(d, ig, "url")); ok do add_geometry(d, g, world, bound)
+		name := attr(d, node, "name") != "" ? attr(d, node, "name") : attr(d, node, "id")
+		if g, ok := lookup(d, attr(d, ig, "url")); ok do add_geometry(d, g, world, bound, name)
 	}
 	for inode in children(d, node, "instance_node") {
 		if n, ok := lookup(d, attr(d, inode, "url")); ok do add_node(d, n, world)
@@ -285,7 +294,12 @@ load_dae :: proc(path: string) -> (m: Mesh, ok: bool) {
 	// Base colour textures (Texture edges, Parts).
 	any_tex := false
 	for id in d.mat_ids {
-		img := image_near_model(path, material_texture(&d, id))
+		tex := material_texture(&d, id)
+		mname := id
+		if el, has := d.by_id[id]; has && attr(&d, el, "name") != "" do mname = attr(&d, el, "name")
+		tex_path, _ := texture_path_near_model(path, tex)
+		append(&b.mesh.materials, Mesh_Material{name = strings.clone(mname), color = 1, texture = tex_path})
+		img := image_near_model(path, tex)
 		if img.w > 0 do any_tex = true
 		append(&b.mesh.images, img)
 	}

@@ -625,6 +625,9 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 		r.utilization = r.uv_area - dup
 		r.stacked = 0
 		for s in c.stack_of do if s >= 0 do r.stacked += 1
+		delete(r.face_stacked)
+		r.face_stacked = make([]bool, nf)
+		for t in 0 ..< nf do if ch := c.face_chart[t]; ch >= 0 && is_stacked(c, int(ch)) do r.face_stacked[t] = true
 	}
 
 	if layout != nil {

@@ -23,6 +23,13 @@ typedef struct {
 	int has_uvs;
 	int has_normals;
 	char error[512];
+	// For the export (appended last, so older Odin code still lines up):
+	unsigned int *face_node;  // per triangle: index into the mesh nodes below
+	unsigned int node_count;  // nodes that carry a mesh, in scene order
+	char **node_names;        // per node
+	double *node_matrix;      // per node: 12 doubles, geometry_to_world as 4 columns (x, y, z axes, translation), Y up
+	char **material_names;    // per material
+	float *material_color;    // per material: RGBA base colour
 } ozone_fbx_mesh;
 
 static int grow(ozone_fbx_mesh *out, size_t *cap, size_t need) {
@@ -41,6 +48,9 @@ static int grow(ozone_fbx_mesh *out, size_t *cap, size_t need) {
 	unsigned int *fid = (unsigned int *)realloc(out->face_ids, (c / 3 + 1) * sizeof(unsigned int));
 	if (!fid) return 0;
 	out->face_ids = fid;
+	unsigned int *fnode = (unsigned int *)realloc(out->face_node, (c / 3 + 1) * sizeof(unsigned int));
+	if (!fnode) return 0;
+	out->face_node = fnode;
 	int *fm = (int *)realloc(out->face_material, (c / 3 + 1) * sizeof(int));
 	if (!fm) return 0;
 	out->face_material = fm;
@@ -54,12 +64,19 @@ void ozone_fbx_free(ozone_fbx_mesh *m) {
 	free(m->uvs);
 	free(m->face_ids);
 	free(m->face_material);
+	free(m->face_node);
+	for (unsigned int i = 0; i < m->node_count; i++) if (m->node_names) free(m->node_names[i]);
+	free(m->node_names); free(m->node_matrix);
+	m->face_node = NULL; m->node_names = NULL; m->node_matrix = NULL; m->node_count = 0;
 	for (unsigned int i = 0; i < m->material_count; i++) {
+		if (m->material_names) free(m->material_names[i]);
 		if (m->tex_file) free(m->tex_file[i]);
 		if (m->tex_relative) free(m->tex_relative[i]);
 		if (m->tex_data) free(m->tex_data[i]);
 	}
 	free(m->tex_file); free(m->tex_relative); free(m->tex_data); free(m->tex_size);
+	free(m->material_names); free(m->material_color);
+	m->material_names = NULL; m->material_color = NULL;
 	m->tex_file = m->tex_relative = NULL;
 	m->tex_data = NULL;
 	m->tex_size = NULL;
@@ -107,7 +124,9 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 		out->tex_relative = (char **)calloc(out->material_count, sizeof(char *));
 		out->tex_data = (unsigned char **)calloc(out->material_count, sizeof(unsigned char *));
 		out->tex_size = (size_t *)calloc(out->material_count, sizeof(size_t));
-		if (!out->tex_file || !out->tex_relative || !out->tex_data || !out->tex_size) { strcpy(out->error, "out of memory"); ufbx_free_scene(scene); ozone_fbx_free(out); return 0; }
+		out->material_names = (char **)calloc(out->material_count, sizeof(char *));
+		out->material_color = (float *)calloc(out->material_count * 4, sizeof(float));
+		if (!out->tex_file || !out->tex_relative || !out->tex_data || !out->tex_size || !out->material_names || !out->material_color) { strcpy(out->error, "out of memory"); ufbx_free_scene(scene); ozone_fbx_free(out); return 0; }
 		// A scene with exactly one texture file that no material's colour uses
 		// (exporters sometimes leave it unconnected): it is the colour texture.
 		ufbx_texture *only = NULL;
@@ -118,7 +137,13 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 		}
 		if (files != 1) only = NULL;
 		for (size_t i = 0; i < scene->materials.count; i++) {
-			ufbx_texture *t = base_texture(scene->materials.data[i]);
+			ufbx_material *mat = scene->materials.data[i];
+			out->material_names[i] = copy_string(mat->name);
+			ufbx_vec4 col = { 1, 1, 1, 1 };
+			if (mat->pbr.base_color.has_value) col = mat->pbr.base_color.value_vec4;
+			else if (mat->fbx.diffuse_color.has_value) { col.x = mat->fbx.diffuse_color.value_vec3.x; col.y = mat->fbx.diffuse_color.value_vec3.y; col.z = mat->fbx.diffuse_color.value_vec3.z; }
+			for (int k = 0; k < 4; k++) out->material_color[4 * i + k] = (float)col.v[k];
+			ufbx_texture *t = base_texture(mat);
 			if (!t) t = only;
 			if (!t) continue;
 			out->tex_file[i] = copy_string(t->filename);
@@ -134,6 +159,9 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 	int any_uv = 0, all_uv = 1;
 	uint32_t *tri = NULL;
 	size_t tri_cap = 0;
+	out->node_names = (char **)calloc(scene->nodes.count + 1, sizeof(char *));
+	out->node_matrix = (double *)calloc((scene->nodes.count + 1) * 12, sizeof(double));
+	if (!out->node_names || !out->node_matrix) { strcpy(out->error, "out of memory"); goto fail; }
 	for (size_t ni = 0; ni < scene->nodes.count; ni++) {
 		ufbx_node *node = scene->nodes.data[ni];
 		ufbx_mesh *mesh = node->mesh;
@@ -143,6 +171,9 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 		int flip = ufbx_matrix_determinant(&world) < 0; // mirrored: winding reverses
 		int has_uv = mesh->vertex_uv.exists;
 		if (has_uv) any_uv = 1; else all_uv = 0;
+		unsigned int node_id = out->node_count++;
+		out->node_names[node_id] = copy_string(node->name);
+		for (int k = 0; k < 4; k++) for (int j = 0; j < 3; j++) out->node_matrix[12 * node_id + 3 * k + j] = world.cols[k].v[j];
 		size_t need_tri = mesh->max_face_triangles * 3;
 		if (need_tri > tri_cap) {
 			uint32_t *t = (uint32_t *)realloc(tri, need_tri * sizeof(uint32_t));
@@ -162,6 +193,7 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 			} else if (mesh->materials.count > 0 && mesh->materials.data[0]) mat = (int)mesh->materials.data[0]->typed_id;
 			for (uint32_t t = 0; t < n_tri; t++) {
 				out->face_ids[count / 3] = polygon;
+				out->face_node[count / 3] = node_id;
 				out->face_material[count / 3] = mat;
 				for (int k = 0; k < 3; k++) {
 					uint32_t ix = tri[3 * t + (flip ? (3 - k) % 3 : k)];

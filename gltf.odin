@@ -20,18 +20,19 @@ Gltf :: struct {
 	scene:              Maybe(int),
 	scenes:             []struct { nodes: []int },
 	nodes:              []Gltf_Node,
-	meshes:             []struct { primitives: []Gltf_Primitive },
+	meshes:             []struct { primitives: []Gltf_Primitive, name: string },
 	accessors:          []Gltf_Accessor,
 	bufferViews:        []Gltf_View,
 	buffers:            []struct { uri: string, byteLength: int },
-	materials:          []struct { pbrMetallicRoughness: struct { baseColorTexture: Maybe(struct { index: int }) } },
+	materials:          []struct { name: string, pbrMetallicRoughness: struct { baseColorTexture: Maybe(struct { index: int }), baseColorFactor: Maybe([4]f32) } },
 	textures:           []struct { source: Maybe(int) },
-	images:             []struct { uri: string, bufferView: Maybe(int) },
+	images:             []struct { uri: string, bufferView: Maybe(int), mimeType: string },
 	extensionsRequired: []string,
 }
 
 @(private = "file")
 Gltf_Node :: struct {
+	name:        string,
 	mesh:        Maybe(int),
 	children:    []int,
 	matrix_:     Maybe([16]f32) `json:"matrix"`,
@@ -232,6 +233,10 @@ load_gltf :: proc(path: string) -> (m: Mesh, ok: bool) {
 		if mi, has_mesh := node.mesh.?; has_mesh && mi >= 0 && mi < len(doc.meshes) {
 			normal_m := linalg.transpose(linalg.inverse(linalg.matrix3_from_matrix4(world)))
 			flip := linalg.determinant(world) < 0 // mirrored: winding reverses
+			// One object per node that shows a mesh (for the export).
+			obj := i32(len(ctx.b.mesh.objects))
+			name := node.name != "" ? node.name : doc.meshes[mi].name != "" ? doc.meshes[mi].name : fmt.tprintf("mesh_%d", mi)
+			append(&ctx.b.mesh.objects, Mesh_Object{name = strings.clone(name), group = strings.clone(doc.meshes[mi].name), world = world})
 			for prim in doc.meshes[mi].primitives {
 				if (prim.mode.? or_else 4) != 4 do continue // triangles only
 				p_i, has_p := prim.attributes["POSITION"]
@@ -251,6 +256,8 @@ load_gltf :: proc(path: string) -> (m: Mesh, ok: bool) {
 				mat := i32(prim.material.? or_else -1)
 				for c0 := 0; c0 + 2 < count; c0 += 3 {
 					append(&ctx.b.mesh.face_material, mat)
+					append(&ctx.b.mesh.face_mat, mat)
+					append(&ctx.b.mesh.face_object, obj)
 					for k in order {
 						vi := c0 + k
 						if indexed {
@@ -295,8 +302,10 @@ load_gltf :: proc(path: string) -> (m: Mesh, ok: bool) {
 	}
 	// Base colour textures, one per material (from the GLB chunk, a data URI
 	// or a file next to the .gltf), for seams along colour edges.
-	for mat in doc.materials {
+	for mat, mi in doc.materials {
 		img: Material_Image
+		// For the export: name, base colour, and the texture's file or bytes.
+		em := Mesh_Material{name = strings.clone(mat.name != "" ? mat.name : fmt.tprintf("material_%d", mi)), color = mat.pbrMetallicRoughness.baseColorFactor.? or_else 1}
 		tex, has_tex := mat.pbrMetallicRoughness.baseColorTexture.?
 		if has_tex && tex.index >= 0 && tex.index < len(doc.textures) {
 			if s, has_s := doc.textures[tex.index].source.?; has_s && s >= 0 && s < len(doc.images) {
@@ -304,23 +313,31 @@ load_gltf :: proc(path: string) -> (m: Mesh, ok: bool) {
 				if vi, has_v := im.bufferView.?; has_v && vi >= 0 && vi < len(doc.bufferViews) {
 					v := doc.bufferViews[vi]
 					if v.buffer >= 0 && v.buffer < len(r.buffers) && v.byteOffset + v.byteLength <= len(r.buffers[v.buffer]) {
-						img = image_from_bytes(r.buffers[v.buffer][v.byteOffset:][:v.byteLength])
+						bytes := r.buffers[v.buffer][v.byteOffset:][:v.byteLength]
+						img = image_from_bytes(bytes)
+						em.embedded = mesh_add_embedded(&b.mesh, bytes)
 					}
 				} else if strings.has_prefix(im.uri, "data:") {
 					if comma := strings.index_byte(im.uri, ','); comma >= 0 {
 						decoded, derr := base64.decode(im.uri[comma + 1:], allocator = alloc)
-						if derr == nil do img = image_from_bytes(decoded)
+						if derr == nil {
+							img = image_from_bytes(decoded)
+							em.embedded = mesh_add_embedded(&b.mesh, decoded)
+						}
 					}
 				} else if im.uri != "" {
 					uri, _ := strings.replace_all(im.uri, "%20", " ", alloc)
 					p, _ := filepath.join({dir, uri}, alloc)
 					img = image_from_file(p)
+					em.texture = strings.clone(p)
 				}
 			}
 		}
 		append(&b.mesh.images, img)
+		append(&b.mesh.materials, em)
 	}
 	for &fm in b.mesh.face_material do if int(fm) >= len(b.mesh.images) do fm = -1
+	for &fm in b.mesh.face_mat do if int(fm) >= len(b.mesh.materials) do fm = -1
 
 	if !has_uv do clear(&b.mesh.uvs)
 	if !normals_ok do clear(&b.mesh.normals) // computed by mesh_load

@@ -158,7 +158,8 @@ texbake_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, arg
 	obj, _ := filepath.join({dir, "ozone_bake.obj"}, context.temp_allocator)
 	mtl, _ := filepath.join({dir, "ozone_bake.mtl"}, context.temp_allocator)
 	defer { os.remove(obj); os.remove(mtl) }
-	saved := save_obj(obj, cube, r.uvs, r.uv_index, "ozone_bake_texture.png")
+	tex, _ := filepath.join({dir, "ozone_bake_texture.png"}, context.temp_allocator)
+	saved := save_obj(obj, cube, r.uvs, r.uv_index, {texture = tex})
 	data, rerr := os.read_entire_file(mtl, context.temp_allocator)
 	check(failures, saved && rerr == nil && strings.contains(string(data), "map_Kd ozone_bake_texture.png"), "OBJ: material file names the baked texture")
 }

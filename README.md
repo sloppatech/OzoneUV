@@ -21,7 +21,8 @@ seams on the model and the charts in the square, save.
 3. Press **Unwrap** (or Space). Change settings on the left; the unwrap runs
    again by itself.
 4. **Save** (Ctrl+S) writes `<name>_uv.<ext>` next to the model, plus
-   `<name>_uv_layout.png` if **Layout PNG** is on.
+   `<name>_uv_layout.png` if **Layout PNG** is on. **Lightmap UVs** adds a
+   second UV set for lightmaps; **Drop copies** leaves stacked copies out.
 
 Rest the mouse on any setting for a moment to see what it does.
 
@@ -130,6 +131,8 @@ Same settings as the GUI. Common options:
 --material-squares own|udim   each material its own square or UDIM tile
 --stack-tile right|up|down    where offset stacked copies go
 --straighten [L]     straight, horizontal strips (at most L stretch, default 5)
+--lightmap [RES]     also write a lightmap UV set (default 128 texels)
+--drop-stacked-copies  leave stacked copies out of the file
 ```
 
 `OzoneUV --help` lists them all.
@@ -138,12 +141,13 @@ Same settings as the GUI. Common options:
 
 - **Read:** OBJ, glTF/GLB, FBX, Collada. `.blend` and USD through Blender
   (see `converters.ini`).
-- **Write:** GLB, glTF, FBX (binary 7.4), OBJ: one combined mesh with
-  positions, normals and the new UVs.
-- Not supported: Draco and meshopt compression in glTF; writing back the
-  file's materials, separate objects or extra UV sets. The one material
-  written is the baked chart texture (OBJ via `.mtl`, glTF via an image URI;
-  FBX gets none, the PNG is written next to it).
+- **Write:** GLB, glTF, FBX (binary 7.4), OBJ: the source's objects and
+  per-face materials, positions, normals and the new UVs; glTF and FBX keep
+  each object's transform. A lightmap set is UV1 / `TEXCOORD_1` / FBX UV
+  layer 1, and for OBJ a second file `<name>_lightmap.obj`. See
+  `docs/export.md`.
+- Not supported: Draco and meshopt compression in glTF; node hierarchies
+  (objects are written flat, each with its world transform).
 
 ## GPU
 
