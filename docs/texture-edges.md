@@ -47,7 +47,7 @@ review found (`REFERENCES.md`, section 5), no published unwrapper uses this.
 - **Hard-surface models** (Reloj) hardly change: there, the geometry
   decides.
 - **To judge:** whether seams on colour edges look better can only be seen
-  on the model in 3D. That's for the artist.
+  on the model in 3D.
 
 ## Test
 

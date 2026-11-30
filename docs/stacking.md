@@ -85,7 +85,7 @@ two halves then stack as mirrored copies.
   plane through fine structure, such as the Kompass's letters, zig-zags and
   would make hundreds of small charts.
 - **Touching allowed:** the two halves touch at the plane, which rule 13
-  normally forbids. The user switches this on knowingly. With tangent-space
+  normally forbids; Mirror halves is an explicit setting. With tangent-space
   normal maps the mirror line can show a seam, especially where the surface
   there isn't flat.
 - **Mirrored texture:** both halves show the same texture, mirrored, so
@@ -131,8 +131,8 @@ retopology, the dog), the second half takes the first half's charts:
 
 ## Charts of the same outline within a piece, and exact overlap (added 2026-11-29)
 
-The user expected the Kompass letters to appear once: the two W charts (the
-letter's top and its bottom) laid on top of each other.
+A letter on the Kompass should take its texture space once: the two W charts
+(the letter's top and its bottom) lie on top of each other.
 
 - **Within a piece:** "Stack copies" now also compares the charts within a
   piece, not only separate pieces. Two charts of the same outline,
@@ -140,8 +140,8 @@ letter's top and its bottom) laid on top of each other.
   back, a cube's opposite faces. Charts that touch never stack (rule 13).
   A chart that is already an original is never made a copy, so stacks don't
   chain.
-- **"Offset copies"** (off by default since 2026-11-30, when the user ruled
-  that no part may lie outside the UV square; CLI `--stack-offset` turns it on):
+- **"Offset copies"** (off by default since 2026-11-30: no UV may lie
+  outside the square; CLI `--stack-offset` turns it on):
   - **off:** copies lie exactly on their original inside the 0–1 square;
   - **on:** copies are moved by U + 1, so bakers see one copy.
 

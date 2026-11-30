@@ -5,8 +5,7 @@
 
 ## Why
 
-The user asked why the Kompass's N, S, W, O letters appear twice in the UV
-map. Each letter is a solid extruded shape: its top face, and its bottom
+The Kompass's N, S, W, O letters appeared twice in the UV map. Each letter is a solid extruded shape: its top face, and its bottom
 face lying on the dial floor, are both letter-shaped (the bottom mirrored).
 Nobody can ever see the bottom, but it took texture space like the top.
 

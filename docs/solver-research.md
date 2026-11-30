@@ -87,7 +87,7 @@ next step.
      is typically lower on meshes (not measured here).
 3. **Cutting.** Keep the dissection tree and re-order only what a cut changed
    (Parth's idea, written from the paper). Then OptCuts-style cut search and
-   Variational Surface Cutting, which give your artist's "one cut" or
+   Variational Surface Cutting, which give the "one cut" or
    "two mirrored cuts" on a sphere.
 4. **Packing** of our own (skyline + TABI-style compaction), then xatlas can
    go.

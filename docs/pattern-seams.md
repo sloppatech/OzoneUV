@@ -1,12 +1,12 @@
 # Pattern-making seams
 
 2026-11-30. Code: `crossfield.odin` (field), `cut.odin` (edge costs).
-Settings: "Cross field" (GUI, FOLLOW) and `--cross-field F`, 0..1, default 0.5 (since 2026-11-30, after the user's test on waifu026 with Parts Main).
+Settings: "Cross field" (GUI, FOLLOW) and `--cross-field F`, 0..1, default 0.5 (since 2026-11-30).
 View: "Field".
 
 ## Why
 
-Seam placement is the artist's main complaint. Our cutter splits wherever
+Seam placement is the weakest part of the result. Our cutter splits wherever
 stretch demands it, by shape-blind fields (axes, spectral, distance from the
 tips). A pattern maker, and a texture artist, places seams by the shape's
 structure instead:

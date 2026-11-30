@@ -113,7 +113,7 @@ length at Quality 0.7.
     from the split fields.
 - **Seam placement for games** isn't there yet:
   - ambient occlusion (seams under the chin, between legs),
-  - the artist's seam brush,
+  - the seam brush,
   - choosing *where* a sphere's slit or equator goes (for example facing
     away from the camera, or on the underside).
 - **Packing** of large, ragged pieces is 50–60% at low Quality. Our own

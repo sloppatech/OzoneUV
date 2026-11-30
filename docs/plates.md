@@ -5,8 +5,7 @@
 
 ## Why
 
-The user asked why the Monster can's pull tab looks different on top and
-bottom after unwrapping:
+The Monster can's pull tab came out different on top and bottom:
 - **The tab's top meets its walls through a bevel,** which isn't sharp, so
   the cutter kept top and walls as one piece. Flattened, that made a wavy
   chart.
