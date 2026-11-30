@@ -85,6 +85,7 @@ App :: struct {
 	poly_wire_uv:  [dynamic][2][2]f32, // the same in UV space
 	press_pos:     [2]f32, // where the last mouse button went down (click or drag?)
 	panel_scroll:  f32, // settings panel: how far it is scrolled (only when the window is too short)
+	save_png:      bool, // Save also writes the UV layout as <name>_layout.png
 	panel_h:       f32, // and how tall its content was last frame
 	seam_lines:    [dynamic][2][3]f32, // display space
 	outline:       [dynamic][2][2]f32, // chart borders in UV space
@@ -463,9 +464,40 @@ pick_chart_uv :: proc(app: ^App, area: rl.Rectangle, mouse: [2]f32) {
 			if (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0) { app.sel_face = t; break }
 		}
 	}
+	if app.sel_face >= 0 do frame_chart(app) // the 3D view jumps to it
 	after_pick(app)
 }
 
+// Turns the 3D view to the selected chart: centred, zoomed to fit, seen from
+// the side it faces (a chart wrapped all round, like a tube, keeps the angle).
+frame_chart :: proc(app: ^App) {
+	sel := selected_chart(app)
+	r, ok := displayed(app)
+	if sel < 0 || !ok do return
+	m := &app.mesh
+	lo, hi := [3]f32{max(f32), max(f32), max(f32)}, [3]f32{min(f32), min(f32), min(f32)}
+	nrm: [3]f32
+	area: f32
+	for ch, f in r.face_chart do if ch == sel {
+		p0 := display_pos(app, m.positions[m.indices[3 * f]])
+		p1 := display_pos(app, m.positions[m.indices[3 * f + 1]])
+		p2 := display_pos(app, m.positions[m.indices[3 * f + 2]])
+		for p in ([3][3]f32{p0, p1, p2}) { lo = linalg.min(lo, p); hi = linalg.max(hi, p) }
+		cr := linalg.cross(p1 - p0, p2 - p0)
+		nrm += cr // area-weighted
+		area += linalg.length(cr)
+	}
+	if area <= 0 do return
+	app.target = (lo + hi) / 2
+	radius := max(linalg.length(hi - lo) / 2, 0.01)
+	app.dist = clamp(radius / math.tan(math.to_radians(f32(20))) * 1.3, 0.05, 50)
+	// Facing direction only if the chart mostly faces one way.
+	if linalg.length(nrm) > 0.3 * area {
+		n := linalg.normalize(nrm)
+		app.yaw = math.atan2(n.x, n.z)
+		app.pitch = clamp(math.asin(clamp(n.y, -1, 1)), -1.5, 1.5)
+	}
+}
 // Selects the chart of the face under the mouse in the 3D view, or none.
 pick_chart_3d :: proc(app: ^App, area: rl.Rectangle, mouse: [2]f32) {
 	app.sel_face = -1
@@ -617,11 +649,16 @@ default_out_path :: proc(mesh_path: string) -> string {
 	return p
 }
 
-// Writes the mesh with its new UVs, and the layout PNG next to it.
+// Writes the mesh with its new UVs, and (if wanted) the layout PNG next to it.
 save_output :: proc(app: ^App, path: string) {
 	if !app.has_result do return
 	layout := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), "_layout.png"}, context.temp_allocator)
 	ok := save_mesh(path, app.mesh, app.result.uvs, app.result.uv_index)
+	if !app.save_png {
+		if ok do set_status(app, "Saved %s", filepath.base(path))
+		else do set_status(app, "FAILED to save %s", path)
+		return
+	}
 	ok_png := ok && save_layout_png(app.mesh, app.result, min(app.params.resolution, 4096), layout)
 	if ok && ok_png do set_status(app, "Saved %s and %s", filepath.base(path), filepath.base(layout))
 	else do set_status(app, "FAILED to save %s", ok ? layout : path)
@@ -818,7 +855,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	theme_apply()
 	defer theme_unload()
 
-	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1}
+	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true}
 	frame_model(&app)
 	app.checker = make_checker()
 	app.shader = rl.LoadShaderFromMemory(VS, FS)
@@ -1148,7 +1185,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				}
 			}
 		}
-		if panel_button(&p, "Save", "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats OzoneUV can't write), and the UV layout as <name>_uv_layout.png (Ctrl+S).", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
+		if panel_button(&p, "Save", "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats OzoneUV can't write), and, with Layout PNG on, the UV layout as <name>_uv_layout.png (Ctrl+S).", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
 		if panel_button(&p, "Save as...", "Choose where to save the mesh with its new UVs; the layout PNG goes next to it.", app.has_result) {
 			if path, ok := save_file_dialog(default_out_path(app.mesh_path)); ok {
 				save_output(&app, path)
@@ -1156,6 +1193,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			}
 		}
 
+		panel_check(&p, "Layout PNG", &app.save_png, "Save also writes the UV layout as an image next to the model (<name>_uv_layout.png). Off: only the model file (FBX, OBJ, glTF).")
 		panel_section(&p, "UNWRAP")
 		panel_field(&p, "Size", "The texture size the charts are packed for. Padding and the packing grid are in texels of this size.")
 		{

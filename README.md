@@ -55,7 +55,7 @@ none**.
 | Control | What it does |
 |---|---|
 | Unwrap / Space | Run in the background; the window stays responsive |
-| Save / Ctrl+S | Write `<name>_uv.<ext>` (same format as the input if OzoneUV can write it, else `.glb`) and `<name>_uv_layout.png` next to the mesh |
+| Save / Ctrl+S | Write `<name>_uv.<ext>` (same format as the input if OzoneUV can write it, else `.glb`) and `<name>_uv_layout.png` next to the mesh; turn off **Layout PNG** to save only the model file |
 | Save as… | Choose where and the format: `.glb`, `.gltf`, `.fbx` (binary FBX 7.4) or `.obj`; the layout PNG goes next to it |
 | Size 512 / 1K / 2K / 4K | Texture size the charts are packed for |
 | Padding | Texels between charts, so mipmaps don't bleed |
@@ -81,7 +81,7 @@ none**.
 | Tiles | How often the checker or texture repeats |
 | Overlay: Wireframe (W), Seams | Lines over the views |
 | 3D view | Click: select the chart. Drag: orbit. Right-drag: pan. Wheel: zoom. F: reset |
-| UV view | Click: select the chart. Drag: pan. Wheel: zoom at the cursor |
+| UV view | Click: select the chart (the 3D view jumps to it). Drag: pan. Wheel: zoom at the cursor |
 
 Changing a setting re-runs the unwrap when you let go of the control; brush
 strokes wait for **Unwrap**. After painting, the charts that didn't change keep their place in the square,
