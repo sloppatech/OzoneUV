@@ -1342,7 +1342,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 		ui_why = why_free
 		panel_field(&p, "Thin plates", "Thin flat pieces (a can's pull tab, a card, a blade, a coin) get three charts: front, back, and the strip around the edge. Front and back then have the same outline.", free)
-		panel_check(&p, "Front, back, edge", &app.params.plates, "Cut thin plates where their faces turn from front or back to the edge (over 45°). More seams on models with many plates (gears), but front and back match.", free)
+		panel_check(&p, "Front, back, edge", &app.params.plates, "Cut thin plates where their faces turn from front or back to the edge (over 45°). More seams on models with many plates (gears), but front and back match. Frames of mitred bars (a window or picture frame) are also cut at their joints, so each bar is a chart of its own.", free)
+		ui_why = why_free
+		panel_field(&p, "Pattern", "Seams as a pattern maker places them.", free)
+		panel_check(&p, "Darts", &app.params.darts, "Where a chart is too stretched, first try a slit (a dart) from its edge towards the stretched place, as in sewing, instead of cutting the chart in two. Kept only if it is enough and shorter than the cut. Fewer charts on organic models; on hard-surface models charts can come out larger and more stretched.", free)
+		ui_why = why_free
+		panel_check(&p, "Mirrored seams", &app.params.sym_seams, "On mirror-symmetric pieces, the seams of one half are mirrored onto the other (the halves are not stacked; for that use Stack: Halves). Cuts twice, so it takes longer.", free && !(app.params.stack && app.params.mirror))
 		ui_why = why_free
 		panel_field(&p, "From the file", "Seams that are already in the file become seams here too. OzoneUV still adds seams where a chart would stretch too much, unless Extra seams is None.", ozone)
 		has_file_uvs := app.has_mesh && len(app.mesh.uvs) == len(app.mesh.indices)
