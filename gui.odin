@@ -715,16 +715,19 @@ default_out_path :: proc(mesh_path: string) -> string {
 save_output :: proc(app: ^App, path: string) {
 	if !app.has_result do return
 	layout := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), "_layout.png"}, context.temp_allocator)
-	ok := save_mesh(path, app.mesh, app.result.uvs, app.result.uv_index)
+	// Textures dropped on charts: baked into <name>_uv_texture.png, which the model's material uses (texbake.odin).
+	tex_path, baked, ok_tex := save_chart_texture(app, path)
+	ok := save_mesh(path, app.mesh, app.result.uvs, app.result.uv_index, baked && ok_tex ? filepath.base(tex_path) : "")
 	// The painted marks go with the saved model too (opening it later brings them back).
 	if ok && (app.marks.version > 0 || len(app.edit.pins) > 0) do _ = save_marks_and_pins(app, path)
+	tex_note := baked ? (ok_tex ? fmt.tprintf(", %s", filepath.base(tex_path)) : fmt.tprintf("  (FAILED to write %s)", filepath.base(tex_path))) : ""
 	if !app.save_png {
-		if ok do set_status(app, "Saved %s", filepath.base(path))
+		if ok do set_status(app, "Saved %s%s", filepath.base(path), tex_note)
 		else do set_status(app, "FAILED to save %s", path)
 		return
 	}
 	ok_png := ok && save_layout_png(app.mesh, app.result, min(app.params.resolution, 4096), layout)
-	if ok && ok_png do set_status(app, "Saved %s and %s", filepath.base(path), filepath.base(layout))
+	if ok && ok_png do set_status(app, "Saved %s and %s%s", filepath.base(path), filepath.base(layout), tex_note)
 	else do set_status(app, "FAILED to save %s", ok ? layout : path)
 }
 
@@ -1064,6 +1067,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					pick_drop_target(&app, pos)
 					load_texture(&app, sel_tex)
 				}
+				// OZONE_SAVE=<model path>: Save there (with any chart textures baked).
+				if sp := os.get_env("OZONE_SAVE", context.temp_allocator); sp != "" { save_output(&app, sp); fmt.printfln("autotest: %s", app.status) }
 				// OZONE_EDITTEST=1: two charts selected (Ctrl+click), turned, re-packed, pinned (chartedit.odin).
 				if os.get_env("OZONE_EDITTEST", context.temp_allocator) != "" {
 					r := &app.result
