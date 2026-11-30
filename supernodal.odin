@@ -377,26 +377,31 @@ team_end :: proc(t: ^Team) {
 // results are the same on every machine.
 @(private = "file")
 apply_pivots :: proc "contextless" (F: []f64, m, k0, k1, t0, t1: int, d: []f64) {
-	if has_avx do apply_pivots_avx(F, m, k0, k1, t0, t1, d)
-	else do apply_pivots_sse(F, m, k0, k1, t0, t1, d)
+	when ODIN_ARCH == .amd64 {
+		if has_avx { apply_pivots_avx(F, m, k0, k1, t0, t1, d); return }
+	}
+	apply_pivots_sse(F, m, k0, k1, t0, t1, d)
 }
 
-@(private = "file", enable_target_feature = "avx")
-apply_pivots_avx :: #force_no_inline proc "contextless" (F: []f64, m, k0, k1, t0, t1: int, d: []f64) {
-	apply_pivots_body(F, m, k0, k1, t0, t1, d)
+when ODIN_ARCH == .amd64 {
+	@(private = "file", enable_target_feature = "avx")
+	apply_pivots_avx :: #force_no_inline proc "contextless" (F: []f64, m, k0, k1, t0, t1: int, d: []f64) {
+		apply_pivots_body(F, m, k0, k1, t0, t1, d)
+	}
+
+	@(private = "file")
+	has_avx: bool
+
+	@(init, private = "file")
+	detect_avx :: proc "contextless" () {
+		has_avx = .avx in sysinfo.cpu_features()
+	}
 }
 
+// Without AVX (and on other processors, e.g. arm64): the same operations.
 @(private = "file")
 apply_pivots_sse :: #force_no_inline proc "contextless" (F: []f64, m, k0, k1, t0, t1: int, d: []f64) {
 	apply_pivots_body(F, m, k0, k1, t0, t1, d)
-}
-
-@(private = "file")
-has_avx: bool
-
-@(init, private = "file")
-detect_avx :: proc "contextless" () {
-	has_avx = .avx in sysinfo.cpu_features()
 }
 
 @(private = "file")
