@@ -91,6 +91,7 @@ App :: struct {
 	press_pos:     [2]f32, // where the last mouse button went down (click or drag?)
 	panel_scroll:  f32, // settings panel: how far it is scrolled (only when the window is too short)
 	save_png:      bool, // Save also writes the UV layout as <name>_layout.png
+	straighten_limit: f32, // the Straighten slider (kept while Straighten is off)
 	panel_h:       f32, // and how tall its content was last frame
 	seam_lines:    [dynamic][2][3]f32, // display space
 	outline:       [dynamic][2][2]f32, // chart borders in UV space
@@ -696,6 +697,7 @@ poll_job :: proc(app: ^App) {
 	if fs := app.result.file_seams; fs.uv_edges + fs.hard_edges > 0 do again = fmt.tprintf("%s  (seams from the file: %d UV, %d hard edges)", again, fs.uv_edges, fs.hard_edges)
 	if app.result.file_seams.flat_shaded do again = fmt.tprintf("%s  (hard edges ignored: the file is flat-shaded)", again)
 	if app.result.plates > 0 do again = fmt.tprintf("%s  (%d thin plate%s)", again, app.result.plates, app.result.plates == 1 ? "" : "s")
+	if app.result.straightened > 0 do again = fmt.tprintf("%s  (%d strip%s straightened)", again, app.result.straightened, app.result.straightened == 1 ? "" : "s")
 	if app.result.forced_cuts > 0 do again = fmt.tprintf("%s  (%d piece%s needed a seam to lie flat)", again, app.result.forced_cuts, app.result.forced_cuts == 1 ? "" : "s")
 	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
 	// Settings changed meanwhile: run again. Brush strokes wait for Unwrap (the artist paints several first).
@@ -930,7 +932,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	defer delete(theme_problems)
 	defer theme_unload()
 
-	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true}
+	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true, straighten_limit = STRAIGHTEN_LIMIT}
 	frame_model(&app)
 	app.checker = make_checker()
 	// The logo: window icon, and drawn in the empty model view and the status bar.
@@ -1403,6 +1405,16 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				"More cuts, adding at most 50% seam length.",
 			}, free)
 			app.params.pack_cuts = Pack_Cuts(pc)
+		}
+		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
+		panel_field(&p, "Strips", "Long thin charts (walls, bevels, rims cut open, pipes) are laid out straight, as rectangles, and packed horizontal, for trim sheets and tiling textures. Only where it adds little stretch: a strip from a leaning wall unrolls as an arc. OzoneUV seams.", ozone)
+		{
+			on := app.params.straighten > 0
+			panel_check(&p, "Straighten", &on, "Lay strips straight where that adds at most the stretch below; the others keep their arc.", ozone)
+			ui_why = ozone ? "needs Straighten" : ui_why
+			panel_slider(&p, &app.straighten_limit, 0.01, 0.2, fmt.tprintf("%.0f%% stretch", app.straighten_limit * 100), "The most stretch straightening may add (a strip's width over twice its arc radius). 5% is hard to see.", ozone && on)
+			app.straighten_limit = math.round(app.straighten_limit * 100) / 100
+			app.params.straighten = on ? app.straighten_limit : 0
 		}
 
 		panel_section(&p, "SEAMS")

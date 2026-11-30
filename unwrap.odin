@@ -55,6 +55,7 @@ Unwrap_Params :: struct {
 	material_weight: [MAX_MATERIAL_WEIGHTS]f32, // per material: texel area factor (0 = 1, normal)
 	material_squares: Material_Squares, // each material packed on its own: own 0-1 square, or UDIM tiles side by side
 	stack_tile: Stack_Tile,       // with stack_offset: where copies go (U + 1, V + 1, V - 1)
+	straighten: f32,         // > 0: strips (walls, bevels, rims cut open) laid straight if that adds at most this much stretch (0.05 = 5%) (straighten.odin)
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -112,6 +113,7 @@ Chart_Key :: struct {
 	keep_polygons: bool,
 	follow_field: f32,
 	only_my_seams: bool,
+	straighten: f32,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -127,6 +129,7 @@ Atlas_Cache :: struct {
 	hidden: int,         // hidden charts stacked or shrunk
 	plates: int,         // thin plates given front, back and edge charts
 	forced: int,         // "Only my seams": charts that needed a cut to lie flat
+	straightened: int,   // strips laid straight (straighten.odin)
 	file_seams: File_Seams, // seams taken from the file
 }
 
@@ -165,6 +168,7 @@ Unwrap_Result :: struct {
 	tiles_u, tiles_v: int, // UDIM tile columns and rows used
 	texel_density: f32, // texels per model unit at the packing size (unweighted charts; the largest group's with one square per material)
 	file_seams:   File_Seams, // seams taken from the file (fileseams.odin)
+	straightened: int,  // strips laid straight (straighten.odin)
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts
 	slim_tutte:      int, // charts where SLIM had to start from Tutte (LSCM had flips)
@@ -215,7 +219,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 	// the polygon list; nothing in it is freed here).
 	m := m
 	if !params.keep_polygons do m.face_poly = nil
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, keep_polygons = params.keep_polygons, follow_field = params.follow_field, only_my_seams = params.only_my_seams, marks = marks != nil ? marks.version : 0}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, keep_polygons = params.keep_polygons, follow_field = params.follow_field, only_my_seams = params.only_my_seams, straighten = params.straighten, marks =marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).
@@ -389,6 +393,16 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines, params.follow_field > 0 && auto ? &field : nil, params.follow_field, params.only_my_seams)
 			phase_mark("cutting and flattening")
 			cache.forced = cache.ozone.forced_cuts
+			// Strips laid straight (straighten.odin), before stacking copies them.
+			cache.straightened = 0
+			if params.straighten > 0 {
+				arena: mem.Dynamic_Arena
+				mem.dynamic_arena_init(&arena)
+				defer mem.dynamic_arena_destroy(&arena)
+				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+				cache.straightened = straighten_strips(m, &cache.ozone, params.straighten)
+				phase_mark("straightening")
+			}
 			// Stacking (stack.odin): identical pieces get their original's charts.
 			if params.stack {
 				arena: mem.Dynamic_Arena
@@ -429,6 +443,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 		prof_find, prof_shape, prof_find_calls = 0, 0, 0
 		if os.get_env("OZONE_TRACE", context.temp_allocator) != "" { prof_seen = make(map[[3]u64]int); prof_on = true }
 		err = pack_uv_charts(m, cache.ozone, params, &r, &cache.layout, stable)
+		r.straightened = cache.straightened // after packing: a dropped Box Cutter result clears r
 		if os.get_env("OZONE_TRACE", context.temp_allocator) != "" { used, what := gpu_status(); fmt.eprintfln("packing work (all threads): placement search %.0f ms in %d searches, rasterising %.0f ms; GPU %s: %s, %d rasterisations there (%.0f ms inside, %.0f ms waiting)", f64(prof_find) / 1e6, prof_find_calls, f64(prof_shape) / 1e6, used ? "used" : "not used", what, gpu_raster_calls(), f64(gpu_work_ns) / 1e6, f64(gpu_wait_ns) / 1e6); total := 0; for _, n in prof_seen do total += n; fmt.eprintfln("shapes: %d asked for, %d different (chart, angle, scale); cache %d hits, %d made (%d with the cache full)", total, len(prof_seen), prof_hits, prof_misses, prof_full); prof_hits, prof_misses, prof_full = 0, 0, 0; delete(prof_seen); prof_seen = nil; prof_on = false }
 		phase_mark("packing")
 		return
