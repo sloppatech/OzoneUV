@@ -1,0 +1,2 @@
+// The program's icon (Explorer, taskbar, Alt+Tab). Built by tools\make_logo.ps1.
+1 ICON "OzoneUV.ico"

@@ -19,8 +19,12 @@ Needs an Odin compiler (any recent nightly). raylib and stb ship with Odin.
 kept in the repository.
 
 ```
-odin build . -o:speed          # or build_release.bat
+odin build . -out:OzoneUV.exe -o:speed -resource:assets/OzoneUV.rc   # or build_release.bat
 ```
+
+`-resource` puts the logo in as the program's icon (it needs the Windows SDK's resource compiler,
+which comes with Visual Studio). The logo is `OzoneUV_Logo.svg`; after changing it, run
+`powershell -File tools\make_logo.ps1` to redraw `assets\logo_256.png` and `assets\OzoneUV.ico`.
 
 `build_deps.bat` rebuilds `lib\xatlas.lib` from `third_party\xatlas` with
 Visual Studio's C++ compiler (static CRT). You only need it when xatlas

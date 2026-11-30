@@ -4,7 +4,7 @@ rem Output: release\OzoneUV.exe. Needs only the Odin compiler (lib\xatlas.lib,
 rem lib\ufbx.lib and lib\ozone_image.lib are prebuilt; see build_deps.bat).
 
 if not exist release mkdir release
-odin build . -out:release\OzoneUV.exe -o:speed -disable-assert -vet ^
+odin build . -out:release\OzoneUV.exe -o:speed -disable-assert -vet -resource:assets\OzoneUV.rc ^
   -extra-linker-flags:"/DEBUG:NONE /OPT:REF /OPT:ICF"
 if errorlevel 1 exit /b 1
 if exist release\OzoneUV.pdb del release\OzoneUV.pdb

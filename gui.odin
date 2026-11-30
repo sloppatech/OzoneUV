@@ -25,6 +25,8 @@ import rlgl "vendor:raylib/rlgl"
 View :: enum i32 { Checker, Texture, Stretch, Charts, Hidden, Lines, Field }
 VIEW_NAMES := []string{"Checker", "Texture", "Stretch", "Charts", "Hidden", "Lines", "Field"}
 
+LOGO_PNG :: #load("assets/logo_256.png") // tools/make_logo.ps1
+
 RESOLUTIONS := []int{512, 1024, 2048, 4096}
 RESOLUTION_NAMES := []string{"512", "1K", "2K", "4K"}
 
@@ -106,6 +108,7 @@ App :: struct {
 	hover_point:   [3]f32,
 	hover_normal:  [3]f32,
 	status:        string,
+	logo:          rl.Texture2D, // the OzoneUV logo (assets/logo_256.png, built into the program)
 }
 
 // The triangles that show one texture: the corners of the model, normalised,
@@ -889,6 +892,15 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true}
 	frame_model(&app)
 	app.checker = make_checker()
+	// The logo: window icon, and drawn in the empty model view and the status bar.
+	{
+		img := rl.LoadImageFromMemory(".png", raw_data(LOGO_PNG), c.int(len(LOGO_PNG)))
+		rl.SetWindowIcon(img)
+		app.logo = rl.LoadTextureFromImage(img)
+		rl.GenTextureMipmaps(&app.logo)
+		rl.SetTextureFilter(app.logo, .TRILINEAR)
+		rl.UnloadImage(img)
+	}
 	app.shader = rl.LoadShaderFromMemory(VS, FS)
 	app.loc_light = rl.GetShaderLocation(app.shader, "lightDir")
 	app.loc_tiles = rl.GetShaderLocation(app.shader, "tiles")
@@ -980,7 +992,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					paint_at(&app, 0, app.mesh.positions[bottom], bottom)
 					app.params.quality = 0
 				}
-				if quit {} else if app.has_mesh { start_job(&app); phase = 1 } else { quit = true }
+				if quit {} else if app.has_mesh { start_job(&app); phase = 1 } else { shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); quit = true } // no mesh: the empty window
 			case phase == 1 && app.job == nil && app.has_result:
 				// OZONE_SELECT=<image>: drop that texture onto the first face's chart in the UV view.
 				if sel_tex := os.get_env("OZONE_SELECT", context.temp_allocator); sel_tex != "" {
@@ -1439,7 +1451,9 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			}
 		}
 		if !app.has_mesh {
-			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
+			ls := min(f32(220), area3.width * 0.4)
+			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {area3.x + area3.width / 2 - ls / 2, area3.y + area3.height / 2 - ls - 30, ls, ls}, {}, 0, rl.WHITE)
+			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
 		} else {
 			hint := brushing ? "drag: paint   right-drag: orbit   Ctrl+wheel or + -: size   Ctrl+Z: undo   Esc: off" : "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset"
 			// Each hint stays inside its own view.
@@ -1464,6 +1478,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		rl.DrawRectangleRec({0, sh - foot, sw, foot}, PANEL)
 		rl.DrawRectangleRec({0, sh - foot, sw, 1}, ACCENT_DARK)
 		draw_text(app.status, 14, sh - foot + (foot - FONT_SIZE) / 2, FONT_SIZE, ACCENT)
+		// The logo at the right end (over any status text that runs that far).
+		{
+			ls := foot - 8
+			rl.DrawRectangleRec({sw - ls - 16, sh - foot + 1, ls + 16, foot - 1}, PANEL)
+			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {sw - ls - 8, sh - foot + 4, ls, ls}, {}, 0, rl.WHITE)
+		}
 		ui_tooltip_draw()
 		if shot != nil {
 			rlgl.DrawRenderBatchActive()
