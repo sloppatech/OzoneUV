@@ -6,6 +6,7 @@ package ozone
 // converted to Y up; here they are welded into a Mesh like every other format.
 
 import "core:fmt"
+import "core:math/linalg"
 import "core:strings"
 
 when ODIN_OS == .Windows {
@@ -28,6 +29,12 @@ Fbx_Mesh :: struct {
 	has_uvs:     i32,
 	has_normals: i32,
 	error:       [512]u8,
+	face_node:      [^]u32,     // per triangle: index into the mesh nodes
+	node_count:     u32,
+	node_names:     [^]cstring, // per node (may be nil)
+	node_matrix:    [^]f64,     // per node: 12 doubles, 4 columns
+	material_names: [^]cstring, // per material (may be nil)
+	material_color: [^]f32,     // per material: RGBA
 }
 
 @(private = "file", default_calling_convention = "c")
@@ -52,6 +59,28 @@ load_fbx :: proc(path: string) -> (m: Mesh, ok: bool) {
 		if fm.has_uvs != 0 do append(&b.mesh.uvs, [2]f32{fm.uvs[2 * c], fm.uvs[2 * c + 1]})
 	}
 	for t in 0 ..< int(fm.corners) / 3 do append(&b.mesh.face_poly, i32(fm.face_ids[t]))
+	// For the export: the mesh nodes (name, transform) and every material.
+	for i in 0 ..< int(fm.node_count) {
+		w := linalg.MATRIX4F32_IDENTITY
+		for k in 0 ..< 4 do for j in 0 ..< 3 do w[j, k] = f32(fm.node_matrix[12 * i + 3 * k + j])
+		name := fm.node_names[i] != nil ? string(fm.node_names[i]) : fmt.tprintf("object_%d", i)
+		append(&b.mesh.objects, Mesh_Object{name = strings.clone(name), group = strings.clone(name), world = w})
+	}
+	for t in 0 ..< int(fm.corners) / 3 do append(&b.mesh.face_object, i32(fm.face_node[t]))
+	for i in 0 ..< int(fm.material_count) {
+		name := fm.material_names[i] != nil ? string(fm.material_names[i]) : fmt.tprintf("material_%d", i)
+		em := Mesh_Material{name = strings.clone(name)}
+		for k in 0 ..< 4 do em.color[k] = fm.material_color[4 * i + k]
+		if fm.tex_data[i] != nil && fm.tex_size[i] > 0 do em.embedded = mesh_add_embedded(&b.mesh, fm.tex_data[i][:fm.tex_size[i]])
+		found := false
+		if fm.tex_relative[i] != nil do em.texture, found = texture_path_near_model(path, string(fm.tex_relative[i]))
+		if !found && fm.tex_file[i] != nil {
+			delete(em.texture)
+			em.texture, _ = texture_path_near_model(path, string(fm.tex_file[i]))
+		}
+		append(&b.mesh.materials, em)
+	}
+	if fm.material_count > 0 do for t in 0 ..< int(fm.corners) / 3 do append(&b.mesh.face_mat, fm.face_material[t])
 	// Base colour textures (for Texture edges and Parts): embedded in the FBX,
 	// or files found by image_near_model (as written, next to the FBX, or in a
 	// textures folder there).
