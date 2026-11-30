@@ -1120,7 +1120,7 @@ process_faces :: proc(cu: ^Cutter, sh: ^Shared_Work, faces: []i32, trace: bool) 
 	// Only one face set of a round object exists before its first split, so
 	// this check-then-increment cannot race.
 	capped := round && sync.atomic_load(&cu.splits[root]) >= 1
-	if !cu.only_marked && !(energy <= cu.max_energy || small || capped) {
+	if !cu.only_marked && !(energy <= cu.max_energy || small || capped) && !sync.atomic_load(&unwrap_cancel) {
 		a, b, split_ok = split_piece(cu, faces)
 		if split_ok do sync.atomic_add(&cu.splits[root], 1)
 	}
