@@ -22,8 +22,9 @@ seam_marks_path :: proc(mesh_path: string, allocator := context.temp_allocator) 
 	return strings.concatenate({mesh_path, ".ozoneuv"}, allocator)
 }
 
-// Writes the marks; with nothing painted, removes the file (if any). False on a write error.
-seam_marks_save :: proc(path: string, m: Mesh, marks: Seam_Marks) -> bool {
+// Writes the marks, and `extra` lines (the GUI's pinned charts, chartedit.odin);
+// with nothing to write, removes the file (if any). False on a write error.
+seam_marks_save :: proc(path: string, m: Mesh, marks: Seam_Marks, extra := "") -> bool {
 	sb := strings.builder_make(context.temp_allocator)
 	strings.write_string(&sb, "# OzoneUV seam brush marks\n")
 	P :: proc(sb: ^strings.Builder, p: [3]f32) { fmt.sbprintf(sb, " %.9g %.9g %.9g", p.x, p.y, p.z) }
@@ -45,6 +46,10 @@ seam_marks_save :: proc(path: string, m: Mesh, marks: Seam_Marks) -> bool {
 		strings.write_string(&sb, "keep")
 		for k in 0 ..< 3 do P(&sb, m.positions[m.indices[3 * t + k]])
 		strings.write_byte(&sb, '\n')
+		any = true
+	}
+	if extra != "" {
+		strings.write_string(&sb, extra)
 		any = true
 	}
 	if !any {
@@ -126,5 +131,74 @@ seam_marks_load :: proc(path: string, m: Mesh) -> (marks: Seam_Marks, found, tot
 	}
 	found = len(hit) + len(hit_keep)
 	ok = true
+	return
+}
+
+// The GUI's pinned charts (chartedit.odin) from the same file: lines
+//   pin <n>  x y z u v  x y z u v  x y z u v
+// one per face of pin n. A face is found by its corners' positions (as for
+// "keep"); each corner gets the UV stored with its position. A pin keeps the
+// faces that were found. `found` of `total` face lines matched.
+chart_pins_load :: proc(path: string, m: Mesh) -> (pins: [dynamic]Chart_Pin, found, total: int) {
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil do return
+	lo, hi := mesh_bounds(m)
+	w := Welder{tol = max(1e-5 * f64(linalg.length(hi - lo)), 1e-6)}
+	w.cells = make(map[[3]i64][dynamic]i32, len(m.positions), context.temp_allocator)
+	w.rep = make([dynamic][3]f64, context.temp_allocator)
+	id_of := make([]i32, len(m.positions), context.temp_allocator)
+	for p, v in m.positions do id_of[v] = weld_find(&w, linalg.array_cast(p, f64), true)
+	// Faces of the mesh by their sorted corner ids.
+	face_of := make(map[[3]i32]i32, triangle_count(m), context.temp_allocator)
+	for t in 0 ..< triangle_count(m) {
+		s := [3]i32{id_of[m.indices[3 * t]], id_of[m.indices[3 * t + 1]], id_of[m.indices[3 * t + 2]]}
+		slice.sort(s[:])
+		face_of[s] = i32(t)
+	}
+	Face_Uv :: struct { face: i32, uvs: [3][2]f32 }
+	groups := make(map[int][dynamic]Face_Uv, 16, context.temp_allocator)
+	order := make([dynamic]int, context.temp_allocator)
+	text := string(data)
+	for line in strings.split_lines_iterator(&text) {
+		f := strings.fields(line, context.temp_allocator)
+		if len(f) != 17 || f[0] != "pin" do continue
+		total += 1
+		n, nok := strconv.parse_int(f[1])
+		if !nok do continue
+		ids: [3]i32
+		uv_of_id: [3][2]f32
+		good := true
+		for i in 0 ..< 3 {
+			v: [5]f64
+			for j in 0 ..< 5 { x, xok := strconv.parse_f64(f[2 + 5 * i + j]); if !xok do good = false; v[j] = x }
+			if !good do break
+			ids[i] = weld_find(&w, {v[0], v[1], v[2]}, false)
+			uv_of_id[i] = {f32(v[3]), f32(v[4])}
+			if ids[i] < 0 do good = false
+		}
+		if !good do continue
+		s := ids
+		slice.sort(s[:])
+		face, has := face_of[s]
+		if !has do continue
+		fu := Face_Uv{face = face}
+		for k in 0 ..< 3 {
+			id := id_of[m.indices[3 * int(face) + k]]
+			for i in 0 ..< 3 do if ids[i] == id do fu.uvs[k] = uv_of_id[i]
+		}
+		if !(n in groups) { groups[n] = make([dynamic]Face_Uv, context.temp_allocator); append(&order, n) }
+		append(&groups[n], fu)
+		found += 1
+	}
+	for n in order {
+		g := groups[n]
+		slice.sort_by(g[:], proc(a, b: Face_Uv) -> bool { return a.face < b.face })
+		p := Chart_Pin{faces = make([]i32, len(g)), uvs = make([][2]f32, 3 * len(g))}
+		for fu, i in g {
+			p.faces[i] = fu.face
+			for k in 0 ..< 3 do p.uvs[3 * i + k] = fu.uvs[k]
+		}
+		append(&pins, p)
+	}
 	return
 }

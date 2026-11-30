@@ -1078,3 +1078,158 @@ cached_shape :: proc(sc: ^Shape_Cache, c: Uv_Charts, info: Chart_Info, ci: int, 
 	sc.bytes += size_of(Run) * (len(kept.runs) + len(kept.raw)) + 64
 	return kept
 }
+// ---------------------------------------------------------------------------
+// Packing into free space (the GUI's "Re-pack selection" and pinned charts,
+// chartedit.odin): the charts marked in `moving` are placed, at their current
+// size, where no other chart is. The other charts stay as they are; their
+// texels (as laid out in `r`) are drawn into the grid first. Charts lying
+// wholly outside the square (stacked copies moved by U + 1) take no space.
+
+// Per chart of a result: faces, UV vertices and triangles, for make_shape.
+// `c` gets the UVs in texels. Temp-allocated.
+@(private = "file")
+result_chart_infos :: proc(r: Unwrap_Result, res: i32) -> (c: Uv_Charts, infos: []Chart_Info) {
+	n := 0
+	for ch in r.face_chart do n = max(n, int(ch) + 1)
+	c.uvs = make([dynamic][2]f32, len(r.uvs), context.temp_allocator)
+	for uv, i in r.uvs do c.uvs[i] = uv * f32(res)
+	c.uv_index = r.uv_index
+	c.face_chart = r.face_chart
+	c.chart_count = n
+	infos = make([]Chart_Info, n, context.temp_allocator)
+	faces := make([][dynamic]i32, n, context.temp_allocator)
+	for ch, f in r.face_chart do if ch >= 0 {
+		if faces[ch] == nil do faces[ch] = make([dynamic]i32, context.temp_allocator)
+		append(&faces[ch], i32(f))
+	}
+	local := make(map[u32]i32, 64, context.temp_allocator)
+	for ch in 0 ..< n {
+		clear(&local)
+		verts := make([dynamic]u32, context.temp_allocator)
+		tris := make([][3]i32, len(faces[ch]), context.temp_allocator)
+		for f, i in faces[ch] do for k in 0 ..< 3 {
+			v := r.uv_index[3 * int(f) + k]
+			id, found := local[v]
+			if !found { id = i32(len(verts)); local[v] = id; append(&verts, v) }
+			tris[i][k] = id
+		}
+		infos[ch] = {faces = faces[ch][:], verts = verts[:], raster_verts = verts[:], tris = tris}
+	}
+	return
+}
+
+// Draws a shape's own texels at (x, y) (atlas texels), clipped to the grid.
+@(private = "file")
+mark_shape_clipped :: proc(g: ^Grid, s: Shape, pad, x, y: i32) {
+	for run in s.raw {
+		row := y + pad + run.row
+		if row < 0 || row >= g.h do continue
+		a := max(x + pad + run.start, 0)
+		b := min(x + pad + run.start + run.len, g.w)
+		if a < b do set_range(grid_row(g, row), a, b)
+	}
+	for row in max(y + pad, 0) ..< min(y + pad + s.h + 1, g.h) do update_max_run(g, row)
+}
+
+// The fixed charts' texels in a grid (each drawn at the texels its
+// fractional position touches).
+@(private = "file")
+grid_of_fixed :: proc(c: Uv_Charts, infos: []Chart_Info, fixed: []bool, res, pad: i32) -> Grid {
+	g := grid_make(res + 2 * pad)
+	for info, ch in infos {
+		if !fixed[ch] || len(info.faces) == 0 do continue
+		s := make_shape(c, info, 0, 1, pad)
+		if s.lo.x >= f64(res) || s.lo.y >= f64(res) || s.lo.x + f64(s.w) <= 0 || s.lo.y + f64(s.h) <= 0 do continue // outside the square
+		x0, y0 := i32(math.floor(s.lo.x)), i32(math.floor(s.lo.y))
+		for dy in i32(0) ..= 1 do for dx in i32(0) ..= 1 do mark_shape_clipped(&g, s, pad, x0 + dx, y0 + dy)
+	}
+	return g
+}
+
+// Places the `moving` charts of `r` into the free space (lowest, then
+// leftmost place; quarter turns when `rotate`), keeping their size. On
+// success the UVs in `r` are changed; when a chart doesn't fit nothing is.
+pack_into_free_space :: proc(r: ^Unwrap_Result, moving: []bool, resolution, padding: int, rotate: bool) -> (moved: int, ok: bool) {
+	res := i32(max(resolution, 16))
+	pad := i32(clamp(padding, 0, 64))
+	border := (pad + 1) / 2
+	c, infos := result_chart_infos(r^, res)
+	n := len(infos)
+	fixed := make([]bool, n, context.temp_allocator)
+	for ch in 0 ..< n do fixed[ch] = !(ch < len(moving) && moving[ch])
+	g := grid_of_fixed(c, infos, fixed, res, pad)
+	defer grid_destroy(&g)
+	// Largest first.
+	order := make([dynamic]int, context.temp_allocator)
+	area := make([]f64, n, context.temp_allocator)
+	for info, ch in infos {
+		if fixed[ch] || len(info.faces) == 0 do continue
+		for f in info.faces {
+			q0, q1, q2 := c.uvs[c.uv_index[3 * f]], c.uvs[c.uv_index[3 * f + 1]], c.uvs[c.uv_index[3 * f + 2]]
+			area[ch] += abs(f64(linalg.cross(q1 - q0, q2 - q0))) / 2
+		}
+		append(&order, ch)
+	}
+	slice.sort_by(order[:], proc(a, b: int) -> bool { return a < b }) // deterministic before the stable sort
+	Ctx :: struct { area: []f64 }
+	sort_ctx := Ctx{area}
+	context.user_ptr = &sort_ctx
+	slice.stable_sort_by(order[:], proc(a, b: int) -> bool { s := (^Ctx)(context.user_ptr); return s.area[a] > s.area[b] })
+	new_uvs := make([][2]f32, len(r.uvs), context.temp_allocator)
+	copy(new_uvs, r.uvs)
+	angles := rotate ? []f64{0, math.PI / 2, math.PI, 3 * math.PI / 2} : []f64{0}
+	for ch in order {
+		info := infos[ch]
+		best: Shape
+		bx, by, best_crit: i32
+		found := false
+		for a in angles {
+			s := make_shape(c, info, a, 1, pad)
+			x, y, fits := find_place(&g, s, pad, border, res - border, max(i32), {0, 0})
+			if !fits do continue
+			crit := y + s.h
+			if !found || crit < best_crit || (crit == best_crit && (y < by || (y == by && x < bx))) {
+				best, bx, by, best_crit, found = s, x, y, crit, true
+			}
+		}
+		if !found do return 0, false
+		place_shape(&g, best, pad, bx, by)
+		co, si := math.cos(best.angle), math.sin(best.angle)
+		for v in info.verts {
+			u, w := f64(c.uvs[v].x), f64(c.uvs[v].y)
+			q := [2]f64{u * co - w * si, u * si + w * co} - best.lo
+			new_uvs[v] = {f32((f64(bx) + q.x) / f64(res)), f32((f64(by) + q.y) / f64(res))}
+		}
+		moved += 1
+	}
+	copy(r.uvs, new_uvs)
+	return moved, true
+}
+
+// Charts not in `fixed` whose texels (grown by the padding) touch a fixed
+// chart's texels.
+charts_overlapping :: proc(r: Unwrap_Result, fixed: []bool, resolution, padding: int) -> []bool {
+	res := i32(max(resolution, 16))
+	pad := i32(clamp(padding, 0, 64))
+	c, infos := result_chart_infos(r, res)
+	n := len(infos)
+	fx := make([]bool, n, context.temp_allocator)
+	for ch in 0 ..< n do fx[ch] = ch < len(fixed) && fixed[ch]
+	g := grid_of_fixed(c, infos, fx, res, pad)
+	defer grid_destroy(&g)
+	out := make([]bool, n, context.temp_allocator)
+	for info, ch in infos {
+		if fx[ch] || len(info.faces) == 0 do continue
+		s := make_shape(c, info, 0, 1, pad)
+		x0, y0 := i32(math.floor(s.lo.x)), i32(math.floor(s.lo.y))
+		hit := false
+		for run in s.runs { // the grown mask: origin = raw origin - pad
+			row := y0 + run.row
+			if row < 0 || row >= g.h do continue
+			a, b := max(x0 + run.start, 0), min(x0 + run.start + run.len, g.w)
+			if a < b && next_one(grid_row(&g, row), a, b) < b { hit = true; break }
+		}
+		out[ch] = hit
+	}
+	return out
+}
