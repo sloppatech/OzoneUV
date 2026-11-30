@@ -63,7 +63,7 @@ Flatten :: enum i32 {
 }
 FLATTEN_NAMES := []string{"xatlas", "LSCM", "SLIM"}
 
-DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few, feature_lines = 0.5, stack_offset = true, plates = true, keep_polygons = true}
+DEFAULT_UNWRAP :: Unwrap_Params{resolution = 2048, padding = 4, quality = 0.4, rotate = true, mode = .Ozone, flatten = .Slim, hide = 0.6, up = .Y, packer = .Ozone, upright = false, pack_cuts = .Few, feature_lines = 0.5, stack_offset = true, plates = true, keep_polygons = true, follow_field = 0.5}
 
 // The artist's own marks, painted with the seam brush (brush.odin):
 // edges that must be seams, faces where no seam may go.

@@ -55,7 +55,7 @@ OzoneUV IN OUT.obj [options]  unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    become seams, as game normal-map baking needs; ignored for
                    flat-shaded files (every edge hard)
   --cross-field F  0..1: seams follow the cross field (along and around the
-                   shape, as in pattern making; default 0: off)
+                   shape, as in pattern making; default 0.5, 0 = off)
   --no-keep-polygons  seams may run along the diagonals of the file's quads and
                    polygons (they are written as triangles there); can pack tighter
   --no-plates      don't give thin plates (a pull tab, a card, a blade)

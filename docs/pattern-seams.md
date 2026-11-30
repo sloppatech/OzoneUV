@@ -1,7 +1,7 @@
 # Pattern-making seams
 
 2026-11-30. Code: `crossfield.odin` (field), `cut.odin` (edge costs).
-Settings: "Cross field" (GUI, FOLLOW) and `--cross-field F`, 0..1, default 0.
+Settings: "Cross field" (GUI, FOLLOW) and `--cross-field F`, 0..1, default 0.5 (since 2026-11-30, after the user's test on waifu026 with Parts Main).
 View: "Field".
 
 ## Why
@@ -31,8 +31,9 @@ the principal curvature directions.
    that charges each step for its drift from the field. Here that drift is
    part of every edge's seam cost: 1 + 8 × Cross field × sin²(2θ), where θ
    is the angle between the edge and the field. The factor is 0 along a
-   direction and highest at 45°, and counts less where the curvature has no
-   clear direction.
+   direction and highest at 45°, and is scaled by the anisotropy, so it doesn't
+   steer seams where the shape gives no direction (a sphere, a flat sole).
+   Round objects keep their own rule (one slit, or two halves).
 
    All of the cutter's seam choices then follow the field: the slit that
    opens a closed piece (lengthwise), the min-cut that settles a split (a

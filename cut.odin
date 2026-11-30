@@ -53,10 +53,11 @@ Corner_Topo :: struct {
 	angle:  []f32, // dihedral angle between the two faces, radians (0 on borders)
 	normal: [][3]f32, // per face
 	area:   []f64,    // per face
+	field_factor: []f32, // per corner: the cross field's share of cost (1 = none); nil without a field
 }
 
 corner_topo_destroy :: proc(t: ^Corner_Topo) {
-	delete(t.opp); delete(t.length); delete(t.cost); delete(t.angle); delete(t.normal); delete(t.area)
+	delete(t.opp); delete(t.length); delete(t.cost); delete(t.angle); delete(t.normal); delete(t.area); delete(t.field_factor)
 	t^ = {}
 }
 
@@ -140,19 +141,21 @@ corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0, marks: ^Seam
 	}
 	// The cross field (crossfield.odin): an edge costs more the further it
 	// strays from the field's directions, most at 45 degrees (sin^2 of twice the
-	// angle), as the drift weight of Pietroni et al.'s tracing graph. Where the
-	// curvature has no clear direction the field is only smooth, so it counts
-	// less there.
-	if field != nil && len(field.dir) == nf && follow_field > 0 do for c in 0 ..< nc {
+	// angle), as the drift weight of Pietroni et al.'s tracing graph, scaled by
+	// how directional the curvature is: where it has no clear direction the
+	// field is only smoothed in from the neighbours and doesn't steer seams.
+	if field != nil && len(field.dir) == nf && follow_field > 0 do t.field_factor = make([]f32, nc)
+	if t.field_factor != nil do for c in 0 ..< nc {
 		e := linalg.normalize0(m.positions[m.indices[next_corner(c)]] - m.positions[m.indices[c]])
 		drift :: proc(field: ^Cross_Field, f: int, e: [3]f32) -> f32 {
 			cu := abs(linalg.dot(e, field.dir[f]))
 			s := 4 * cu * cu * (1 - cu * cu) // sin^2(2 angle): 0 along or across the field, 1 at 45 degrees
-			return s * (0.3 + 0.7 * field.aniso[f])
+			return s * field.aniso[f] // where the shape gives no direction (a sphere, a flat sole) the field doesn't steer seams
 		}
 		s := drift(field, c / 3, e)
 		if o := t.opp[c]; o >= 0 do s = (s + drift(field, int(o) / 3, e)) / 2
-		t.cost[c] *= 1 + FIELD_DRIFT_COST * follow_field * s
+		t.field_factor[c] = 1 + FIELD_DRIFT_COST * follow_field * s
+		t.cost[c] *= t.field_factor[c]
 	}
 	return
 }
@@ -932,6 +935,13 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 			for f in comp do cu.root_of[f] = root
 			append(&cu.round, is_round(&cu, comp))
 			append(&cu.splits, 0)
+			// Round objects keep their own rule (one slit, or two halves along the
+			// equator): the cross field doesn't steer their seams.
+			if cu.round[root] && cu.topo.field_factor != nil do for f in comp do for k in 0 ..< 3 {
+				c := 3 * int(f) + k
+				cu.topo.cost[c] /= cu.topo.field_factor[c]
+				cu.topo.field_factor[c] = 1
+			}
 			push_work(&sh, comp)
 		}
 	}

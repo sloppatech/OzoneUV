@@ -492,3 +492,16 @@ options (Shrink and Stack).
   so the arbitrary field in isotropic areas constrains seams less.
 - **Default 0 (off)** until the artist has judged it. On waifu026 it turns
   the legs into trouser-leg pieces.
+
+## Cross field on by default (2026-11-30)
+
+- **Default 0.5,** at the user's request after the artist's test on waifu026
+  with Parts Main: the shorts came out as front and back panels, the top as a
+  band and the boot cuff as its own piece.
+- **The drift is now weighted purely by anisotropy** (it was 0.3 + 0.7 × that).
+  Where the shape gives no direction, such as a sphere or a flat sole, the
+  field is only smoothed in from the neighbours and mustn't steer seams. The
+  sphere test caught this: its equator cut came out 10% long.
+- **Round objects keep their own rule:** the field factor is divided back out
+  on components the cutter finds round (one slit, or two halves along the
+  equator).
