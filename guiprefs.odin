@@ -3,7 +3,8 @@ package ozone
 // The GUI's layout between sessions: window size, the settings panel's width
 // and the split between the model and UV views, in the user's settings folder
 // (%LOCALAPPDATA%\OzoneUV\gui.ini on Windows, $XDG_CONFIG_HOME or ~/.config on
-// Linux, ~/Library/Application Support on macOS). Plain "key value" lines.
+// Linux, ~/Library/Application Support on macOS), and the Theme choice. Plain
+// "key value" lines.
 
 import "core:fmt"
 import "core:os"
@@ -15,6 +16,7 @@ Gui_Prefs :: struct {
 	window:  [2]f32, // 0: not stored
 	panel_w: f32,
 	split:   f32,
+	theme:   f32, // the Theme choice + 1 (themefile.odin); 0: not stored
 }
 
 @(private = "file")
@@ -40,6 +42,7 @@ gui_prefs_load :: proc() -> (p: Gui_Prefs, ok: bool) {
 		case "window": if len(v) >= 2 do p.window = {v[0], v[1]}
 		case "panel_width": p.panel_w = v[0]
 		case "split": p.split = v[0]
+		case "theme": p.theme = v[0]
 		}
 	}
 	return p, true
@@ -49,6 +52,6 @@ gui_prefs_save :: proc(p: Gui_Prefs) {
 	path := prefs_path()
 	if path == "" do return
 	_ = os.make_directory_all(filepath.dir(path))
-	text := fmt.tprintf("window %.0f %.0f\npanel_width %.1f\nsplit %.4f\n", p.window.x, p.window.y, p.panel_w, p.split)
+	text := fmt.tprintf("window %.0f %.0f\npanel_width %.1f\nsplit %.4f\ntheme %.0f\n", p.window.x, p.window.y, p.panel_w, p.split, p.theme)
 	_ = os.write_entire_file(path, transmute([]u8)text)
 }
