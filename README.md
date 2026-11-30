@@ -128,6 +128,17 @@ OzoneUV --bench-solver          time the sparse solver on growing meshes
 OzoneUV --make-test OUT.obj [cube|sphere] [N]
 ```
 
+## GPU
+
+On Windows, OzoneUV uses the graphics card (Direct3D 11) where it gives
+exactly the same result as the processor: drawing big charts into the
+packer's grid, in exact integer arithmetic. The result never depends on the
+machine, and a PC without a suitable GPU just takes a little longer. Before
+use, a test set is drawn on both and compared bit for bit. `OZONE_GPU=0`
+switches it off; `OZONE_TRACE=1` shows whether it is used. Flattening and
+seam placement stay on the processor: there a GPU would round differently and
+change the seams. See `docs/decisions.md`.
+
 ## Limits (step 1)
 
 - **Speed:** xatlas slows down sharply as charts grow on smooth, dense meshes.

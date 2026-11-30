@@ -572,3 +572,36 @@ length (331), stretch 1.000.
 - **Round objects keep their own rule:** the field factor is divided back out
   on components the cutter finds round (one slit, or two halves along the
   equator).
+
+## GPU where it gives the same answer (2026-11-30)
+
+The user asked for the GPU "deterministically, where sensible". Profiled
+first (OZONE_TRACE; waifu026, Lion, Ju 52, dog):
+
+| Phase | Time | GPU? |
+|---|---|---|
+| Seam visibility (rays) | 0.3-2 s | No: too little time to matter, and float ray tests differ on a GPU |
+| Cutting and flattening (SLIM) | 16-122 s | No: floating-point solves whose results steer the seams; a GPU rounds differently, so the charts would depend on the machine |
+| Packing: placement search | 87 µs per search | No: a GPU round trip alone takes longer (0.18 ms) |
+| Packing: rasterising chart masks | most of the packing on big charts | Yes |
+
+1. **Exact integer rasterising first** (`raster.odin`): corners snapped to
+   1/256 texel, edge tests in integers. CPU and GPU then produce the same
+   bits; a machine without a GPU gets the same result. Also faster on the CPU
+   (Lion: 63 -> 45 s of CPU time).
+2. **Shape cache** (`packer.odin`): the strategies start at the same scale and
+   step the same way, so the same chart at the same angle and scale was
+   rasterised many times (boat 20x, Lion 12x). One cache per unwrap, keyed by
+   chart content, angle, scale and padding, up to 512 MB. This was the big
+   win: waifu026 packing 65 -> 8 s, whole unwrap 193 -> 132 s.
+3. **Direct3D 11 compute** (`gpu.odin`): built into Windows, nothing to
+   install; the shader compiler is loaded at runtime. Charts with at least 2048
+   triangles go there; triangles up to 64 texels across are done on the GPU
+   (so every product fits in 32 bits), bigger ones on the CPU; bits are set
+   with atomic OR, which gives the same result in any order.
+4. **Trusted only after a check:** on first use a test set is rasterised on
+   both; any difference or error and the GPU is not used. `OZONE_GPU=0`
+   switches it off.
+5. **Gain:** about 10% of the packing at 2048 (the cache already removed most
+   of the work), 35% at 4096 (Lion 4.7 -> 3.1 s). The Lion's OBJ at 4096 is
+   byte-identical with and without the GPU; a selftest checks the same.
