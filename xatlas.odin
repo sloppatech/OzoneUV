@@ -7,6 +7,10 @@ import "core:c"
 
 when ODIN_OS == .Windows {
 	foreign import xatlas_lib "lib/xatlas.lib"
+} else when ODIN_OS == .Darwin {
+	foreign import xatlas_lib {"lib/xatlas.a", "system:c++"} // built by build_deps.sh
+} else {
+	foreign import xatlas_lib {"lib/xatlas.a", "system:stdc++", "system:pthread"} // built by build_deps.sh
 }
 
 xatlasChartType :: enum c.int {

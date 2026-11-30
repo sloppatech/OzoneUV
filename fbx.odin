@@ -10,6 +10,8 @@ import "core:strings"
 
 when ODIN_OS == .Windows {
 	foreign import ufbx_lib "lib/ufbx.lib"
+} else {
+	foreign import ufbx_lib {"lib/ufbx.a", "system:m"} // built by build_deps.sh
 }
 
 @(private = "file")

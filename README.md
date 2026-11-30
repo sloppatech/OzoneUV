@@ -146,6 +146,23 @@ odin build . -out:OzoneUV.exe -o:speed -resource:assets/OzoneUV.rc
 `build_deps.bat` rebuilds the C libraries (needs Visual Studio's C++ tools).
 `tools\make_logo.ps1` redraws the icon from `OzoneUV_Logo.svg`.
 
+### Building on Linux and macOS
+
+Needs the Odin compiler, a C and C++ compiler (`cc`, `c++`) and, on Linux,
+the X11 development files (`libx11-dev` on Debian and Ubuntu).
+
+```
+./build_deps.sh     # lib/xatlas.a, lib/ufbx.a, lib/ozone_image.a
+./build.sh          # out/OzoneUV  (./build.sh release: release/OzoneUV)
+./out/OzoneUV --selftest
+```
+
+On Linux `build_deps.sh` also builds Odin's `vendor:stb` libraries when they
+are missing, which writes into the Odin installation. The file dialogs use
+zenity or kdialog on Linux and osascript on macOS. Differences from Windows:
+[docs/platforms.md](docs/platforms.md). `.github/workflows/build.yml` builds
+and runs the self-test on Windows, Linux and macOS.
+
 ## Licence
 
 MIT, see `LICENSE`. Third-party code and its licences:

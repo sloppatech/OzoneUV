@@ -73,6 +73,18 @@ load_converters :: proc(allocator := context.temp_allocator) -> (list: [dynamic]
 // Looks for blender.exe in the usual install places (newest version first).
 @(private = "file")
 find_blender :: proc() -> string {
+	when ODIN_OS != .Windows {
+		// The macOS app bundle, the usual Linux places, then `blender` on the PATH.
+		for p in ([]string{"/Applications/Blender.app/Contents/MacOS/Blender", "/usr/bin/blender", "/usr/local/bin/blender", "/snap/bin/blender"}) {
+			if os.exists(p) do return p
+		}
+		for dir in strings.split(os.get_env("PATH", context.temp_allocator), ":", context.temp_allocator) {
+			if dir == "" do continue
+			p, _ := filepath.join({dir, "blender"}, context.temp_allocator)
+			if os.exists(p) do return p
+		}
+		return ""
+	}
 	candidates := make([dynamic]string, context.temp_allocator)
 	for root in ([]string{`C:\Program Files\Blender Foundation`, `C:\Program Files (x86)\Blender Foundation`}) {
 		if entries, err := os.read_all_directory_by_path(root, context.temp_allocator); err == nil {

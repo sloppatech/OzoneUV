@@ -9,3 +9,4 @@ test_assets/
 *.pdf
 git release/
 *.res
+lib/*.a
