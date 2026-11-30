@@ -472,3 +472,136 @@ UVs lay at U + 1 (Offset); with Halves 1,042 of 4,602.
 
 Afterwards no UV is outside the square on the boat, teapot, dog, Ju 52 or
 Kompass, with or without Copies and Halves.
+
+## Linux and macOS (2026-12-01)
+
+1. On Linux and macOS the C libraries are built by `build_deps.sh` into
+   `lib/*.a`, which are not kept in the repository. The Windows `.lib` files
+   stay prebuilt and committed.
+2. On Linux, Odin's vendor:stb libraries are built into the Odin installation
+   by `build_deps.sh` (Odin's `build_stb.sh`); Odin ships them for Windows and
+   macOS only.
+3. File dialogs outside Windows: zenity, else kdialog (Linux), osascript
+   (macOS), as a subprocess. Without one the status line says so; files can be
+   dropped into the window.
+4. CI (`.github/workflows/build.yml`) pins Odin `dev-2026-10` (commit
+   84bc3fc), the version used on Windows. macOS CI is arm64 only (Odin
+   publishes no amd64 macOS build).
+5. Outside Windows there is no GPU path; the CPU gives the same results.
+6. Only type-checked so far (`odin check` for linux_amd64/arm64,
+   darwin_amd64/arm64); not built or run on those systems.
+
+## Fixed texel density, UDIM tiles, weights (2026-12-01)
+
+1. **Weights:** a texel weight W gives a chart W times the texel area (side ×
+   √W). Charts are scaled before packing; a chart's weight is the
+   area-weighted mean of its faces', and stacked copies take their original's.
+2. **Fixed density** spills charts that don't fit into the next UDIM tile
+   (ten per row, at most 100). Each tile tries up to 48 strategies; the first
+   that places everything wins, else the one that placed the most area.
+3. Fixed density and one square per material skip Box Cutter cuts and the
+   stable layout for painted seams.
+4. **One square per material:** a chart goes to the material with most of its
+   area. Stretch is measured against each chart's intended density
+   (`measure_even`), as it is with weights.
+5. **Offset copies** go past the tiles in use (Right: past the last column;
+   Up: above the last row) or to V − 1. Right is the default.
+
+## Themes and chart editing (2026-12-01)
+
+1. The theme comes from `theme.ini` next to the exe, else
+   `%LOCALAPPDATA%\OzoneUV\theme.ini`. Dark and Light are built in; the choice
+   is kept in `gui.ini`. The layout PNG keeps fixed colours.
+2. Chart edits (G/R/T/Q, Re-pack selection) change only the last unwrap's UVs
+   and are clamped into the square; the next unwrap discards them except for
+   pinned charts.
+3. Pins are stored per face in `<model>.ozoneuv` and apply only when the
+   chart's faces are unchanged; charts in their way are moved into free space
+   (`pack_into_free_space`). The command line ignores pins.
+4. Chart textures bake to `<name>_uv_texture.png` at the packing size. The
+   baked texture replaces the file's materials in the saved model (one
+   material, `Export_Options.texture`).
+5. Ctrl+Z undoes brush strokes and chart edits together, newest first.
+
+## Library (ozoneuv.dll) (2026-12-01)
+
+1. The DLL is a separate package `dll/` that imports the root package. Odin
+   links only code reachable from the exports, so the GUI and raylib stay out
+   without moving or tagging files.
+2. It links the /MD C runtime itself (`@(require) foreign import`,
+   `/NODEFAULTLIB:libcmt`) and is built with `-linker:msvc`: the default
+   linker's import library cannot be linked by MSVC.
+3. The mesh is built exactly like the OBJ loader builds it (fan, bitwise weld
+   per object, `weld_cracks`), so the same model and options give the same UVs
+   as the CLI. Host seam flags become painted marks.
+4. Options are the CLI option string, parsed by the same proc
+   (`parse_unwrap_options`). Export-only options (`--lightmap`,
+   `--drop-stacked-copies`, `--layout`) are not taken. `--weight` takes
+   numeric material ids.
+5. API version is (major << 16) | minor, starting at 1.0. Compatible: same
+   major, DLL minor ≥ header minor; structs carry `struct_size` and only grow
+   at the end.
+6. Cancel is coarse: `unwrap_cancel` is checked between phases, the cutter
+   accepts pieces as they are once it is set, packing is not interrupted.
+   Calls are serialised by a mutex.
+
+## Straightening strips (2026-12-01)
+
+1. Strips (one outline, exactly 4 corners at 50–130°, long sides ≥ 3× the
+   ends) become rectangles, kept only if the area-weighted 90th percentile and
+   the mean of max(s1, 1/s2) − 1 grow by at most the limit (default 5%).
+2. The start is harmonic u/v, not each side by its own arc length (that
+   sheared one-triangle-wide strips by 25%). SLIM then lets outline vertices
+   slide along their lines.
+3. The width is 3D area / length, not the length of the ends.
+4. Straight strips are packed at angle 0 only; 0° and 90° gave no consistent
+   gain.
+5. Off by default: packing on 9 test models ranged from −15 to +14 points,
+   mostly through different Box Cutter outcomes; stretch was unchanged.
+
+## Export: objects, materials, lightmap UVs (2026-12-01)
+
+1. The export writes the source's objects (OBJ o/g, glTF nodes, FBX models,
+   Collada instances) and per-face materials from export-only Mesh fields;
+   `face_material`/`images` and unwrap results are unchanged.
+2. glTF and FBX keep each object's world transform (glTF matrix; FBX TRS when
+   there is no shear), written flat without a hierarchy; OBJ stays in world
+   space.
+3. Lightmap UVs come from a second unwrap: no stacking, hidden Stack becomes
+   Shrink, quality at most 0.2, padding at least 2 texels at RES (default
+   128), pack cuts kept. Written as `TEXCOORD_1`, FBX UV layer 1 "Lightmap",
+   or `<name>_lightmap.obj`.
+4. Unused UV entries are removed only in the writers (`export_prepare`), never
+   in the unwrap result or cache.
+5. `--drop-stacked-copies` uses `Unwrap_Result.face_stacked`, set by the
+   OzoneUV packer; default off.
+
+## Pattern seams: frames, mirrored seams, darts (2026-12-01)
+
+1. Frames of mitred bars are cut at their joints, and each bar is one chart
+   (its long sides are not hard edges). Part of "Thin plates", on by default.
+   Laterne: 29 → 25 charts, seams 11.9 → 7.37, packed 67% → 82%.
+2. Mirrored seams (`--sym-seams`) are off by default: the cutter runs twice,
+   and stretch rises slightly (dog 24% → 28% over 10%).
+3. Darts (`--darts`) are off by default: fewer charts and shorter seams on
+   organic models, but on some hard-surface models more stretch (Monster can)
+   or worse packing (Luger).
+4. Corner counts per chart are measured (`OZONE_CORNERS`); no corner limit
+   acts.
+
+## Speed on large meshes (2026-12-01)
+
+waifu026 (647k triangles): 131 s → 44 s; Lion 19.4 → 9.5 s. Same results.
+
+1. Systems with at least 4000 unknowns use a supernodal (multifrontal)
+   factorisation (`supernodal.odin`); smaller ones keep the up-looking factor
+   bit for bit.
+2. Its threads give the same bits for any thread count: each entry gets its
+   updates in a fixed order, children are added in ascending order. It uses
+   only cores the cutter leaves idle (`solver_busy`).
+3. The dense kernel uses AVX where the processor has it (amd64 only), never
+   FMA, so results are the same on every machine.
+4. Split scoring uses running sums only to shortlist; shortlisted thresholds
+   are rescored exactly, so the chosen split is unchanged.
+5. Dropping Box Cutter's cuts keeps the counts set before packing (parts,
+   plates, hidden, forced cuts, file seams); before, they were cleared.

@@ -20,7 +20,7 @@ Status: **done**, **partly** or **planned** (with where it is planned).
 | 6   | **Enough padding between charts**, sized to the texture resolution.                                                                  | Texture filtering, mipmaps and block compression (DXT/BC works in 4×4 blocks) mix in neighbouring texels. Too little padding bleeds colour across seams at a distance.                    | **Done** (Padding setting, default 4 texels at 2048). Unity's minimum is 2 texels; older Epic docs say 4 for compression. Lower mip levels need more padding; texture painters also dilate colour into the gaps, which helps. |
 | 7   | **Power-of-two texture sizes** (512, 1024, 2048, 4096).                                                                              | Some engines build no mipmaps for other sizes (Unreal), or resize the texture first (Unity).                                                                                              | **Done.** The Size choices are all powers of two.                                                                                                                                                                             |
 | 8   | **Use the space well**: little empty area, large charts on the main parts.                                                           | Empty texture area is wasted memory.                                                                                                                                                      | **Partly.** Own packer: 63–82% fill, better than xatlas's on most test models (`docs/packing.md`). Long thin charts still limit the scale.                                                                                     |
-| 9   | **Charts oriented sensibly**: upright for things with a direction (bricks, wood grain, text); straight edges on hard-surface parts.  | Easier to paint; straight edges pack tighter and line up with the texel grid.                                                                                                             | **Partly.** Upright option done (costs 0–6% fill); straightening planned (todo, Straightening).                                                                                                                                      |
+| 9   | **Charts oriented sensibly**: upright for things with a direction (bricks, wood grain, text); straight edges on hard-surface parts.  | Easier to paint; straight edges pack tighter and line up with the texel grid.                                                                                                             | **Partly.** Upright option done (costs 0–6% fill); "Straighten" lays strips straight and horizontal (`docs/straighten.md`, off by default). Straight edges on other hard-surface charts: todo.                                                                                                                                      |
 | 10  | **All charts inside the 0–1 square**, except mirrored copies offset on purpose (rule 12).                                            | Bakers and painters only read the 0–1 square.                                                                                                                                             | **Done.**                                                                                                                                                                                                                     |
 | 11  | **No flipped triangles** inside a chart.                                                                                             | A flipped triangle shows the texture mirrored and breaks the normal map's tangent space.                                                                                                  | **Done.** SLIM never flips triangles.                                                                                                                                                                                         |
 
@@ -30,7 +30,7 @@ Status: **done**, **partly** or **planned** (with where it is planned).
 |---|---|---|
 | 12 | Symmetric parts may share UV space (stacked or mirrored shells), which doubles their texel density. For baking, the mirrored copies are moved by a whole UV unit (for example U + 1), so only one copy is inside 0–1 when the bake runs. The texture still repeats onto them. | **Done** ("Stack copies", "Mirror halves", `docs/stacking.md`): copies lie on their original inside 0–1 by default (no UV outside the square); "Offset" (`--stack-offset`) moves them to U + 1 for baking. |
 | 13 | Shells that touch each other on the model (for example the two halves of a face across the centre line) shouldn't be stacked carelessly. Tangent-space normal maps can show a seam on the mirror line, especially where the centre line isn't flat. | **Done.** Charts and pieces that touch are never stacked. Mirror halves is the one exception: the halves touch at the centre line, the seam lies there, and the setting's tooltip and `docs/stacking.md` say so. |
-| 14 | Overlapping is fine for texture UVs, never for lightmap UVs (rule 15). | **Partly.** Overlaps appear only with stacking on; without it the output never overlaps. A separate lightmap set is planned (todo). |
+| 14 | Overlapping is fine for texture UVs, never for lightmap UVs (rule 15). | **Done.** Overlaps appear only with stacking on; the lightmap set (`--lightmap`, "Lightmap UVs") never stacks and is checked for overlaps. |
 
 ## Lightmap UVs (a second UV set)
 
@@ -38,7 +38,7 @@ Status: **done**, **partly** or **planned** (with where it is planned).
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | 15  | **No overlaps at all**: every face needs its own space, because each one gets its own lighting.                                                                                                                                                                         | OzoneUV's normal output already doesn't overlap, so it is valid as a lightmap layout.                                |
 | 16  | **Even density** over the whole model (Unreal normalises it).                                                                                                                                                                                                           | Same as rule 1.                                                                                                      |
-| 17  | **Padding measured in lightmap texels.** Lightmaps are small (32–256 texels), so padding takes a large share. Unity: at least 2 texels between charts; Unreal sets padding from the minimum lightmap resolution; the outer border needs none, since the engine pads it. | **Planned:** a "Lightmap" preset (low resolution, fewer, rounder charts, larger padding) written as a second UV set. |
+| 17  | **Padding measured in lightmap texels.** Lightmaps are small (32–256 texels), so padding takes a large share. Unity: at least 2 texels between charts; Unreal sets padding from the minimum lightmap resolution; the outer border needs none, since the engine pads it. | **Done.** `--lightmap [RES]` (default 128) writes a second UV set: padding at least 2 lightmap texels, fewer rounder charts (`docs/export.md`). |
 
 ## For the export
 
@@ -51,12 +51,14 @@ Status: **done**, **partly** or **planned** (with where it is planned).
 ## What follows for OzoneUV
 
 Done: the own packer (rules 1, 8, part of 9), the file's hard edges as seams
-(rule 3), mirroring and stacking (rules 12–13).
+(rule 3), mirroring and stacking (rules 12–13), the lightmap set (rules
+14–17), straight strips (part of 9).
 
 Open (todo):
-1. Lightmap preset and second UV set (rules 14–17).
-2. Straightening strips and straight chart edges (rule 9).
-3. Higher packing fill on long thin charts (rule 8).
+1. Straight edges on hard-surface charts other than strips (rule 9).
+2. Higher packing fill on long thin charts (rule 8).
+3. Lightmaps of models with many small pieces need merged charts (ju52: 2%
+   of a 128 map used).
 
 ## Sources
 
