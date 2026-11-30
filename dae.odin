@@ -22,6 +22,8 @@ Dae :: struct {
 	has_uv, normals_ok, any: bool,
 	depth: int,
 	poly_count: i32, // polygons read so far (Mesh.face_poly)
+	mat_index: map[string]i32, // material id -> index into Mesh.images (Mesh.face_material)
+	mat_ids:   [dynamic]string,
 }
 
 @(private = "file")
@@ -98,7 +100,7 @@ read_source :: proc(d: ^Dae, url: string) -> (s: Source, ok: bool) {
 }
 
 @(private = "file")
-add_geometry :: proc(d: ^Dae, geom: xml.Element_ID, world: matrix[4, 4]f64) {
+add_geometry :: proc(d: ^Dae, geom: xml.Element_ID, world: matrix[4, 4]f64, bound: map[string]string = nil) {
 	normal_m := linalg.transpose(linalg.inverse(linalg.matrix3_from_matrix4(world)))
 	flip := linalg.determinant(world) < 0
 	for mesh in children(d, geom, "mesh") {
@@ -131,6 +133,19 @@ add_geometry :: proc(d: ^Dae, geom: xml.Element_ID, world: matrix[4, 4]f64) {
 				}
 			}
 			if v_off < 0 || len(vert_pos.data) == 0 do continue
+			// The primitive's material: its symbol, bound to a material by the
+			// instance (bind_material), or the material's own id.
+			mat := i32(-1)
+			if sym := attr(d, prim, "material"); sym != "" {
+				id := bound[sym] or_else sym
+				id = strings.trim_prefix(id, "#")
+				found: bool
+				if mat, found = d.mat_index[id]; !found {
+					mat = i32(len(d.mat_ids))
+					d.mat_index[id] = mat
+					append(&d.mat_ids, id)
+				}
+			}
 			// Polygons as index lists of corners (each corner = `stride` ints).
 			polys := make([dynamic][]int, context.temp_allocator)
 			switch kind {
@@ -165,6 +180,7 @@ add_geometry :: proc(d: ^Dae, geom: xml.Element_ID, world: matrix[4, 4]f64) {
 				d.poly_count += 1 // the polygon these triangles come from (Mesh.face_poly)
 				for k in 1 ..< nc - 1 {
 					append(&d.b.mesh.face_poly, d.poly_count)
+					append(&d.b.mesh.face_material, mat)
 					order := flip ? [3]int{0, k + 1, k} : [3]int{0, k, k + 1}
 					for o in order {
 						corner := poly[o * stride:][:stride]
@@ -218,7 +234,12 @@ add_node :: proc(d: ^Dae, node: xml.Element_ID, parent: matrix[4, 4]f64) {
 	defer d.depth -= 1
 	world := parent * node_transform(d, node)
 	for ig in children(d, node, "instance_geometry") {
-		if g, ok := lookup(d, attr(d, ig, "url")); ok do add_geometry(d, g, world)
+		// bind_material: material symbols of the geometry -> material ids.
+		bound := make(map[string]string, 8, context.temp_allocator)
+		for bm in children(d, ig, "bind_material") do for tc in children(d, bm, "technique_common") do for im in children(d, tc, "instance_material") {
+			bound[attr(d, im, "symbol")] = attr(d, im, "target")
+		}
+		if g, ok := lookup(d, attr(d, ig, "url")); ok do add_geometry(d, g, world, bound)
 	}
 	for inode in children(d, node, "instance_node") {
 		if n, ok := lookup(d, attr(d, inode, "url")); ok do add_node(d, n, world)
@@ -235,6 +256,8 @@ load_dae :: proc(path: string) -> (m: Mesh, ok: bool) {
 	b: Builder
 	defer delete(b.index)
 	d := Dae{doc = doc, by_id = make(map[string]xml.Element_ID, 256, context.temp_allocator), b = &b, has_uv = true, normals_ok = true}
+	d.mat_index = make(map[string]i32, 16, context.temp_allocator)
+	d.mat_ids = make([dynamic]string, context.temp_allocator)
 	for el, i in doc.elements {
 		for a in el.attribs do if a.key == "id" do d.by_id[a.val] = xml.Element_ID(i)
 	}
@@ -259,7 +282,79 @@ load_dae :: proc(path: string) -> (m: Mesh, ok: bool) {
 		for lib in children(&d, root, "library_geometries") do for g in children(&d, lib, "geometry") do add_geometry(&d, g, base)
 	}
 	if !d.any { mesh_load_error = "Collada: no triangles, polylists or polygons found"; return }
+	// Base colour textures (Texture edges, Parts).
+	any_tex := false
+	for id in d.mat_ids {
+		img := image_near_model(path, material_texture(&d, id))
+		if img.w > 0 do any_tex = true
+		append(&b.mesh.images, img)
+	}
+	if any_tex {
+		for &fm in b.mesh.face_material do if fm >= 0 && b.mesh.images[fm].w == 0 do fm = -1
+	} else {
+		for &img in b.mesh.images do material_image_destroy(&img)
+		clear(&b.mesh.images)
+		clear(&b.mesh.face_material)
+	}
 	if !d.has_uv do clear(&b.mesh.uvs)
 	if !d.normals_ok do clear(&b.mesh.normals)
 	return b.mesh, true
+}
+
+// The file of a material's diffuse texture: material -> instance_effect ->
+// effect -> <diffuse><texture texture="..."> -> (Collada 1.4) a sampler2D
+// newparam -> a surface newparam -> <init_from> image id, or the image id
+// directly -> <image><init_from> path (1.5: <init_from><ref>). "" if none.
+@(private = "file")
+material_texture :: proc(d: ^Dae, material_id: string) -> string {
+	mat, ok := d.by_id[material_id]
+	if !ok do return ""
+	effect: xml.Element_ID
+	found := false
+	for ie in children(d, mat, "instance_effect") do effect, found = lookup(d, attr(d, ie, "url"))
+	if !found do return ""
+	// The first <texture> under a <diffuse>.
+	find_el :: proc(d: ^Dae, id: xml.Element_ID, ident: string, depth := 0) -> (xml.Element_ID, bool) {
+		if depth > 16 do return 0, false
+		for c in children(d, id) {
+			if d.doc.elements[c].ident == ident do return c, true
+			if r, ok := find_el(d, c, ident, depth + 1); ok do return r, true
+		}
+		return 0, false
+	}
+	diffuse, has_d := find_el(d, effect, "diffuse")
+	if !has_d do return ""
+	tex, has_t := find_el(d, diffuse, "texture")
+	if !has_t do return ""
+	name := attr(d, tex, "texture")
+	// newparam with this sid inside the effect.
+	by_sid :: proc(d: ^Dae, id: xml.Element_ID, sid: string, depth := 0) -> (xml.Element_ID, bool) {
+		if depth > 16 do return 0, false
+		for c in children(d, id) {
+			if d.doc.elements[c].ident == "newparam" && attr(d, c, "sid") == sid do return c, true
+			if r, ok := by_sid(d, c, sid, depth + 1); ok do return r, true
+		}
+		return 0, false
+	}
+	for _ in 0 ..< 4 {
+		if img, is_id := d.by_id[name]; is_id && d.doc.elements[img].ident == "image" do return image_file(d, img)
+		np, has_np := by_sid(d, effect, name)
+		if !has_np do return ""
+		next := ""
+		if s, ok2 := find_el(d, np, "source"); ok2 do next = strings.trim_space(dae_text(d, s))                   // sampler2D -> surface sid
+		else if ii, ok3 := find_el(d, np, "instance_image"); ok3 do next = strings.trim_prefix(attr(d, ii, "url"), "#") // 1.5 sampler
+		else if f, ok4 := find_el(d, np, "init_from"); ok4 do next = strings.trim_space(dae_text(d, f))         // surface -> image id
+		if next == "" do return ""
+		name = next
+	}
+	return ""
+}
+
+@(private = "file")
+image_file :: proc(d: ^Dae, img: xml.Element_ID) -> string {
+	for f in children(d, img, "init_from") {
+		if refs := children(d, f, "ref"); len(refs) > 0 do return strings.trim_space(dae_text(d, refs[0]))
+		return strings.trim_space(dae_text(d, f))
+	}
+	return ""
 }

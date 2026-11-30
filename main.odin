@@ -220,6 +220,7 @@ cli :: proc(args: []string) -> int {
 	if !ok { fmt.eprintf("%s: %s\n", in_path, mesh_load_error); return 1 }
 	defer mesh_destroy(&m)
 	fmt.printf("%s: %d vertices, %d triangles\n", filepath.base(in_path), len(m.positions), triangle_count(m))
+	if mesh_load_welded > 0 do fmt.printfln("cracks closed: %d duplicated vertices merged", mesh_load_welded)
 	if len(m.images) > 0 {
 		textured := 0
 		for img in m.images do if img.w > 0 do textured += 1
@@ -397,6 +398,7 @@ selftest :: proc() -> int {
 	mirror_transfer_selftest(check, &failures)
 	only_my_seams_selftest(check, &failures)
 	seam_marks_selftest(check, &failures)
+	weld_cracks_selftest(check, &failures)
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
 	file_seams_selftest(check, &failures)

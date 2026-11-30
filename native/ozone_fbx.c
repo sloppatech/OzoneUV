@@ -13,7 +13,13 @@ typedef struct {
 	float *normals;        // 3 floats per corner (zero if the file has none)
 	float *uvs;            // 2 floats per corner (if has_uvs)
 	unsigned int *face_ids; // per triangle: the file's polygon it came from
+	int *face_material;    // per triangle: index into the materials below (-1: none)
 	unsigned int corners;  // multiple of 3
+	unsigned int material_count;
+	char **tex_file;       // per material: its base colour texture's file (resolved, as ufbx gives it), or NULL
+	char **tex_relative;   // per material: the same as written in the file (relative), or NULL
+	unsigned char **tex_data; // per material: the texture's bytes when embedded in the FBX, or NULL
+	size_t *tex_size;
 	int has_uvs;
 	int has_normals;
 	char error[512];
@@ -35,6 +41,9 @@ static int grow(ozone_fbx_mesh *out, size_t *cap, size_t need) {
 	unsigned int *fid = (unsigned int *)realloc(out->face_ids, (c / 3 + 1) * sizeof(unsigned int));
 	if (!fid) return 0;
 	out->face_ids = fid;
+	int *fm = (int *)realloc(out->face_material, (c / 3 + 1) * sizeof(int));
+	if (!fm) return 0;
+	out->face_material = fm;
 	*cap = c;
 	return 1;
 }
@@ -44,9 +53,39 @@ void ozone_fbx_free(ozone_fbx_mesh *m) {
 	free(m->normals);
 	free(m->uvs);
 	free(m->face_ids);
+	free(m->face_material);
+	for (unsigned int i = 0; i < m->material_count; i++) {
+		if (m->tex_file) free(m->tex_file[i]);
+		if (m->tex_relative) free(m->tex_relative[i]);
+		if (m->tex_data) free(m->tex_data[i]);
+	}
+	free(m->tex_file); free(m->tex_relative); free(m->tex_data); free(m->tex_size);
+	m->tex_file = m->tex_relative = NULL;
+	m->tex_data = NULL;
+	m->tex_size = NULL;
+	m->material_count = 0;
 	m->positions = m->normals = m->uvs = NULL;
 	m->face_ids = NULL;
+	m->face_material = NULL;
 	m->corners = 0;
+}
+
+static char *copy_string(ufbx_string s) {
+	if (s.length == 0) return NULL;
+	char *c = (char *)malloc(s.length + 1);
+	if (!c) return NULL;
+	memcpy(c, s.data, s.length);
+	c[s.length] = 0;
+	return c;
+}
+
+// The material's base colour texture: PBR base colour, else the classic
+// diffuse colour; a layered texture's first file.
+static ufbx_texture *base_texture(ufbx_material *mat) {
+	ufbx_texture *t = mat->pbr.base_color.texture;
+	if (!t) t = mat->fbx.diffuse_color.texture;
+	if (t && t->type != UFBX_TEXTURE_FILE && t->file_textures.count > 0) t = t->file_textures.data[0];
+	return t;
 }
 
 // Returns 1 on success; on failure 0 with a message in out->error.
@@ -60,6 +99,35 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 	if (!scene) {
 		ufbx_format_error(out->error, sizeof(out->error), &error);
 		return 0;
+	}
+	// Materials: their base colour textures (file names, or embedded bytes).
+	out->material_count = (unsigned int)scene->materials.count;
+	if (out->material_count > 0) {
+		out->tex_file = (char **)calloc(out->material_count, sizeof(char *));
+		out->tex_relative = (char **)calloc(out->material_count, sizeof(char *));
+		out->tex_data = (unsigned char **)calloc(out->material_count, sizeof(unsigned char *));
+		out->tex_size = (size_t *)calloc(out->material_count, sizeof(size_t));
+		if (!out->tex_file || !out->tex_relative || !out->tex_data || !out->tex_size) { strcpy(out->error, "out of memory"); ufbx_free_scene(scene); ozone_fbx_free(out); return 0; }
+		// A scene with exactly one texture file that no material's colour uses
+		// (exporters sometimes leave it unconnected): it is the colour texture.
+		ufbx_texture *only = NULL;
+		size_t files = 0;
+		for (size_t i = 0; i < scene->textures.count; i++) {
+			ufbx_texture *t = scene->textures.data[i];
+			if (t->type == UFBX_TEXTURE_FILE && (t->filename.length > 0 || t->content.size > 0)) { only = t; files++; }
+		}
+		if (files != 1) only = NULL;
+		for (size_t i = 0; i < scene->materials.count; i++) {
+			ufbx_texture *t = base_texture(scene->materials.data[i]);
+			if (!t) t = only;
+			if (!t) continue;
+			out->tex_file[i] = copy_string(t->filename);
+			out->tex_relative[i] = copy_string(t->relative_filename);
+			if (t->content.size > 0) {
+				out->tex_data[i] = (unsigned char *)malloc(t->content.size);
+				if (out->tex_data[i]) { memcpy(out->tex_data[i], t->content.data, t->content.size); out->tex_size[i] = t->content.size; }
+			}
+		}
 	}
 	size_t cap = 0, count = 0;
 	unsigned int polygon = 0; // across all meshes
@@ -85,8 +153,16 @@ int ozone_fbx_load(const char *path, ozone_fbx_mesh *out) {
 		for (size_t fi = 0; fi < mesh->num_faces; fi++) {
 			uint32_t n_tri = ufbx_triangulate_face(tri, tri_cap, mesh, mesh->faces.data[fi]);
 			if (!grow(out, &cap, count + n_tri * 3)) { strcpy(out->error, "out of memory"); goto fail; }
+			int mat = -1;
+			if (mesh->face_material.count > fi) {
+				uint32_t mi = mesh->face_material.data[fi];
+				// The node's own materials when it has them (instances may differ), else the mesh's.
+				ufbx_material *mm = mi < node->materials.count ? node->materials.data[mi] : mi < mesh->materials.count ? mesh->materials.data[mi] : NULL;
+				if (mm) mat = (int)mm->typed_id;
+			} else if (mesh->materials.count > 0 && mesh->materials.data[0]) mat = (int)mesh->materials.data[0]->typed_id;
 			for (uint32_t t = 0; t < n_tri; t++) {
 				out->face_ids[count / 3] = polygon;
+				out->face_material[count / 3] = mat;
 				for (int k = 0; k < 3; k++) {
 					uint32_t ix = tri[3 * t + (flip ? (3 - k) % 3 : k)];
 					ufbx_vec3 p = ufbx_transform_position(&world, ufbx_get_vertex_vec3(&mesh->vertex_position, ix));

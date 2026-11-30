@@ -41,6 +41,7 @@ mesh_destroy :: proc(m: ^Mesh) {
 triangle_count :: proc(m: Mesh) -> int { return len(m.indices) / 3 }
 
 mesh_load_error: string // why the last load failed (static or temp-allocated text)
+mesh_load_welded: int   // vertices the last load merged to close cracks (weld_cracks)
 
 mesh_load :: proc(path: string) -> (m: Mesh, ok: bool) {
 	ext := strings.to_lower(filepath.ext(path), context.temp_allocator)
@@ -70,6 +71,7 @@ mesh_load :: proc(path: string) -> (m: Mesh, ok: bool) {
 		mesh_load_error = "no triangles in the file"
 		return {}, false
 	}
+	mesh_load_welded = weld_cracks(&m) // vertices a hair apart (float noise) join
 	if len(m.normals) != len(m.indices) do compute_smooth_normals(&m)
 	polygons_finish(&m)
 	return m, true
@@ -381,4 +383,92 @@ make_test_cube :: proc(n: int) -> Mesh {
 		for _ in 0 ..< 3 do append(&b.mesh.normals, n)
 	}
 	return b.mesh
+}
+
+// ---------------------------------------------------------------------------
+// Cracks
+
+// Closes cracks: open borders that run along each other, in opposite
+// directions, within 1e-5 of the model's size (vertices duplicated with a
+// little float noise, so they didn't weld bitwise: a closed sphere then
+// looks open). Only such edge pairs are joined: two parts that merely touch
+// keep their own vertices. Returns the number of vertices merged away.
+weld_cracks :: proc(m: ^Mesh) -> (merged: int) {
+	nf := triangle_count(m^)
+	nv := len(m.positions)
+	if nf == 0 do return
+	lo, hi := mesh_bounds(m^)
+	tol := 1e-5 * f64(linalg.length(hi - lo))
+	if tol <= 0 do return
+	// Edge uses; a border edge is used once.
+	uses := make(map[[2]u32]int, 3 * nf / 2, context.temp_allocator)
+	for c in 0 ..< 3 * nf {
+		a, b := m.indices[c], m.indices[c - c % 3 + (c + 1) % 3]
+		uses[{min(a, b), max(a, b)}] += 1
+	}
+	border := make(map[[2]u32]bool, 64, context.temp_allocator) // directed, as the triangle runs
+	for c in 0 ..< 3 * nf {
+		a, b := m.indices[c], m.indices[c - c % 3 + (c + 1) % 3]
+		if uses[{min(a, b), max(a, b)}] == 1 do border[{a, b}] = true
+	}
+	if len(border) == 0 do return
+	// Border vertices in a grid.
+	key :: proc(p: [3]f32, tol: f64) -> [3]i64 { return {i64(math.floor(f64(p.x) / tol)), i64(math.floor(f64(p.y) / tol)), i64(math.floor(f64(p.z) / tol))} }
+	grid := make(map[[3]i64][dynamic]u32, 2 * len(border), context.temp_allocator)
+	on_border := make(map[u32]bool, 2 * len(border), context.temp_allocator)
+	for e in border do for v in e do if !(v in on_border) {
+		on_border[v] = true
+		k := key(m.positions[v], tol)
+		if !(k in grid) do grid[k] = make([dynamic]u32, context.temp_allocator)
+		append(&grid[k], v)
+	}
+	near :: proc(m: ^Mesh, grid: ^map[[3]i64][dynamic]u32, v: u32, tol: f64, out: ^[dynamic]u32) {
+		clear(out)
+		p := m.positions[v]
+		k := key(p, tol)
+		for dx in -1 ..= 1 do for dy in -1 ..= 1 do for dz in -1 ..= 1 {
+			if list, ok := grid[{k.x + i64(dx), k.y + i64(dy), k.z + i64(dz)}]; ok do for w in list {
+				if w != v && f64(linalg.length(m.positions[w] - p)) <= tol do append(out, w)
+			}
+		}
+	}
+	parent := make([]u32, nv, context.temp_allocator)
+	for &p, i in parent do p = u32(i)
+	find :: proc(parent: []u32, x: u32) -> u32 { x := x; for parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
+	na := make([dynamic]u32, context.temp_allocator)
+	nb := make([dynamic]u32, context.temp_allocator)
+	for e in border {
+		a, b := e[0], e[1]
+		if f64(linalg.length(m.positions[a] - m.positions[b])) <= 2 * tol do continue // shorter than the tolerance: ambiguous
+		near(m, &grid, a, tol, &na)
+		near(m, &grid, b, tol, &nb)
+		// The partner runs the other way: from near b to near a.
+		for c in nb do for d in na {
+			partner := [2]u32{c, d}
+			if !(partner in border) do continue
+			ra, rd := find(parent, a), find(parent, d)
+			if ra != rd do parent[max(ra, rd)] = min(ra, rd)
+			rb, rc := find(parent, b), find(parent, c)
+			if rb != rc do parent[max(rb, rc)] = min(rb, rc)
+		}
+	}
+	// Renumber; a triangle that would lose a corner keeps its vertices (no merge for it).
+	for t in 0 ..< nf {
+		r0, r1, r2 := find(parent, m.indices[3 * t]), find(parent, m.indices[3 * t + 1]), find(parent, m.indices[3 * t + 2])
+		if r0 == r1 || r1 == r2 || r0 == r2 do return 0 // a sliver thinner than the tolerance: leave the mesh as it is
+	}
+	new_id := make([]i32, nv, context.temp_allocator)
+	for &x in new_id do x = -1
+	positions := make([dynamic][3]f32, 0, nv)
+	for v in 0 ..< nv {
+		r := find(parent, u32(v))
+		if new_id[r] < 0 { new_id[r] = i32(len(positions)); append(&positions, m.positions[r]) }
+		new_id[v] = new_id[r]
+	}
+	merged = nv - len(positions)
+	if merged == 0 { delete(positions); return }
+	for &i in m.indices do i = u32(new_id[i])
+	delete(m.positions)
+	m.positions = positions
+	return
 }

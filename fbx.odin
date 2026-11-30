@@ -18,7 +18,13 @@ Fbx_Mesh :: struct {
 	normals:     [^]f32,
 	uvs:         [^]f32,
 	face_ids:    [^]u32, // per triangle: the file's polygon
+	face_material: [^]i32, // per triangle: material (-1: none)
 	corners:     u32,
+	material_count: u32,
+	tex_file:     [^]cstring, // per material: base colour texture file (resolved), or nil
+	tex_relative: [^]cstring, // per material: as written in the file, or nil
+	tex_data:     [^][^]u8,   // per material: embedded texture bytes, or nil
+	tex_size:     [^]uint,
 	has_uvs:     i32,
 	has_normals: i32,
 	error:       [512]u8,
@@ -46,5 +52,28 @@ load_fbx :: proc(path: string) -> (m: Mesh, ok: bool) {
 		if fm.has_uvs != 0 do append(&b.mesh.uvs, [2]f32{fm.uvs[2 * c], fm.uvs[2 * c + 1]})
 	}
 	for t in 0 ..< int(fm.corners) / 3 do append(&b.mesh.face_poly, i32(fm.face_ids[t]))
+	// Base colour textures (for Texture edges and Parts): embedded in the FBX,
+	// or files found by image_near_model (as written, next to the FBX, or in a
+	// textures folder there).
+	if fm.material_count > 0 {
+		any := false
+		for i in 0 ..< int(fm.material_count) {
+			img: Material_Image
+			if fm.tex_data[i] != nil && fm.tex_size[i] > 0 do img = image_from_bytes(fm.tex_data[i][:fm.tex_size[i]])
+			if img.w == 0 && fm.tex_file[i] != nil do img = image_near_model(path, string(fm.tex_file[i]))
+			if img.w == 0 && fm.tex_relative[i] != nil do img = image_near_model(path, string(fm.tex_relative[i]))
+			if img.w > 0 do any = true
+			append(&b.mesh.images, img)
+		}
+		if any {
+			for t in 0 ..< int(fm.corners) / 3 {
+				mat := fm.face_material[t]
+				append(&b.mesh.face_material, mat >= 0 && int(mat) < len(b.mesh.images) && b.mesh.images[mat].w > 0 ? mat : -1)
+			}
+		} else {
+			for &img in b.mesh.images do material_image_destroy(&img)
+			clear(&b.mesh.images)
+		}
+	}
 	return b.mesh, true
 }

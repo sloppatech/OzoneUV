@@ -536,6 +536,42 @@ dae_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: .
 	}
 	check(failures, same && worst < 1e-5, "Z-up polylist with translate + scale: %d triangles, max position error %.1e %s",
 		triangle_count(m2), worst, ok ? "" : mesh_load_error)
+
+	// Its base colour texture (Texture edges): material symbol -> bind_material ->
+	// material -> effect -> diffuse texture -> sampler2D -> surface -> image. The
+	// image names a folder that doesn't exist here; the file is found by name in
+	// a "textures" folder next to the model.
+	{
+		dir, _ := filepath.join({os.temp_directory(context.temp_allocator) or_else ".", "ozone_dae_tex"}, context.temp_allocator)
+		tex_dir, _ := filepath.join({dir, "textures"}, context.temp_allocator)
+		_ = os.make_directory_all(tex_dir)
+		// A 2 x 2 BMP (24 bit, bottom-up rows padded to 4 bytes).
+		bmp := [?]u8{
+			'B', 'M', 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,
+			40, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 255, 255, 255, 0, 0,
+		}
+		tex_path, _ := filepath.join({tex_dir, "ozone_dae_tex.bmp"}, context.temp_allocator)
+		_ = os.write_entire_file(tex_path, bmp[:])
+		doc := strings.to_string(sb)
+		doc, _ = strings.replace(doc, `<polylist count=`, `<polylist material="sym" count=`, 1, context.temp_allocator)
+		doc, _ = strings.replace(doc, `<instance_geometry url="#g"/>`, `<instance_geometry url="#g"><bind_material><technique_common><instance_material symbol="sym" target="#mat"/></technique_common></bind_material></instance_geometry>`, 1, context.temp_allocator)
+		libs := `<library_images><image id="img"><init_from>file:///C:/somewhere/else/ozone_dae_tex.bmp</init_from></image></library_images>` +
+			`<library_materials><material id="mat"><instance_effect url="#fx"/></material></library_materials>` +
+			`<library_effects><effect id="fx"><profile_COMMON><newparam sid="surf"><surface type="2D"><init_from>img</init_from></surface></newparam>` +
+			`<newparam sid="samp"><sampler2D><source>surf</source></sampler2D></newparam>` +
+			`<technique sid="common"><lambert><diffuse><texture texture="samp" texcoord="uv"/></diffuse></lambert></technique></profile_COMMON></effect></library_effects>`
+		doc, _ = strings.replace(doc, `<library_geometries>`, strings.concatenate({libs, `<library_geometries>`}, context.temp_allocator), 1, context.temp_allocator)
+		dae, _ := filepath.join({dir, "ozone_test_tex.dae"}, context.temp_allocator)
+		_ = os.write_entire_file(dae, transmute([]u8)doc)
+		m3, ok3 := mesh_load(dae)
+		defer mesh_destroy(&m3)
+		textured := ok3 && len(m3.images) == 1 && m3.images[0].w == 2 && len(m3.face_material) == triangle_count(m3)
+		if textured do for fm in m3.face_material do if fm != 0 do textured = false
+		os.remove(dae); os.remove(tex_path); os.remove(tex_dir); os.remove(dir)
+		check(failures, textured, "material -> effect -> sampler -> surface -> image: %d image(s), %dx%d, every triangle uses it %v %s",
+			len(m3.images), len(m3.images) > 0 ? m3.images[0].w : 0, len(m3.images) > 0 ? m3.images[0].h : 0, textured, ok3 ? "" : mesh_load_error)
+	}
 }
 
 // Converter plugins: a converters.ini line for a made-up extension runs an
@@ -1370,4 +1406,68 @@ seam_marks_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, 
 	defer seam_marks_destroy(&empty)
 	_ = seam_marks_save(side, cube, empty)
 	check(failures, !os.exists(side), "nothing painted: no marks file")
+}
+
+// Cracks: a sphere whose six patches have their own copies of the shared
+// vertices, moved by float noise (1e-7), so they don't weld bitwise. Loading
+// closes every crack (no open border left); a part that only touches another
+// (a second sphere's copy resting against it, not sharing border edges) stays apart.
+weld_cracks_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("cracks")
+	s := make_test_sphere(6)
+	defer mesh_destroy(&s)
+	m: Mesh
+	defer mesh_destroy(&m)
+	// Each triangle's patch: the cube face it came from (by its centre's largest axis).
+	patch_of :: proc(c: [3]f32) -> int {
+		a := [3]f32{abs(c.x), abs(c.y), abs(c.z)}
+		i := a.x >= a.y && a.x >= a.z ? 0 : a.y >= a.z ? 1 : 2
+		return 2 * i + (c[i] > 0 ? 1 : 0)
+	}
+	copies := make(map[[2]int]u32, 512, context.temp_allocator) // (patch, vertex) -> new vertex
+	for t in 0 ..< triangle_count(s) {
+		cen := (s.positions[s.indices[3 * t]] + s.positions[s.indices[3 * t + 1]] + s.positions[s.indices[3 * t + 2]]) / 3
+		pt := patch_of(cen)
+		for k in 0 ..< 3 {
+			v := int(s.indices[3 * t + k])
+			nv, ok := copies[{pt, v}]
+			if !ok {
+				nv = u32(len(m.positions))
+				p := s.positions[v]
+				append(&m.positions, p + [3]f32{f32(pt) * 1e-7, -f32(pt) * 1e-7, 0})
+				copies[{pt, v}] = nv
+			}
+			append(&m.indices, nv)
+		}
+	}
+	open_edges :: proc(m: Mesh) -> int {
+		uses := make(map[[2]u32]int, len(m.indices), context.temp_allocator)
+		for c in 0 ..< len(m.indices) {
+			a, b := m.indices[c], m.indices[c - c % 3 + (c + 1) % 3]
+			uses[{min(a, b), max(a, b)}] += 1
+		}
+		n := 0
+		for _, u in uses do if u == 1 do n += 1
+		return n
+	}
+	before := open_edges(m)
+	merged := weld_cracks(&m)
+	after := open_edges(m)
+	check(failures, before > 0 && after == 0 && len(m.positions) == len(s.positions),
+		"six patches with noisy copies of their shared vertices: %d open edges before, %d after, %d vertices merged (%d vertices, the sphere has %d)", before, after, merged, len(m.positions), len(s.positions))
+
+	// Two open half-shells lying against each other (same winding): they touch but are not a crack.
+	b: Builder
+	defer delete(b.index)
+	for t in 0 ..< triangle_count(s) {
+		cen := (s.positions[s.indices[3 * t]] + s.positions[s.indices[3 * t + 1]] + s.positions[s.indices[3 * t + 2]]) / 3
+		if cen.y < 0 do continue
+		for k in 0 ..< 3 do append(&b.mesh.indices, builder_add(&b, s.positions[s.indices[3 * t + k]]))
+		for k in 0 ..< 3 do append(&b.mesh.indices, builder_add(&b, s.positions[s.indices[3 * t + k]] * 1.00001 + {0, 0, 1e-7}))
+	}
+	two := b.mesh
+	defer mesh_destroy(&two)
+	n_before := len(two.positions)
+	merged2 := weld_cracks(&two)
+	check(failures, merged2 == 0 && len(two.positions) == n_before, "two touching shells, borders running the same way: %d vertices merged (0)", merged2)
 }

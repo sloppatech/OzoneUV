@@ -13,8 +13,11 @@ review found (`REFERENCES.md`, section 5), no published unwrapper uses this.
 ## How it works
 
 1. **Textures:** each material's base colour texture is read (glTF/GLB:
-   `baseColorTexture`; OBJ: `map_Kd` in the `.mtl`), together with the file's
-   own UVs.
+   `baseColorTexture`; OBJ: `map_Kd` in the `.mtl`; FBX: the PBR base colour or
+   diffuse texture, embedded or as a file, or the scene's only texture file when
+   no material uses one; Collada: the diffuse texture through sampler, surface
+   and image), together with the file's own UVs. Files are found as written, by
+   name next to the model, or in a `textures` folder there.
 2. **Colour edges** come from Canny's detector (1986), run on the colour
    gradient of Di Zenzo (1986), so edges between equally bright colours count
    too. The steps: Gaussian σ 1.4, non-maximum suppression, then hysteresis.

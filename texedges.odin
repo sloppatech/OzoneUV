@@ -24,6 +24,7 @@ package ozone
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import "core:c"
@@ -70,6 +71,30 @@ image_from_file :: proc(path: string) -> Material_Image {
 	if err != nil do return {}
 	defer delete(data)
 	return image_from_bytes(data)
+}
+
+// A texture a model file names, found the way artists move files around: as
+// written (absolute or relative to the model), by its name next to the
+// model, or in a "textures" folder there. Accepts file:// URIs and %20.
+image_near_model :: proc(model_path, name: string) -> Material_Image {
+	n := name
+	n = strings.trim_prefix(n, "file:///")
+	n = strings.trim_prefix(n, "file://")
+	n, _ = strings.replace_all(n, "%20", " ", context.temp_allocator)
+	n, _ = strings.replace_all(n, "\\", "/", context.temp_allocator)
+	if n == "" do return {}
+	dir := filepath.dir(model_path)
+	base := filepath.base(n)
+	tries := [4]string{
+		n,
+		filepath.join({dir, n}, context.temp_allocator) or_else "",
+		filepath.join({dir, base}, context.temp_allocator) or_else "",
+		filepath.join({dir, "textures", base}, context.temp_allocator) or_else "",
+	}
+	for t in tries do if t != "" && os.exists(t) {
+		if img := image_from_file(t); img.w > 0 do return img
+	}
+	return {}
 }
 
 // Canny edges of an image (true = edge pixel). Images over 2048 pixels are
