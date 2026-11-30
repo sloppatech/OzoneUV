@@ -56,12 +56,19 @@ Supernodal :: struct {
 	low_row: []i32,
 	low_src: []i32,
 	y:       []f64, // solve workspace
+	// Per supernode s with a parent: where its rows below its columns sit in
+	// the parent's rows (relptr[s] ..< relptr[s+1]); the same ranges hold the
+	// update vectors of the solve.
+	relptr:  []i32,
+	rel:     []i32,
+	upd:     []f64,
 }
 
 supernodal_destroy :: proc(sn: ^Supernodal) {
 	delete(sn.first); delete(sn.rptr); delete(sn.rows); delete(sn.lptr); delete(sn.lx)
 	delete(sn.sparent); delete(sn.cptr); delete(sn.child); delete(sn.size); delete(sn.work)
 	delete(sn.low_ptr); delete(sn.low_row); delete(sn.low_src); delete(sn.y)
+	delete(sn.relptr); delete(sn.rel); delete(sn.upd)
 	sn^ = {}
 }
 
@@ -252,6 +259,25 @@ supernodal_analyze :: proc(ch: ^Cholesky) {
 		if p := sn.sparent[s]; p >= 0 { sn.size[p] += sn.size[s]; sn.work[p] += sn.work[s] }
 	}
 	sn.lx = make([]f64, sn.lptr[ns])
+	sn.relptr = make([]i32, ns + 1)
+	for s in 0 ..< ns {
+		below := sn.rptr[s + 1] - sn.rptr[s] - (first[s + 1] - first[s])
+		sn.relptr[s + 1] = sn.relptr[s] + (sn.sparent[s] >= 0 ? below : 0)
+	}
+	sn.rel = make([]i32, sn.relptr[ns])
+	sn.upd = make([]f64, sn.relptr[ns])
+	for s in 0 ..< ns {
+		p := sn.sparent[s]
+		if p < 0 do continue
+		w := first[s + 1] - first[s]
+		Rc := sn.rows[sn.rptr[s] + w:sn.rptr[s + 1]]
+		Rp := sn.rows[sn.rptr[p]:sn.rptr[p + 1]]
+		q: i32 = 0
+		for r, k in Rc {
+			for Rp[q] != r do q += 1
+			sn.rel[int(sn.relptr[s]) + k] = q
+		}
+	}
 	sn.y = make([]f64, n)
 	ch.d = make([]f64, n)
 }
@@ -588,31 +614,9 @@ supernodal_factor :: proc(ch: ^Cholesky) -> bool {
 
 	// Independent subtrees first, each by one thread; the supernodes above
 	// them (the big separators) after, with the threads inside each front.
-	limit := total / f64(4 * threads)
-	top := make([]bool, ns)
-	defer delete(top)
-	tasks := make([dynamic]i32)
-	defer delete(tasks)
-	queue := make([dynamic]i32)
-	defer delete(queue)
-	for s in 0 ..< ns do if sn.sparent[s] < 0 do append(&queue, i32(s))
-	for h := 0; h < len(queue); h += 1 {
-		s := queue[h]
-		if sn.work[s] <= limit || sn.cptr[s] == sn.cptr[s + 1] {
-			append(&tasks, s)
-			continue
-		}
-		top[s] = true
-		for ci in sn.cptr[s] ..< sn.cptr[s + 1] do append(&queue, sn.child[ci])
-	}
-	// Biggest first, so the last ones to finish are small.
-	Task_Order :: struct { work: f64, s: i32 }
-	order := make([]Task_Order, len(tasks))
-	defer delete(order)
-	for t, i in tasks do order[i] = {sn.work[t], t}
-	slice.sort_by(order, proc(a, b: Task_Order) -> bool { return a.work > b.work || (a.work == b.work && a.s < b.s) })
-	for o, i in order do tasks[i] = o.s
-	job := Subtree_Job{ch = ch, fronts = fronts, tasks = tasks[:]}
+	tasks, top := plan_subtrees(sn, threads)
+	defer { delete(tasks); delete(top) }
+	job := Subtree_Job{ch = ch, fronts = fronts, tasks = tasks}
 	team_run(&team, subtree_job, &job)
 	if job.failed do return false
 	for s in 0 ..< ns do if top[s] {
@@ -621,59 +625,156 @@ supernodal_factor :: proc(ch: ^Cholesky) -> bool {
 	return true
 }
 
+// Splits the supernode tree for `threads` threads: subtrees of at most a
+// quarter of a thread's share of the work (biggest first), and the
+// supernodes above them (top).
+@(private = "file")
+plan_subtrees :: proc(sn: ^Supernodal, threads: int) -> (tasks: []i32, top: []bool) {
+	ns := sn.ns
+	total: f64
+	for s in 0 ..< ns do if sn.sparent[s] < 0 do total += sn.work[s]
+	limit := total / f64(4 * threads)
+	top = make([]bool, ns)
+	list := make([dynamic]i32)
+	queue := make([dynamic]i32)
+	defer delete(queue)
+	for s in 0 ..< ns do if sn.sparent[s] < 0 do append(&queue, i32(s))
+	for h := 0; h < len(queue); h += 1 {
+		s := queue[h]
+		if sn.work[s] <= limit || sn.cptr[s] == sn.cptr[s + 1] {
+			append(&list, s)
+			continue
+		}
+		top[s] = true
+		for ci in sn.cptr[s] ..< sn.cptr[s + 1] do append(&queue, sn.child[ci])
+	}
+	Task_Order :: struct { work: f64, s: i32 }
+	order := make([]Task_Order, len(list))
+	defer delete(order)
+	for t, i in list do order[i] = {sn.work[t], t}
+	slice.sort_by(order, proc(a, b: Task_Order) -> bool { return a.work > b.work || (a.work == b.work && a.s < b.s) })
+	for o, i in order do list[i] = o.s
+	return list[:], top
+}
+
 // Solves A x = b with the supernodal factor (x and b may be the same slice).
-supernodal_solve :: proc(ch: ^Cholesky, b, x: []f64) #no_bounds_check {
+//
+// Forward, in the multifrontal way: each supernode adds its children's
+// update vectors (ascending) to its own right-hand side, eliminates its
+// columns and leaves an update vector for its parent. Backward, each
+// supernode reads its rows below from its ancestors. Every value is computed
+// the same way whatever the order of independent subtrees, so big systems
+// solve subtrees on threads with the same bits as one thread.
+supernodal_solve :: proc(ch: ^Cholesky, b, x: []f64) {
 	sn := ch.sn
 	n := ch.n
 	y := sn.y
 	perm := ch.order.perm
 	for k in 0 ..< n do y[k] = b[perm[k]]
-	// Each supernode gathers its rows into a dense vector, works on that and
-	// scatters back.
-	g := make([dynamic]f64)
-	defer delete(g)
-	for s in 0 ..< sn.ns {
-		f := int(sn.first[s])
-		w := int(sn.first[s + 1]) - f
-		R := sn.rows[sn.rptr[s]:sn.rptr[s + 1]]
-		m := len(R)
-		L := sn.lx[sn.lptr[s]:sn.lptr[s + 1]]
-		resize(&g, m)
-		for r, i in R do g[i] = y[r]
-		for jj in 0 ..< w {
-			gj := g[jj]
-			if gj == 0 do continue
-			col := L[jj * m:(jj + 1) * m]
-			for ii in jj + 1 ..< m do g[ii] -= col[ii] * gj
-		}
-		for r, i in R do y[r] = g[i]
-	}
-	for j in 0 ..< n do y[j] /= ch.d[j]
-	for s := sn.ns - 1; s >= 0; s -= 1 {
-		f := int(sn.first[s])
-		w := int(sn.first[s + 1]) - f
-		R := sn.rows[sn.rptr[s]:sn.rptr[s + 1]]
-		m := len(R)
-		L := sn.lx[sn.lptr[s]:sn.lptr[s + 1]]
-		resize(&g, m)
-		for r, i in R do g[i] = y[r]
-		for jj := w - 1; jj >= 0; jj -= 1 {
-			col := L[jj * m:(jj + 1) * m]
-			// Four running sums: one would wait on every add.
-			s0, s1, s2, s3: f64
-			ii := jj + 1
-			for ; ii + 4 <= m; ii += 4 {
-				s0 += col[ii] * g[ii]
-				s1 += col[ii + 1] * g[ii + 1]
-				s2 += col[ii + 2] * g[ii + 2]
-				s3 += col[ii + 3] * g[ii + 3]
-			}
-			for ; ii < m; ii += 1 do s0 += col[ii] * g[ii]
-			g[jj] -= (s0 + s1) + (s2 + s3)
-		}
-		for i in 0 ..< w do y[f + i] = g[i]
+	threads := solver_thread_budget()
+	if threads <= 1 || len(sn.lx) < 2_000_000 {
+		g := make([dynamic]f64)
+		defer delete(g)
+		for s in 0 ..< sn.ns do solve_forward(ch, s, &g)
+		for s := sn.ns - 1; s >= 0; s -= 1 do solve_backward(ch, s, &g)
+	} else {
+		tasks, top := plan_subtrees(sn, threads)
+		defer { delete(tasks); delete(top) }
+		team: Team
+		team_begin(&team, threads)
+		defer team_end(&team)
+		job := Solve_Job{ch = ch, tasks = tasks, forward = true}
+		team_run(&team, solve_job, &job)
+		g := make([dynamic]f64)
+		defer delete(g)
+		for s in 0 ..< sn.ns do if top[s] do solve_forward(ch, s, &g)
+		for s := sn.ns - 1; s >= 0; s -= 1 do if top[s] do solve_backward(ch, s, &g)
+		job = Solve_Job{ch = ch, tasks = tasks, forward = false}
+		team_run(&team, solve_job, &job)
 	}
 	for k in 0 ..< n do x[perm[k]] = y[k]
+}
+
+@(private = "file")
+Solve_Job :: struct {
+	ch:      ^Cholesky,
+	tasks:   []i32,
+	forward: bool,
+	next:    int, // atomic
+}
+
+@(private = "file")
+solve_job :: proc(data: rawptr, worker: int) {
+	j := (^Solve_Job)(data)
+	sn := j.ch.sn
+	g := make([dynamic]f64)
+	defer delete(g)
+	for {
+		i := sync.atomic_add(&j.next, 1)
+		if i >= len(j.tasks) do return
+		s := int(j.tasks[i])
+		lo := s - int(sn.size[s]) + 1
+		if j.forward {
+			for x in lo ..= s do solve_forward(j.ch, x, &g)
+		} else {
+			for x := s; x >= lo; x -= 1 do solve_backward(j.ch, x, &g)
+		}
+	}
+}
+
+@(private = "file")
+solve_forward :: proc(ch: ^Cholesky, s: int, g: ^[dynamic]f64) #no_bounds_check {
+	sn := ch.sn
+	y := sn.y
+	f := int(sn.first[s])
+	w := int(sn.first[s + 1]) - f
+	m := int(sn.rptr[s + 1] - sn.rptr[s])
+	L := sn.lx[sn.lptr[s]:sn.lptr[s + 1]]
+	resize(g, m)
+	for i in 0 ..< w do g[i] = y[f + i]
+	for i in w ..< m do g[i] = 0
+	for ci in sn.cptr[s] ..< sn.cptr[s + 1] {
+		c := sn.child[ci]
+		u := sn.upd[sn.relptr[c]:sn.relptr[c + 1]]
+		pos := sn.rel[sn.relptr[c]:sn.relptr[c + 1]]
+		for v, k in u do g[pos[k]] += v
+	}
+	for jj in 0 ..< w {
+		gj := g[jj]
+		if gj == 0 do continue
+		col := L[jj * m:(jj + 1) * m]
+		for ii in jj + 1 ..< m do g[ii] -= col[ii] * gj
+	}
+	for i in 0 ..< w do y[f + i] = g[i] / ch.d[f + i]
+	if sn.sparent[s] >= 0 do copy(sn.upd[sn.relptr[s]:sn.relptr[s + 1]], g[w:m])
+}
+
+@(private = "file")
+solve_backward :: proc(ch: ^Cholesky, s: int, g: ^[dynamic]f64) #no_bounds_check {
+	sn := ch.sn
+	y := sn.y
+	f := int(sn.first[s])
+	w := int(sn.first[s + 1]) - f
+	R := sn.rows[sn.rptr[s]:sn.rptr[s + 1]]
+	m := len(R)
+	L := sn.lx[sn.lptr[s]:sn.lptr[s + 1]]
+	resize(g, m)
+	for r, i in R do g[i] = y[r]
+	for jj := w - 1; jj >= 0; jj -= 1 {
+		col := L[jj * m:(jj + 1) * m]
+		// Four running sums: one would wait on every add.
+		s0, s1, s2, s3: f64
+		ii := jj + 1
+		for ; ii + 4 <= m; ii += 4 {
+			s0 += col[ii] * g[ii]
+			s1 += col[ii + 1] * g[ii + 1]
+			s2 += col[ii + 2] * g[ii + 2]
+			s3 += col[ii + 3] * g[ii + 3]
+		}
+		for ; ii < m; ii += 1 do s0 += col[ii] * g[ii]
+		g[jj] -= (s0 + s1) + (s2 + s3)
+	}
+	for i in 0 ..< w do y[f + i] = g[i]
 }
 
 // For tests: the solver's thread count (0: automatic).
