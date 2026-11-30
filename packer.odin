@@ -416,7 +416,9 @@ Attempt :: struct {
 
 // One pack at a fixed scale. Fails (ok = false) as soon as a chart doesn't fit.
 @(private = "file")
-pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int, scale: f64, res, pad: i32, keep: ^Pack_Layout, out: ^Attempt, seed: u64 = 0, cache: ^Shape_Cache = nil) -> bool {
+// With `partial`, a chart that doesn't fit is left out instead (partial[chart]
+// says which were placed), for filling tile after tile at a fixed scale.
+pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int, scale: f64, res, pad: i32, keep: ^Pack_Layout, out: ^Attempt, seed: u64 = 0, cache: ^Shape_Cache = nil, partial: []bool = nil) -> bool {
 	border := (pad + 1) / 2
 	g := grid_make(res + 2 * pad)
 	defer grid_destroy(&g)
@@ -490,7 +492,11 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 				second, sx, sy, second_crit, have_second = s, x, y, crit, true
 			}
 		}
-		if !found do return false
+		if !found {
+			if partial != nil { mem.dynamic_arena_reset(&arena); continue }
+			return false
+		}
+		if partial != nil do partial[ci] = true
 		if jitter && have_second do best, bx, by = second, sx, sy
 		place_shape(&g, best, pad, bx, by)
 		out.placed[ci] = {angle = best.angle, x = bx, y = by}
@@ -511,6 +517,10 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result, layout: ^Pack_Layout, stable: bool) -> string {
 	// Charts that hold the scale down are cut first (boxcut.odin). Not on a
 	// stable repack: that keeps the charts as they were.
+	// A fixed texel density, or one square per material: packed tile by tile
+	// (no cuts for packing, no stable layout).
+	tiled := params.density > 0 || (params.material_squares != .Off && len(m.face_material) == len(c.face_chart))
+	if tiled do return pack_tiled(m, c, params, r, layout)
 	if params.pack_cuts != .Off && !params.only_my_seams && !stable { // only my seams: no cuts for packing either
 		refined, n_cuts, seam_ratio := box_cut(m, c, params)
 		if n_cuts > 0 {
@@ -560,76 +570,8 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 	}
 	if best_scale < 0 {
 		if n == 0 || total_area <= 0 do return "nothing to pack"
-		// Six strategies (three sort orders x two placement rules), each
-		// searching its own largest scale, side by side on all cores; the
-		// one with the largest scale wins (the lowest index on a tie).
-		// With few charts the arrangement of the few big ones decides, so
-		// randomised variants are added: the big charts' order shuffled a
-		// little, and some take their second-best orientation (seeded, so
-		// every run gives the same result).
-		n_strategies := 6 + (n <= 300 ? 42 : 0)
-		strategies := make([]Strategy, n_strategies)
-		defer delete(strategies)
-		own: Shape_Cache
-		defer shape_cache_destroy(&own)
-		cache := shared_shapes != nil ? shared_shapes : &own
-		for &st, i in strategies {
-			st = {c = c, infos = infos, order = orders[i % 3], criterion = (i / 3) % 2, res = res, pad = pad, total_area = total_area, trace = trace, index = i, cache = cache}
-			if i >= 6 {
-				st.seed = u64(i) * 0x9e3779b97f4a7c15
-				shuffled := make([]int, n, context.temp_allocator)
-				copy(shuffled, st.order)
-				rng := st.seed
-				head := min(n, 12)
-				for _ in 0 ..< head {
-					a := int(next_random(&rng) % u64(max(head - 1, 1)))
-					if a + 1 < n do shuffled[a], shuffled[a + 1] = shuffled[a + 1], shuffled[a]
-				}
-				st.order = shuffled
-			}
-			st.result = new_attempt(n)
-		}
-		// Worker pool over the strategies.
-		Pool :: struct { strategies: []Strategy, next: int }
-		pool := Pool{strategies = strategies}
-		work :: proc(p: ^Pool) {
-			for {
-				i := sync.atomic_add(&p.next, 1)
-				if i >= len(p.strategies) do return
-				run_strategy(&p.strategies[i])
-			}
-		}
-		n_workers := clamp(os.get_processor_core_count(), 1, n_strategies)
-		threads := make([]^thread.Thread, n_workers)
-		defer delete(threads)
-		for i in 1 ..< n_workers do threads[i] = thread.create_and_start_with_poly_data(&pool, work)
-		work(&pool)
-		for i in 1 ..< n_workers { thread.join(threads[i]); thread.destroy(threads[i]) }
-		// Large atlases: the strategies searched on the coarse grid; the three
-		// best are confirmed at full size (side by side).
-		if res >= 512 {
-			top := [3]int{-1, -1, -1}
-			for st, i in strategies {
-				if st.coarse <= 0 do continue
-				for k in 0 ..< 3 {
-					if top[k] < 0 || st.coarse > strategies[top[k]].coarse {
-						for j := 2; j > k; j -= 1 do top[j] = top[j - 1]
-						top[k] = i
-						break
-					}
-				}
-			}
-			confirm_threads: [3]^thread.Thread
-			for k in 1 ..< 3 do if top[k] >= 0 do confirm_threads[k] = thread.create_and_start_with_poly_data(&strategies[top[k]], confirm_strategy)
-			if top[0] >= 0 do confirm_strategy(&strategies[top[0]])
-			for k in 1 ..< 3 do if confirm_threads[k] != nil { thread.join(confirm_threads[k]); thread.destroy(confirm_threads[k]) }
-		}
-		win := -1
-		for st, i in strategies do if st.scale > 0 && (win < 0 || st.scale > strategies[win].scale) do win = i
-		for &st, i in strategies do if i != win do free_attempt(&st.result)
-		if win < 0 do return "the charts don't fit at this size and padding (too many charts)"
-		if trace do fmt.printfln("packing: strategy %d wins (scale %.5g)", win, strategies[win].scale)
-		best, best_scale = strategies[win].result, strategies[win].scale
+		best, best_scale = search_scale(c, infos, orders, res, pad, total_area, trace)
+		if best_scale < 0 do return "the charts don't fit at this size and padding (too many charts)"
 	}
 	defer free_attempt(&best)
 
@@ -649,7 +591,7 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 			r.uvs[v] = {f32((f64(p.x) + q.x) / f64(res)), f32((f64(p.y) + q.y) / f64(res))}
 			// Stacked copies one whole unit to the right: the same texels with a
 			// repeating lookup, but outside the 0..1 square bakers and painters read.
-			if is_stacked(c, ch) && !c.stack_overlap do r.uvs[v].x += 1
+			if is_stacked(c, ch) && !c.stack_overlap do r.uvs[v] += stack_shift(params.stack_tile, 1, 1)
 		}
 	}
 	if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" do for ch in 0 ..< n {
@@ -668,7 +610,10 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 	copy(r.face_chart, c.face_chart)
 	r.chart_count = n
 	r.kept_charts = best.kept
+	r.tiles, r.tiles_u, r.tiles_v = 1, 1, 1
+	r.texel_density = f32(best_scale)
 	measure(m, r)
+	measure_even(m, r, params) // texel weights: each chart against its own density
 	r.utilization = r.uv_area
 	if c.stack_of != nil {
 		// Stacked copies share their original's texels: count each stack once.
@@ -690,6 +635,87 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 		for ch in 0 ..< n do layout.placed[infos[ch].key] = best.placed[ch]
 	}
 	return ""
+}
+
+// Six strategies (or more) search the largest scale at which the charts of
+// `orders` fit; the winner's placement and scale (-1: nothing fits).
+@(private = "file")
+search_scale :: proc(c: Uv_Charts, infos: []Chart_Info, orders: [3][]int, res, pad: i32, total_area: f64, trace: bool) -> (Attempt, f64) {
+	n := len(orders[0])
+	new_attempt :: proc(n: int) -> Attempt {
+		return {placed = make([]Placed_Chart, n), shapes_lo = make([][2]f64, n)}
+	}
+	free_attempt :: proc(a: ^Attempt) { delete(a.placed); delete(a.shapes_lo) }
+	// Six strategies (three sort orders x two placement rules), each
+	// searching its own largest scale, side by side on all cores; the
+	// one with the largest scale wins (the lowest index on a tie).
+	// With few charts the arrangement of the few big ones decides, so
+	// randomised variants are added: the big charts' order shuffled a
+	// little, and some take their second-best orientation (seeded, so
+	// every run gives the same result).
+	n_strategies := 6 + (n <= 300 ? 42 : 0)
+	strategies := make([]Strategy, n_strategies)
+	defer delete(strategies)
+	own: Shape_Cache
+	defer shape_cache_destroy(&own)
+	cache := shared_shapes != nil ? shared_shapes : &own
+	for &st, i in strategies {
+		st = {c = c, infos = infos, order = orders[i % 3], criterion = (i / 3) % 2, res = res, pad = pad, total_area = total_area, trace = trace, index = i, cache = cache}
+		if i >= 6 {
+			st.seed = u64(i) * 0x9e3779b97f4a7c15
+			shuffled := make([]int, n, context.temp_allocator)
+			copy(shuffled, st.order)
+			rng := st.seed
+			head := min(n, 12)
+			for _ in 0 ..< head {
+				a := int(next_random(&rng) % u64(max(head - 1, 1)))
+				if a + 1 < n do shuffled[a], shuffled[a + 1] = shuffled[a + 1], shuffled[a]
+			}
+			st.order = shuffled
+		}
+		st.result = new_attempt(len(infos))
+	}
+	// Worker pool over the strategies.
+	Pool :: struct { strategies: []Strategy, next: int }
+	pool := Pool{strategies = strategies}
+	work :: proc(p: ^Pool) {
+		for {
+			i := sync.atomic_add(&p.next, 1)
+			if i >= len(p.strategies) do return
+			run_strategy(&p.strategies[i])
+		}
+	}
+	n_workers := clamp(os.get_processor_core_count(), 1, n_strategies)
+	threads := make([]^thread.Thread, n_workers)
+	defer delete(threads)
+	for i in 1 ..< n_workers do threads[i] = thread.create_and_start_with_poly_data(&pool, work)
+	work(&pool)
+	for i in 1 ..< n_workers { thread.join(threads[i]); thread.destroy(threads[i]) }
+	// Large atlases: the strategies searched on the coarse grid; the three
+	// best are confirmed at full size (side by side).
+	if res >= 512 {
+		top := [3]int{-1, -1, -1}
+		for st, i in strategies {
+			if st.coarse <= 0 do continue
+			for k in 0 ..< 3 {
+				if top[k] < 0 || st.coarse > strategies[top[k]].coarse {
+					for j := 2; j > k; j -= 1 do top[j] = top[j - 1]
+					top[k] = i
+					break
+				}
+			}
+		}
+		confirm_threads: [3]^thread.Thread
+		for k in 1 ..< 3 do if top[k] >= 0 do confirm_threads[k] = thread.create_and_start_with_poly_data(&strategies[top[k]], confirm_strategy)
+		if top[0] >= 0 do confirm_strategy(&strategies[top[0]])
+		for k in 1 ..< 3 do if confirm_threads[k] != nil { thread.join(confirm_threads[k]); thread.destroy(confirm_threads[k]) }
+	}
+	win := -1
+	for st, i in strategies do if st.scale > 0 && (win < 0 || st.scale > strategies[win].scale) do win = i
+	for &st, i in strategies do if i != win do free_attempt(&st.result)
+	if win < 0 do return {}, -1
+	if trace do fmt.printfln("packing: strategy %d wins (scale %.5g)", win, strategies[win].scale)
+	return strategies[win].result, strategies[win].scale
 }
 
 @(private = "file")
@@ -1077,4 +1103,206 @@ cached_shape :: proc(sc: ^Shape_Cache, c: Uv_Charts, info: Chart_Info, ci: int, 
 	sc.shapes[key] = kept
 	sc.bytes += size_of(Run) * (len(kept.runs) + len(kept.raw)) + 64
 	return kept
+}
+// Where an offset stacked copy goes: past the tiles in use (U + 1 or V + 1),
+// or one tile down.
+stack_shift :: proc(t: Stack_Tile, tiles_u, tiles_v: int) -> [2]f32 {
+	switch t {
+	case .Up:    return {0, f32(tiles_v)}
+	case .Down:  return {0, -1}
+	case .Right:
+	}
+	return {f32(tiles_u), 0}
+}
+
+// UDIM tile k (0 = 1001) as (column, row): ten tiles per row.
+udim_tile :: proc(k: int) -> [2]int { return {k % 10, k / 10} }
+
+// The UDIM number of tile k (1001, 1002, ...).
+udim_number :: proc(k: int) -> int { return 1001 + k }
+
+// Most tiles one packing may fill (UDIM numbers 1001 .. 1100).
+MAX_TILES :: 100
+
+// Packing with a fixed texel density (charts that don't fit spill into the
+// next UDIM tile, U + 1), and/or each material on its own: its own 0-1 square
+// (Overlap) or its own tiles side by side (Udim). Without a fixed density, each
+// material's charts get the largest scale at which they fill their square.
+@(private = "file")
+pack_tiled :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result, layout: ^Pack_Layout) -> string {
+	p := prepare_charts(m, c, params)
+	res, pad, infos := p.res, p.pad, p.infos
+	n := c.chart_count
+	nf := len(c.face_chart)
+	if n == 0 || p.total_area <= 0 do return "nothing to pack"
+	trace := os.get_env("OZONE_TRACE", context.temp_allocator) != ""
+	own: Shape_Cache
+	defer shape_cache_destroy(&own)
+	cache := shared_shapes != nil ? shared_shapes : &own
+
+	// Group per chart: its material (the one with the most area; the lower
+	// index on a tie), or one group for all.
+	by_material := params.material_squares != .Off && len(m.face_material) == nf
+	group := make([]int, n, context.temp_allocator)
+	n_groups := 1
+	if by_material {
+		acc := make(map[[2]i32]f64, 64, context.temp_allocator)
+		for ch, f in c.face_chart do if ch >= 0 && int(ch) < n {
+			p0, p1, p2 := m.positions[m.indices[3 * f]], m.positions[m.indices[3 * f + 1]], m.positions[m.indices[3 * f + 2]]
+			acc[{ch, m.face_material[f]}] += f64(linalg.length(linalg.cross(p1 - p0, p2 - p0))) / 2
+		}
+		for ch in 0 ..< n {
+			best_a := -1.0
+			best_mat := i32(-1)
+			for f in infos[ch].faces {
+				mat := m.face_material[f]
+				a := acc[{i32(ch), mat}]
+				if a > best_a || (a == best_a && mat < best_mat) { best_a, best_mat = a, mat }
+			}
+			group[ch] = int(best_mat) + 1 // -1 (no material) is group 0
+			n_groups = max(n_groups, group[ch] + 1)
+		}
+	}
+	if c.stack_of != nil do for ch in 0 ..< min(n, len(c.stack_of)) do if s := c.stack_of[ch]; s >= 0 && int(s) < n do group[ch] = group[s]
+
+	placed := make([]Placed_Chart, n, context.temp_allocator)
+	lo := make([][2]f64, n, context.temp_allocator)
+	scale := make([]f64, n, context.temp_allocator)
+	tile := make([]int, n, context.temp_allocator)
+	base, squares, end := 0, 0, 0
+	for g in 0 ..< n_groups {
+		members := make([dynamic]int, context.temp_allocator)
+		for ci in p.orders[0] do if group[ci] == g && !is_stacked(c, ci) do append(&members, ci)
+		if len(members) == 0 do continue
+		k := base
+		if params.density > 0 {
+			// Fixed scale: fill tile after tile, largest charts first.
+			s := f64(params.density)
+			remaining := members[:]
+			for len(remaining) > 0 {
+				if k >= MAX_TILES do return fmt.tprintf("more than %d tiles at %.4g texels per unit: lower the density", MAX_TILES, s)
+				// The six plain strategies (and with few charts the seeded
+				// variants): the first that fits everything left wins, else
+				// the one that placed the most area.
+				att := Attempt{placed = make([]Placed_Chart, n), shapes_lo = make([][2]f64, n)}
+				ok := make([]bool, n)
+				in_set := make([]bool, n, context.temp_allocator)
+				for ci in remaining do in_set[ci] = true
+				try_att := Attempt{placed = make([]Placed_Chart, n), shapes_lo = make([][2]f64, n)}
+				try_ok := make([]bool, n)
+				best_area := -1.0
+				n_tries := 6 + (len(remaining) <= 300 ? 42 : 0)
+				for st in 0 ..< n_tries {
+					order := make([dynamic]int, 0, len(remaining), context.temp_allocator)
+					for ci in p.orders[st % 3] do if in_set[ci] do append(&order, ci)
+					seed: u64 = 0
+					if st >= 6 {
+						// As in search_scale: the big charts' order shuffled a little.
+						seed = u64(st) * 0x9e3779b97f4a7c15
+						rng := seed
+						head := min(len(order), 12)
+						for _ in 0 ..< head {
+							a := int(next_random(&rng) % u64(max(head - 1, 1)))
+							if a + 1 < len(order) do order[a], order[a + 1] = order[a + 1], order[a]
+						}
+					}
+					for &x in try_ok do x = false
+					pack_at(c, infos, order[:], (st / 3) % 2, s, res, pad, nil, &try_att, seed, cache, try_ok)
+					area: f64
+					all := true
+					for ci in remaining { if try_ok[ci] do area += infos[ci].area; else do all = false }
+					if area > best_area {
+						best_area = area
+						copy(att.placed, try_att.placed); copy(att.shapes_lo, try_att.shapes_lo); copy(ok, try_ok)
+					}
+					if all do break
+				}
+				delete(try_att.placed); delete(try_att.shapes_lo); delete(try_ok)
+				next := make([dynamic]int, context.temp_allocator)
+				for ci in remaining {
+					if ok[ci] { placed[ci], lo[ci], scale[ci], tile[ci] = att.placed[ci], att.shapes_lo[ci], s, k }
+					else do append(&next, ci)
+				}
+				delete(att.placed); delete(att.shapes_lo); delete(ok)
+				if len(next) == len(remaining) do return fmt.tprintf("a chart is larger than one %d texel tile at %.4g texels per unit: lower the density or raise the size", res, s)
+				if trace do fmt.printfln("packing: tile %d holds %d charts, %d left", udim_number(k), len(remaining) - len(next), len(next))
+				remaining = next[:]
+				k += 1
+			}
+		} else {
+			// The largest scale at which this group fills its square.
+			orders: [3][]int
+			for o in 0 ..< 3 {
+				f := make([dynamic]int, context.temp_allocator)
+				for ci in p.orders[o] do if group[ci] == g do append(&f, ci)
+				orders[o] = f[:]
+			}
+			area: f64
+			for ci in orders[0] do area += infos[ci].area
+			if area <= 0 do continue
+			att, s := search_scale(c, infos, orders, res, pad, area, trace)
+			if s < 0 do return "the charts don't fit at this size and padding (too many charts)"
+			for ci in members do placed[ci], lo[ci], scale[ci], tile[ci] = att.placed[ci], att.shapes_lo[ci], s, k
+			delete(att.placed); delete(att.shapes_lo)
+			k += 1
+		}
+		squares += k - base
+		end = max(end, k)
+		// Own squares overlap (each material starts at 1001); UDIM goes on.
+		if !(by_material && params.material_squares == .Overlap) do base = k
+	}
+	if c.stack_of != nil do for ch in 0 ..< min(n, len(c.stack_of)) do if s := c.stack_of[ch]; s >= 0 && int(s) < n {
+		placed[ch], lo[ch], scale[ch], tile[ch] = placed[s], lo[s], scale[s], tile[s]
+	}
+	tiles_u, tiles_v := 1, 1
+	for k in 0 ..< end { t := udim_tile(k); tiles_u = max(tiles_u, t.x + 1); tiles_v = max(tiles_v, t.y + 1) }
+
+	unwrap_result_destroy_uvs(r)
+	r.uvs = make([][2]f32, len(c.uvs))
+	r.xref = make([]u32, len(c.uvs))
+	for v in 0 ..< len(c.uvs) do r.xref[v] = c.src[v]
+	for ch in 0 ..< n {
+		pl := placed[ch]
+		co, si := math.cos(pl.angle), math.sin(pl.angle)
+		t := udim_tile(tile[ch])
+		for v in infos[ch].verts {
+			u, w := f64(c.uvs[v].x), f64(c.uvs[v].y)
+			if !finite(u) || !finite(w) { u, w = 0, 0 }
+			q := [2]f64{(u * co - w * si) * scale[ch], (u * si + w * co) * scale[ch]} - lo[ch]
+			r.uvs[v] = {f32((f64(pl.x) + q.x) / f64(res) + f64(t.x)), f32((f64(pl.y) + q.y) / f64(res) + f64(t.y))}
+			if is_stacked(c, ch) && !c.stack_overlap do r.uvs[v] += stack_shift(params.stack_tile, tiles_u, tiles_v)
+		}
+	}
+	r.uv_index = make([]u32, len(c.uv_index))
+	copy(r.uv_index, c.uv_index)
+	r.face_chart = make([]i32, nf)
+	copy(r.face_chart, c.face_chart)
+	r.chart_count = n
+	r.tiles, r.tiles_u, r.tiles_v = max(squares, 1), tiles_u, tiles_v
+	// Texel density: the fixed one, or that of the material with the most area.
+	if params.density > 0 do r.texel_density = params.density
+	else {
+		garea := make([]f64, n_groups, context.temp_allocator)
+		gscale := make([]f64, n_groups, context.temp_allocator)
+		for ch in 0 ..< n { garea[group[ch]] += infos[ch].area; gscale[group[ch]] = scale[ch] }
+		big := 0
+		for g in 0 ..< n_groups do if garea[g] > garea[big] do big = g
+		r.texel_density = f32(gscale[big])
+	}
+	measure(m, r)
+	measure_even(m, r, params, scale, f64(r.texel_density))
+	dup: f32
+	if c.stack_of != nil {
+		for t in 0 ..< nf do if ch := c.face_chart[t]; ch >= 0 && is_stacked(c, int(ch)) {
+			q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+			dup += abs(linalg.cross(q1 - q0, q2 - q0)) / 2
+		}
+		r.stacked = 0
+		for s in c.stack_of do if s >= 0 do r.stacked += 1
+	}
+	// The share of the squares in use that the charts cover.
+	r.utilization = (r.uv_area - dup) / f32(r.tiles)
+	// Places in tiles are not kept for a stable repack.
+	if layout != nil { clear(&layout.placed); layout.scale = 0 }
+	return ""
 }

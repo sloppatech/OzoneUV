@@ -24,6 +24,7 @@ Mesh :: struct {
 	face_material: [dynamic]i32,            // per triangle: index into images (-1: none); empty if unknown
 	images:        [dynamic]Material_Image, // per material: its base colour texture (empty if it has none)
 	face_poly:     [dynamic]i32, // per triangle: the file's polygon it came from (consecutive); empty if all were triangles (quads.odin)
+	material_names: [dynamic]string, // per material, where the format names them (OBJ usemtl); may be shorter than images
 }
 
 mesh_destroy :: proc(m: ^Mesh) {
@@ -33,6 +34,8 @@ mesh_destroy :: proc(m: ^Mesh) {
 	delete(m.uvs)
 	delete(m.face_material)
 	delete(m.face_poly)
+	for n in m.material_names do delete(n)
+	delete(m.material_names)
 	for &img in m.images do material_image_destroy(&img)
 	delete(m.images)
 	m^ = {}

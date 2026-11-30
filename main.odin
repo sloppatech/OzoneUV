@@ -40,6 +40,13 @@ Packing
   --pack-cuts C        off | few (default) | more: cut charts that hold the
                        packing back; seams grow by at most 30% / 50%
   --layout PNG         also write the UV layout as an image
+  --density T          fixed texel density: T texels per model unit at --res
+                       (e.g. 1024 for 10.24 px/cm in a metre-scale file);
+                       charts that don't fit spill into UDIM tiles 1002, 1003...
+  --weight MAT=W       material MAT (name or index) gets W times the texels
+                       (its charts grow by sqrt(W)); may be repeated
+  --material-squares S off (default) | own: each material its own 0-1 square
+                       | udim: each material its own UDIM tile(s), side by side
 
 Seams
   --quality Q          0 = fewest seams .. 1 = least stretch (default 0.4)
@@ -64,6 +71,8 @@ Follow
 Stacking
   --stack              identical pieces share UV space (copies on the original)
   --stack-offset       the same, copies moved by U + 1 (outside the square)
+  --stack-tile T       right (default, U + 1) | up (V + 1) | down (V - 1):
+                       where offset copies go
   --mirror             also split symmetric pieces into halves that stack
   --hidden H           normal (default) | shrink | stack: faces lying against
                        another surface
@@ -102,6 +111,8 @@ cli :: proc(args: []string) -> int {
 	in_path, out_path := args[0], args[1]
 	params := DEFAULT_UNWRAP
 	layout := ""
+	weights: [dynamic]string // MAT=W, resolved once the mesh is loaded
+	defer delete(weights)
 	for i := 2; i < len(args); i += 1 {
 		next :: proc(args: []string, i: ^int) -> string {
 			i^ += 1
@@ -196,6 +207,32 @@ cli :: proc(args: []string) -> int {
 				return 2
 			}
 		case "--layout":    layout = next(args, &i)
+		case "--density":
+			d, ok := strconv.parse_f32(next(args, &i))
+			if !ok || d < 0 { fmt.eprintln("--density takes texels per model unit (0 = off)"); return 2 }
+			params.density = d
+		case "--weight":
+			w := next(args, &i)
+			if !strings.contains(w, "=") { fmt.eprintln("--weight takes MATERIAL=W"); return 2 }
+			append(&weights, w)
+		case "--material-squares":
+			switch next(args, &i) {
+			case "off":  params.material_squares = .Off
+			case "own":  params.material_squares = .Overlap
+			case "udim": params.material_squares = .Udim
+			case:
+				fmt.eprintln("--material-squares takes off, own or udim")
+				return 2
+			}
+		case "--stack-tile":
+			switch next(args, &i) {
+			case "right": params.stack_tile = .Right
+			case "up":    params.stack_tile = .Up
+			case "down":  params.stack_tile = .Down
+			case:
+				fmt.eprintln("--stack-tile takes right, up or down")
+				return 2
+			}
 		case:
 			fmt.eprintf("unknown option %s\n%s", args[i], USAGE)
 			return 2
@@ -213,6 +250,18 @@ cli :: proc(args: []string) -> int {
 		textured := 0
 		for img in m.images do if img.w > 0 do textured += 1
 		fmt.printfln("materials: %d, %d with a base colour texture", len(m.images), textured)
+	}
+	for w in weights {
+		eq := strings.index_byte(w, '=')
+		name, value := w[:eq], w[eq + 1:]
+		x, xok := strconv.parse_f32(value)
+		if !xok || x <= 0 { fmt.eprintfln("--weight %s: the weight must be a number above 0", w); return 2 }
+		mat := -1
+		for n, k in m.material_names do if n == name do mat = k
+		if mat < 0 do if k, kok := strconv.parse_int(name); kok && k >= 0 && k < len(m.images) do mat = k
+		if mat < 0 || mat >= MAX_MATERIAL_WEIGHTS || len(m.face_material) != triangle_count(m) { fmt.eprintfln("--weight: no material %q (%d materials; the first %d can be weighted)", name, len(m.images), MAX_MATERIAL_WEIGHTS); return 2 }
+		params.material_weight[mat] = x
+		fmt.printfln("weight %.3g for material %d (%s)", x, mat, mat < len(m.material_names) ? m.material_names[mat] : "unnamed")
 	}
 	if os.get_env("OZONE_PARTSONLY", context.temp_allocator) != "" {
 		// Debug: only the part segmentation (quick tuning).
@@ -238,6 +287,13 @@ cli :: proc(args: []string) -> int {
 	defer unwrap_result_destroy(&r)
 	r.ms = time.duration_milliseconds(time.tick_since(t0))
 	fmt.println(describe_result(r))
+	if r.tiles > 1 || params.density > 0 || params.material_squares != .Off {
+		fmt.printfln("texel density %.4g texels per unit at %d; %d texture square(s), UDIM tiles 1001..%d (%d x %d)", r.texel_density, params.resolution, r.tiles, udim_number((r.tiles_v - 1) * 10 + r.tiles_u - 1), r.tiles_u, r.tiles_v)
+	}
+	if os.get_env("OZONE_TILECHECK", context.temp_allocator) != "" {
+		tc := check_tiles(m, r, params)
+		fmt.printfln("tile check: density %.5g, %d squares, %d charts, %d outside their tile, %d shared texels, density / expected %.4f..%.4f, spread within a group %.4f, %d triangles in a chart of another material, %.1f%% of the surface within 2%% of its group's density", r.texel_density, r.tiles, tc.charts, tc.outside, tc.overlaps, tc.ratio_lo, tc.ratio_hi, tc.spread, tc.mixed, tc.even * 100)
+	}
 	if fs := r.file_seams; fs.uv_edges + fs.hard_edges > 0 do fmt.printfln("seams from the file: %d UV seam edges, %d hard edges", fs.uv_edges, fs.hard_edges)
 	if r.file_seams.flat_shaded do fmt.println("hard edges ignored: the file is flat-shaded (most edges are hard)")
 	if r.forced_cuts > 0 do fmt.printfln("only my seams: %d piece(s) needed a seam to lie flat (closed, rings or handles)", r.forced_cuts)
@@ -271,8 +327,10 @@ cli :: proc(args: []string) -> int {
 	if !save_mesh(out_path, m, r.uvs, r.uv_index) { fmt.eprintln("cannot write", out_path); return 1 }
 	fmt.println("wrote", out_path)
 	if layout != "" {
-		if !save_layout_png(m, r, min(params.resolution, 4096), layout) { fmt.eprintln("cannot write", layout); return 1 }
-		fmt.println("wrote", layout)
+		wrote_ok, n_png := save_tile_layouts(m, r, min(params.resolution, 4096), layout)
+		if !wrote_ok { fmt.eprintln("cannot write", layout); return 1 }
+		if n_png > 1 do fmt.printfln("wrote %s and %d more tile(s) next to it (<name>.1002.png ...)", layout, n_png - 1)
+		else do fmt.println("wrote", layout)
 	}
 	return 0
 }
@@ -377,6 +435,7 @@ selftest :: proc() -> int {
 	slim_selftest(check, &failures)
 	cut_selftest(check, &failures)
 	packer_selftest(check, &failures)
+	density_selftest(check, &failures)
 	boxcut_selftest(check, &failures)
 	texture_edges_selftest(check, &failures)
 	feature_lines_selftest(check, &failures)
