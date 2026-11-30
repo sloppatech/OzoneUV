@@ -25,68 +25,53 @@ main :: proc() {
 	os.exit(cli(args))
 }
 
-USAGE :: `OzoneUV [FILE]                open the GUI (optionally with a mesh or texture loaded)
-OzoneUV IN OUT.obj [options]  unwrap IN (.obj, .gltf, .glb) and write OUT.obj
-  --res N          atlas size in texels (default 2048)
-  --padding P      texels between charts (default 4)
-  --quality Q      0 = fewest seams .. 1 = least stretch (default 0.4)
-  --no-rotate      keep charts unrotated when packing
-  --upright        turn charts so the model's up points up in the UV map
-                   (bricks, wood grain, text); flat-lying charts turn freely
-  --pack-cuts C    off, few (default) or more: cut charts that hold the
-                   packing back (Box Cutter); seams grow by at most 30%
-                   (few) or 50% (more)
-  --pack P         ozoneuv (default: own packer, one texel density for all
-                   charts) or xatlas (xatlas's packer, for comparison)
-  --seams M        seam search: standard (xatlas as published), fast (xatlas,
-                   grown incrementally) or ozoneuv (own cutting: few seams in
-                   creases, round objects one seam or two halves; SLIM)
-  --flatten F      xatlas (default), lscm or slim: OzoneUV's own LSCM, or
-                   LSCM followed by SLIM, on its own sparse solver
-  --hide H         0..1: pull seams into occluded and downward-facing places
-                   (default 0.6; OzoneUV seam search)
-  --hidden H       normal (default), shrink or stack: faces nobody can see
-                   (lying against another surface, like the bottom of a
-                   letter on a dial) get 1% of the space, or stack onto a
-                   visible chart of the same outline
-  --mirror         also split symmetric pieces into mirrored halves that
-                   stack (implies --stack; mirrors their texture too)
-  --only-my-seams  no seams but the painted ones (<model>.ozoneuv, from the GUI)
-                   and the file's own (with --file-seams and/or --hard-edges):
-                   nothing for stretch, packing, parts, plates or halves; a
-                   piece that can't lie flat at all (closed, a ring, a handle)
-                   gets only the cut it needs
-  --file-seams     keep the file's own UV seams as seams (OzoneUV adds more
-                   only where a chart would stretch too much)
-  --hard-edges     the file's hard edges (split normals, smoothing groups)
-                   become seams, as game normal-map baking needs; ignored for
-                   flat-shaded files (every edge hard)
-  --cross-field F  0..1: seams follow the cross field (along and around the
-                   shape, as in pattern making; default 0.5, 0 = off)
-  --no-keep-polygons  seams may run along the diagonals of the file's quads and
-                   polygons (they are written as triangles there); can pack tighter
-  --no-plates      don't give thin plates (a pull tab, a card, a blade)
-                   separate front, back and edge charts
-  --stack          identical pieces (buttons, rivets, mirrored parts) share
-                   their UV space; copies lie exactly on their original,
-                   inside the square
-  --stack-offset   like --stack, but copies are moved by U + 1 (outside the
-                   square), so bakers see only one of them
-  --stack-overlap  the same as --stack (kept for older scripts)
-  --parts P        off (default), main or all: cut the model into the parts
-                   an artist textures on their own first (colour regions of
-                   the texture, feature lines, materials); "all" down to
-                   buttons and belt loops
-  --feature-lines F  0..1: pull seams onto valleys and ridges of the surface
-                   (default 0.5)
-                   (curvature feature lines, e.g. where a belt meets the body)
-  --texture-edges T  0..1: pull seams onto colour edges of the model's own
-                   texture (default 0: off; needs a base colour texture and
-                   the file's UVs)
-  --up y|z         which axis points up (default y; z for many OBJ exports)
-  --layout PNG     also write the UV layout as an image
-OzoneUV --selftest            unwrap test meshes and check the results
-OzoneUV --make-test OUT.obj [cube|sphere] [N]
+USAGE :: `OzoneUV [FILE]                  open the GUI (optionally with a mesh or texture)
+OzoneUV IN OUT [options]        unwrap IN and write OUT
+    IN:  .obj .gltf .glb .fbx .dae (others through converters.ini, e.g. .blend)
+    OUT: .glb .gltf .fbx .obj (by extension)
+OzoneUV --selftest              run the built-in tests
+OzoneUV --make-test OUT.obj [cube|sphere] [N]   write a test mesh
+
+Packing
+  --res N              texture size in texels (default 2048)
+  --padding P          texels between charts (default 4)
+  --no-rotate          don't rotate charts when packing
+  --upright            turn charts so the model's up points up in the UV map
+  --pack-cuts C        off | few (default) | more: cut charts that hold the
+                       packing back; seams grow by at most 30% / 50%
+  --layout PNG         also write the UV layout as an image
+
+Seams
+  --quality Q          0 = fewest seams .. 1 = least stretch (default 0.4)
+  --hide H             0..1: pull seams into hidden places (default 0.6)
+  --up y|z             which axis points up (default y)
+  --file-seams         keep the file's own UV seams
+  --hard-edges         make the file's hard edges seams (ignored if flat-shaded)
+  --only-my-seams      no seams but the file's (above) and painted ones
+                       (<model>.ozoneuv from the GUI); a piece that can't lie
+                       flat at all gets only the one cut it needs
+  --no-keep-polygons   seams may cut through quads and polygons
+  --no-plates          no separate front, back and edge charts for thin plates
+
+Follow
+  --feature-lines F    0..1: seams onto valleys and ridges (default 0.5)
+  --texture-edges T    0..1: seams onto colour edges of the model's texture
+                       (default 0; needs a base colour texture and UVs)
+  --cross-field F      0..1: seams follow the cross field, as in pattern
+                       making (default 0.5)
+  --parts P            off (default) | main | all: charts per texturable part
+
+Stacking
+  --stack              identical pieces share UV space (copies on the original)
+  --stack-offset       the same, copies moved by U + 1 (outside the square)
+  --mirror             also split symmetric pieces into halves that stack
+  --hidden H           normal (default) | shrink | stack: faces lying against
+                       another surface
+
+For comparison
+  --seams M            ozoneuv (default) | standard | fast (xatlas)
+  --flatten F          slim (default) | lscm | xatlas (with xatlas seams)
+  --pack P             ozoneuv (default) | xatlas
 `
 
 cli :: proc(args: []string) -> int {
