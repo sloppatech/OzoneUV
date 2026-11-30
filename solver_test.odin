@@ -1499,3 +1499,93 @@ gpu_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: .
 	if same do for i in 0 ..< len(r1.uv_index) do if r1.uv_index[i] != r2.uv_index[i] { same = false; break }
 	check(failures, same && (!used || on_gpu > 0), "unwrapped with and without the GPU: %d rasterisations on the GPU, UVs identical %v (%d charts, packed %.0f%%)", on_gpu, same, r1.chart_count, r1.utilization * 100)
 }
+
+// Straightening (straighten.odin): half of a leaning wall (a cone's slice,
+// 48 segments, 3 rows) unrolls to an arc; straightened, its long sides lie on
+// two horizontal lines, no triangle is flipped, the stretch stays in the
+// limit, the same twice over, and the packer keeps it horizontal. Half of a
+// wide flat ring (width / (2 x radius) = 20%) keeps its arc.
+straighten_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("straightening")
+	// r(t) radius, z(t) height across the strip (t = 0..1), over half a turn.
+	band :: proc(r0, r1, z0, z1: f32) -> Mesh {
+		b: Builder
+		defer delete(b.index)
+		SEG :: 48
+		ROWS :: 3
+		pt :: proc(i, j: int, r0, r1, z0, z1: f32) -> [3]f32 {
+			t := f32(j) / ROWS
+			a := math.PI * f32(i) / SEG
+			r := r0 + (r1 - r0) * t
+			return {r * math.cos(a), r * math.sin(a), z0 + (z1 - z0) * t}
+		}
+		for i in 0 ..< SEG do for j in 0 ..< ROWS {
+			p00, p10 := pt(i, j, r0, r1, z0, z1), pt(i + 1, j, r0, r1, z0, z1)
+			p01, p11 := pt(i, j + 1, r0, r1, z0, z1), pt(i + 1, j + 1, r0, r1, z0, z1)
+			for p in ([6][3]f32{p00, p10, p11, p00, p11, p01}) do append(&b.mesh.indices, builder_add(&b, p))
+		}
+		return b.mesh
+	}
+	// One chart, flattened as the cutter does it (LSCM, then SLIM).
+	chart_of :: proc(m: Mesh) -> (c: Uv_Charts) {
+		faces := make([]i32, triangle_count(m), context.temp_allocator)
+		for &f, i in faces do f = i32(i)
+		verts, luv, lok := lscm_flatten(m, faces, context.temp_allocator)
+		suv, _, _ := slim_flatten(m, verts, faces, lok ? luv : nil)
+		defer delete(suv)
+		local := make(map[u32]u32, context.temp_allocator)
+		for v, i in verts { local[v] = u32(i); append(&c.uvs, suv[i]); append(&c.src, v) }
+		c.uv_index = make([]u32, len(m.indices))
+		for v, i in m.indices do c.uv_index[i] = local[v]
+		c.face_chart = make([]i32, triangle_count(m))
+		c.chart_count = 1
+		return
+	}
+	wall := band(1, 0.95, 0, 0.1) // leaning in by 0.05: about 2.6% stretch at the edges
+	defer mesh_destroy(&wall)
+	c := chart_of(wall)
+	defer uv_charts_destroy(&c)
+	n := straighten_strips(wall, &c, STRAIGHTEN_LIMIT)
+	// Flips, and the long sides: the vertices at the bottom and top radius.
+	flips := 0
+	for t in 0 ..< triangle_count(wall) {
+		q0, q1, q2 := c.uvs[c.uv_index[3 * t]], c.uvs[c.uv_index[3 * t + 1]], c.uvs[c.uv_index[3 * t + 2]]
+		if linalg.cross(q1 - q0, q2 - q0) <= 0 do flips += 1
+	}
+	lo_y, hi_y := [2]f32{max(f32), -max(f32)}, [2]f32{max(f32), -max(f32)}
+	for v, i in c.src {
+		z := wall.positions[v].z
+		y := c.uvs[i].y
+		if z < 0.001 { lo_y = {min(lo_y[0], y), max(lo_y[1], y)} }
+		if z > 0.099 { hi_y = {min(hi_y[0], y), max(hi_y[1], y)} }
+	}
+	straight := lo_y[1] - lo_y[0] < 1e-5 && hi_y[1] - hi_y[0] < 1e-5 && abs(hi_y[0] - lo_y[0]) > 0.09
+	check(failures, n == 1 && c.straight != nil && c.straight[0] && flips == 0 && straight, "leaning wall: %d straightened (1), %d flipped (0), sides on lines: bottom spread %.2g, top spread %.2g, apart %.3f", n, flips, lo_y[1] - lo_y[0], hi_y[1] - hi_y[0], abs(hi_y[0] - lo_y[0]))
+	// Stretch after packing (measure): within the limit.
+	p := DEFAULT_UNWRAP
+	p.resolution, p.pack_cuts = 512, .Off
+	r: Unwrap_Result
+	err := pack_uv_charts(wall, c, p, &r)
+	defer unwrap_result_destroy(&r)
+	lo, hi := [2]f32{max(f32), max(f32)}, [2]f32{-max(f32), -max(f32)}
+	for q in r.uvs { lo = {min(lo.x, q.x), min(lo.y, q.y)}; hi = {max(hi.x, q.x), max(hi.y, q.y)} }
+	check(failures, err == "" && r.stretch_max < 1.06 && hi.x - lo.x > 10 * (hi.y - lo.y), "packed horizontal: %.3f x %.3f of the square, worst stretch %.3f (under 1.06)", hi.x - lo.x, hi.y - lo.y, r.stretch_max)
+	// Deterministic.
+	c2 := chart_of(wall)
+	defer uv_charts_destroy(&c2)
+	straighten_strips(wall, &c2, STRAIGHTEN_LIMIT)
+	same := len(c.uvs) == len(c2.uvs)
+	if same do for i in 0 ..< len(c.uvs) do if transmute([2]u32)c.uvs[i] != transmute([2]u32)c2.uvs[i] { same = false; break }
+	check(failures, same, "the same UVs twice")
+	// A wide flat ring: too curved, kept as it is.
+	ring := band(1, 1.5, 0, 0)
+	defer mesh_destroy(&ring)
+	cr := chart_of(ring)
+	defer uv_charts_destroy(&cr)
+	before := make([][2]f32, len(cr.uvs), context.temp_allocator)
+	copy(before, cr.uvs[:])
+	nr := straighten_strips(ring, &cr, STRAIGHTEN_LIMIT)
+	unchanged := true
+	for q, i in before do if q != cr.uvs[i] do unchanged = false
+	check(failures, nr == 0 && unchanged, "wide flat ring: %d straightened (0), UVs unchanged %v", nr, unchanged)
+}
