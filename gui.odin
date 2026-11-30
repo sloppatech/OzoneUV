@@ -1006,6 +1006,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				if os.get_env("OZONE_STACK", context.temp_allocator) != "" do app.params.stack = true
 				if os.get_env("OZONE_STACK", context.temp_allocator) == "mirror" do app.params.mirror = true
 				if os.get_env("OZONE_STACK", context.temp_allocator) == "overlap" do app.params.stack_offset = false
+				if os.get_env("OZONE_STACK", context.temp_allocator) == "offset" do app.params.stack_offset = true
 				switch os.get_env("OZONE_HIDDEN", context.temp_allocator) { case "shrink": app.params.hidden = .Shrink; case "stack": app.params.hidden = .Stack }
 				if paint := os.get_env("OZONE_PAINT", context.temp_allocator); paint != "" && paint != "wait" && app.has_mesh {
 					// Paint a seam from the highest to the lowest vertex, as a stroke would.
@@ -1392,7 +1393,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_check(&p, "Copies", &app.params.stack, "Identical pieces (buttons, rivets, copies) and charts of the same outline (a letter's top and bottom) are laid on top of each other, so they are textured once.", ozone)
 		ui_why = ozone ? "needs Copies" : "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_check(&p, "Halves", &app.params.mirror, "Also split mirror-symmetric pieces at their plane, so both halves stack. Their texture is mirrored too: lettering reads backwards on one side.", free && app.params.stack)
-		panel_check(&p, "Offset", &app.params.stack_offset, "On: stacked copies are moved one UV unit to the right (U + 1); same texels when the texture repeats, and bakers see only one. Off: copies lie exactly on their original inside the square.", ozone && app.params.stack)
+		panel_check(&p, "Offset", &app.params.stack_offset, "Off (default): copies lie exactly on their original, inside the square. On: stacked copies are moved one UV unit to the right (U + 1), outside the square; same texels when the texture repeats, and bakers see only one.", ozone && app.params.stack)
 		ui_why = why_free
 		panel_field(&p, "Hidden faces", "Faces nobody can see because they lie against another surface (the bottom of a letter on a dial).", free)
 		{

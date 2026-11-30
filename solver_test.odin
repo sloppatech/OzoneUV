@@ -934,6 +934,7 @@ stack_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args:
 
 	p := DEFAULT_UNWRAP
 	p.mode, p.resolution, p.stack, p.pack_cuts = .Ozone, 512, true, .Off
+	p.stack_offset = true // this test checks the U + 1 offset
 	r, err := unwrap(m, p)
 	defer unwrap_result_destroy(&r)
 	// Every face of the copy: its UVs equal the original's (+1 in u), as sets
@@ -979,6 +980,7 @@ mirror_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 	compute_smooth_normals(&m)
 	p := DEFAULT_UNWRAP
 	p.mode, p.resolution, p.pack_cuts, p.stack, p.mirror = .Ozone, 512, .Off, true, true
+	p.stack_offset = true // checks the U + 1 offset
 	r, err := unwrap(m, p)
 	defer unwrap_result_destroy(&r)
 	pos_inside, neg_moved := true, true
@@ -1039,6 +1041,7 @@ mirror_transfer_selftest :: proc(check: proc(failures: ^int, ok: bool, what: str
 	compute_smooth_normals(&m)
 	p := DEFAULT_UNWRAP
 	p.mode, p.resolution, p.pack_cuts, p.stack, p.mirror = .Ozone, 512, .Off, true, true
+	p.stack_offset = true // checks the U + 1 offset
 	r, err := unwrap(m, p)
 	defer unwrap_result_destroy(&r)
 	// Corner UVs by position, per half (x > 0 / x < 0 by triangle centre).
@@ -1089,7 +1092,7 @@ mirror_transfer_selftest :: proc(check: proc(failures: ^int, ok: bool, what: str
 
 // Hidden faces: an asymmetric flat prism (like a letter) resting on a plate.
 // Its bottom lies on the plate and is found hidden; with "Stack" it is
-// stacked under the prism's top (copy at U + 1); the plate's top stays visible.
+// stacked under the prism's top (exactly on it, or at U + 1 with Offset); the plate's top stays visible.
 hidden_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
 	fmt.println("hidden faces")
 	b: Builder

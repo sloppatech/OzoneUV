@@ -605,3 +605,24 @@ first (OZONE_TRACE; waifu026, Lion, Ju 52, dog):
 5. **Gain:** about 10% of the packing at 2048 (the cache already removed most
    of the work), 35% at 4096 (Lion 4.7 -> 3.1 s). The Lion's OBJ at 4096 is
    byte-identical with and without the GPU; a selftest checks the same.
+
+## Stacked copies inside the square by default (2026-11-30)
+
+The user: "In Ruderboot currently some packed parts fall outside the UV map.
+This is not allowed." With Copies on, 392 of the boat's 4,226 UVs lay at
+U + 1 (Offset, for bakers); with Halves 1,042 of 4,602.
+
+1. **Offset is off by default:** copies lie exactly on their original. It
+   stays available (GUI "Offset", CLI `--stack-offset`).
+2. **Originals reserve their copies' space:** a copy from the mirror transfer
+   can reach a little past its original's outline (UVs extended past the
+   border); 15 of the boat's UVs still left the square that way. The packer
+   now draws an original together with its copies' triangles.
+3. **Copied triangles never collapse:** one the lookup left collapsed or
+   turned over is laid out with its own shape through the landing triangle's
+   map; where that collapses too (the landing triangle stands across it), it
+   keeps its own half's UVs as a small chart. Kompass with Halves: stretch
+   13.4 -> 1.000; dog: worst triangle 160 -> 26.
+
+Afterwards no UV is outside the square on the boat, teapot, dog, Ju 52 or
+Kompass, with or without Copies and Halves.

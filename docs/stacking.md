@@ -8,10 +8,11 @@
 Buttons, rivets, bolts, belt loops and mirrored halves of a model are
 textured once: their charts lie on top of each other, so they take the
 texture space of one. This is the "stack identical islands" of DCC packers.
-Each copy is placed one whole UV unit to the right (U + 1). With a repeating
-texture lookup it reads exactly the same texels. Bakers and painters, which
-only look inside the 0–1 square, see one copy (rule 12 in
-`docs/uv-rules.md`).
+Each copy lies exactly on its original, inside the 0–1 square. With Offset,
+it is placed one whole UV unit to the right (U + 1) instead: a repeating
+texture lookup reads the same texels, and bakers and painters, which only
+look inside the square, see one copy (rule 12 in `docs/uv-rules.md`).
+The packer reserves the space of the original and all its copies together.
 
 ## How (sources in `REFERENCES.md`)
 
@@ -111,13 +112,19 @@ retopology, the dog), the second half takes the first half's charts:
   sides). Past a chart border the UVs are extended linearly.
 - **Seams:** a corner is one UV vertex where its triangles agree, and split
   where the first half's chart meets itself across its own seam.
-- **Asymmetric bits** (more than their own size off the mirrored surface)
-  keep their shape.
+- **Asymmetric bits** (more than their own size off the mirrored surface),
+  and triangles the lookup left collapsed or turned over, keep their shape
+  through the landing triangle's map. Where even that collapses (the landing
+  triangle stands across the face), the triangle keeps the UVs of its own
+  half's unwrap, as a small chart of its own (the Kompass had one).
+- **Copies may reach past the original's outline** (extended UVs): the packer
+  reserves the original's and its copies' triangles together, so nothing
+  overlaps or leaves the square.
 - **Only where the halves match:** the copies' chart areas must match the
   first half's within 10% of the half, and at most 5% of the triangles may lie
   off the surface. Otherwise (the Ju 52's coarse pieces, cut through their
   triangles) the piece keeps its own charts.
-- The copies stack like any other (U + 1 with Offset, for baking).
+- The copies stack like any other (on the original; U + 1 with Offset).
 - **Test** (`--selftest`, "mirror halves, triangulated differently"): the same
   shape with every triangle of one half split at its centre. All 2112 corners
   land on their mirror point's UV, and none is flipped or collapsed.
@@ -133,13 +140,13 @@ letter's top and its bottom) laid on top of each other.
   back, a cube's opposite faces. Charts that touch never stack (rule 13).
   A chart that is already an original is never made a copy, so stacks don't
   chain.
-- **"Offset copies"** (on by default; CLI `--stack-overlap` turns it off):
-  - **on:** copies are moved by U + 1, so bakers see one copy;
-  - **off:** copies lie exactly on their original inside the 0–1 square,
-    which is fine for painting but can confuse bakers.
+- **"Offset copies"** (off by default since 2026-11-30, when the user ruled
+  that no part may lie outside the UV square; CLI `--stack-offset` turns it on):
+  - **off:** copies lie exactly on their original inside the 0–1 square;
+  - **on:** copies are moved by U + 1, so bakers see one copy.
 
-**Kompass** (`--stack-overlap`): 8 charts stacked, and each letter appears
-once in the UV map.
+**Kompass** (`--stack`): 8 charts stacked, and each letter appears once in
+the UV map.
 
 **Test:** an L-shaped prism's top and bottom stack, and with the overlap
 option everything stays inside 0–1.

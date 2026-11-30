@@ -67,10 +67,12 @@ OzoneUV IN OUT.obj [options]  unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    polygons (they are written as triangles there); can pack tighter
   --no-plates      don't give thin plates (a pull tab, a card, a blade)
                    separate front, back and edge charts
-  --stack-overlap  like --stack, but copies lie exactly on their original
-                   (no U + 1 offset; fine for painting, may confuse bakers)
   --stack          identical pieces (buttons, rivets, mirrored parts) share
-                   their UV space; copies are moved by U + 1 for baking
+                   their UV space; copies lie exactly on their original,
+                   inside the square
+  --stack-offset   like --stack, but copies are moved by U + 1 (outside the
+                   square), so bakers see only one of them
+  --stack-overlap  the same as --stack (kept for older scripts)
   --parts P        off (default), main or all: cut the model into the parts
                    an artist textures on their own first (colour regions of
                    the texture, feature lines, materials); "all" down to
@@ -168,6 +170,7 @@ cli :: proc(args: []string) -> int {
 			params.hide = clamp(h, 0, 1)
 		case "--stack":     params.stack = true
 		case "--stack-overlap": params.stack, params.stack_offset = true, false
+		case "--stack-offset": params.stack, params.stack_offset = true, true
 		case "--hidden":
 			switch next(args, &i) {
 			case "normal": params.hidden = .Normal

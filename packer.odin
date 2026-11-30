@@ -77,7 +77,12 @@ Shape :: struct {
 Chart_Info :: struct {
 	faces:  []i32,
 	verts:  []u32,
-	tris:   [][3]i32, // per face: its corners as indices into verts (for the rasteriser)
+	// What the packer draws and reserves: the chart's own triangles, and for an
+	// original also its stacked copies' (they take its place, and a copy made by
+	// mirrortransfer.odin can reach a little past the original's outline).
+	raster_verts: []u32,
+	tris:   [][3]i32, // corners as indices into raster_verts
+	raster_key: u64,  // content of all of it (shape cache)
 	angles: [4]f64,
 	n_angles: int,
 	order:  f64, // sort keys (scale-free): smallest bounding box area,
@@ -230,7 +235,7 @@ make_shape :: proc(c: Uv_Charts, info: Chart_Info, angle, scale: f64, pad: i32) 
 	}
 	lo := [2]f64{max(f64), max(f64)}
 	hi := [2]f64{-max(f64), -max(f64)}
-	for v in info.verts {
+	for v in info.raster_verts {
 		q := tf(c.uvs[v], co, si, scale)
 		lo = linalg.min(lo, q); hi = linalg.max(hi, q)
 	}
@@ -243,8 +248,8 @@ make_shape :: proc(c: Uv_Charts, info: Chart_Info, angle, scale: f64, pad: i32) 
 	// Corners snapped to 1/256 texel (fixed point); the coverage test below is
 	// then exact integer arithmetic, so the GPU (gpu.odin) gets the very same
 	// bits.
-	fixed := make([][2]i32, len(info.verts), context.temp_allocator)
-	for v, i in info.verts {
+	fixed := make([][2]i32, len(info.raster_verts), context.temp_allocator)
+	for v, i in info.raster_verts {
 		q := tf(c.uvs[v], co, si, scale) - lo
 		fixed[i] = {i32(math.floor(q.x * RASTER_ONE + 0.5)), i32(math.floor(q.y * RASTER_ONE + 0.5))}
 	}
@@ -859,6 +864,7 @@ prepare_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> Prepared
 		info.tris = make([][3]i32, len(info.faces), context.temp_allocator)
 		for v, i in info.verts do local_of[v] = i32(i)
 		for f, i in info.faces do for k in 0 ..< 3 do info.tris[i][k] = local_of[c.uv_index[3 * int(f) + k]]
+		info.raster_verts = info.verts
 		info.key = chart_key(c, info.faces)
 		for f in info.faces {
 			q0, q1, q2 := c.uvs[c.uv_index[3 * int(f)]], c.uvs[c.uv_index[3 * int(f) + 1]], c.uvs[c.uv_index[3 * int(f) + 2]]
@@ -899,6 +905,27 @@ prepare_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> Prepared
 		order := make([]int, len(infos), context.temp_allocator)
 		for k, i in keyed do order[i] = k.id
 		return order
+	}
+	// Originals reserve their copies' triangles too (see Chart_Info.raster_verts).
+	for ch in 0 ..< n do infos[ch].raster_key = infos[ch].key
+	if c.stack_of != nil {
+		copies := make([][dynamic]int, n, context.temp_allocator)
+		for ch in 0 ..< min(n, len(c.stack_of)) do if s := int(c.stack_of[ch]); s >= 0 && s < n && s != ch do append(&copies[s], ch)
+		for s in 0 ..< n do if len(copies[s]) > 0 {
+			info := &infos[s]
+			rv := make([dynamic]u32, 0, len(info.verts), context.temp_allocator)
+			rt := make([dynamic][3]i32, 0, len(info.tris), context.temp_allocator)
+			append(&rv, ..info.verts)
+			append(&rt, ..info.tris)
+			h := info.key
+			for ch in copies[s] {
+				base := i32(len(rv))
+				for v, i in infos[ch].verts { append(&rv, v); local_of[v] = base + i32(i) }
+				for f in infos[ch].faces do append(&rt, [3]i32{local_of[c.uv_index[3 * int(f)]], local_of[c.uv_index[3 * int(f) + 1]], local_of[c.uv_index[3 * int(f) + 2]]})
+				h = (h ~ infos[ch].key) * 0x100000001b3
+			}
+			info.raster_verts, info.tris, info.raster_key = rv[:], rt[:], h
+		}
 	}
 	orders := [3][]int{make_order(infos, 0), make_order(infos, 1), make_order(infos, 2)}
 	return {res = res, pad = pad, infos = infos, orders = orders, total_area = total_area}
@@ -1024,7 +1051,7 @@ shape_cache_destroy :: proc(sc: ^Shape_Cache) {
 @(private = "file")
 cached_shape :: proc(sc: ^Shape_Cache, c: Uv_Charts, info: Chart_Info, ci: int, angle, scale: f64, pad: i32) -> Shape {
 	if sc == nil do return make_shape(c, info, angle, scale, pad)
-	key := Shape_Key{info.key, i32(len(info.faces)), pad, transmute(u64)angle, transmute(u64)scale}
+	key := Shape_Key{info.raster_key, i32(len(info.tris)), pad, transmute(u64)angle, transmute(u64)scale}
 	sync.mutex_lock(&sc.mutex)
 	s, found := sc.shapes[key]
 	full := sc.bytes >= SHAPE_CACHE_BYTES

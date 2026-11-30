@@ -154,6 +154,8 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 	dbg_missing := 0
 	dbg_far: f64
 	dbg_off := 0
+	dbg_collapsed := 0
+	dbg_own := 0
 	dbg_fallback := 0
 	defer if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" do fmt.printfln("mirror transfer: %d corners without a chart point, farthest %.1f cells", dbg_missing, dbg_far)
 	for &gr, pi in groups {
@@ -291,8 +293,24 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 			// mirror image on A (a small asymmetry: a tuft, a strap); its corners
 			// would all snap to the same few points and collapse. It keeps its own
 			// shape instead, through the landing triangle's map, extended linearly.
-			if worst > size {
-				dbg_off += 1
+			// The same where the lookup left the face collapsed or turned over
+			// (a coarse piece: one big B triangle whose corners land on A's
+			// edges in a row): it should cover what A's map gives its own
+			// shape (the landing triangle's UV per 3D area, mirrored).
+			collapsed := false
+			{
+				a0, a1, a2 := tri_pos(m, int(land), 0), tri_pos(m, int(land), 1), tri_pos(m, int(land), 2)
+				l3 := linalg.length(linalg.cross(a1 - a0, a2 - a0)) / 2
+				u0, u1, u2 := linalg.array_cast(c.uvs[c.uv_index[3 * int(land)]], f64), linalg.array_cast(c.uvs[c.uv_index[3 * int(land) + 1]], f64), linalg.array_cast(c.uvs[c.uv_index[3 * int(land) + 2]], f64)
+				if l3 > 0 {
+					want := -linalg.cross(u1 - u0, u2 - u0) / 2 / l3 * tri_area3(m, f) // mirrored: the other turn
+					got := linalg.cross(uvs[1] - uvs[0], uvs[2] - uvs[0]) / 2
+					collapsed = got * want <= 0 || abs(got) < 0.1 * abs(want)
+				}
+			}
+			if worst > size || collapsed {
+				if collapsed do dbg_collapsed += 1
+				else do dbg_off += 1
 				for k in 0 ..< 3 {
 					q := mirror(pl, tri_pos(m, int(f), k))
 					if lin, ok := plane_bary(m, land, q); ok {
@@ -301,7 +319,22 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 					}
 				}
 			}
+			if collapsed && os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" {
+				a0, a1, a2 := tri_pos(m, int(land), 0), tri_pos(m, int(land), 1), tri_pos(m, int(land), 2)
+				fmt.printfln("    re-laid B face %d (land %d): uv area now %.3g, its 3D area %.3g, land normal . face normal %.2f, land 3D area %.3g", f, land, linalg.cross(uvs[1] - uvs[0], uvs[2] - uvs[0]) / 2, tri_area3(m, f), linalg.dot(face_n(m, land), mirror_dir(pl, face_n(m, f))), linalg.length(linalg.cross(a1 - a0, a2 - a0)) / 2)
+			}
 			dbg_far = max(dbg_far, worst / g.cell)
+			// Still collapsed (the landing triangle stands across the face, so
+			// its plane can't carry the face's shape): the face keeps the UVs
+			// it got when its own half was unwrapped, as a small chart of its own.
+			if collapsed {
+				got := linalg.cross(uvs[1] - uvs[0], uvs[2] - uvs[0]) / 2
+				a0, a1, a2 := tri_pos(m, int(land), 0), tri_pos(m, int(land), 1), tri_pos(m, int(land), 2)
+				u0, u1, u2 := linalg.array_cast(c.uvs[c.uv_index[3 * int(land)]], f64), linalg.array_cast(c.uvs[c.uv_index[3 * int(land) + 1]], f64), linalg.array_cast(c.uvs[c.uv_index[3 * int(land) + 2]], f64)
+				l3 := linalg.length(linalg.cross(a1 - a0, a2 - a0)) / 2
+				want := l3 > 0 ? -linalg.cross(u1 - u0, u2 - u0) / 2 / l3 * tri_area3(m, f) : 0
+				if got * want <= 0 || abs(got) < 0.1 * abs(want) { b_chart[f] = -1; dbg_own += 1; continue }
+			}
 			face_uv[f] = uvs
 		}
 		// Accept the transfer only where B really is A's mirror image: per A chart
@@ -317,10 +350,10 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 		for _, x in area3 do mismatch += abs(x[0] - x[1])
 		ok := half > 0 && mismatch <= 0.1 * half && f64(dbg_off) <= 0.05 * f64(len(gr.b))
 		if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" {
-			fmt.printfln("  plane %d: A %d faces, B %d faces, %d B faces off A, %d labels by fallback, chart areas differ by %.0f%% of the half: %s",
-				pi, len(gr.a), len(gr.b), dbg_off, dbg_fallback, 100 * mismatch / max(half, 1e-30), ok ? "transferred" : "kept")
+			fmt.printfln("  plane %d: A %d faces, B %d faces, %d B faces off A, %d re-laid (collapsed or turned), %d kept their own UVs, %d labels by fallback, chart areas differ by %.0f%% of the half: %s",
+				pi, len(gr.a), len(gr.b), dbg_off, dbg_collapsed, dbg_own, dbg_fallback, 100 * mismatch / max(half, 1e-30), ok ? "transferred" : "kept")
 		}
-		dbg_off, dbg_fallback = 0, 0
+		dbg_off, dbg_fallback, dbg_collapsed, dbg_own = 0, 0, 0, 0
 		if !ok {
 			for f in gr.b do b_chart[f] = -1
 			continue

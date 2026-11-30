@@ -70,7 +70,7 @@ none**.
 | Hide seams (0..1) | Pulls OzoneUV's seams into occluded and downward-facing places (ambient occlusion + facing). Default 0.6 |
 | Cross field (0..1) | Seams follow the cross field (View > Field), as in garment pattern making: along and around the shape, so a limb becomes one piece with a lengthwise seam, cut off by a ring. Combine with Parts (Main) for garment-like pieces. Default 0.5; 0 turns it off. Takes a few seconds more on large models. CLI `--cross-field F`. See `docs/pattern-seams.md` |
 | Parts: Off / Main / All | Cut the model into the parts an artist textures on their own (a belt, a bra, boots, an arm gizmo) before anything else, from the colour regions of its texture, feature lines and materials; each part gets charts of its own. Main: the larger parts; All: every accessory down to buttons and belt loops. Default Off. See `docs/parts.md` |
-| Stack: Copies, Offset | Identical pieces (buttons, rivets, mirrored halves) share their UV space: the copies get the original's UVs exactly, moved by one whole unit (U + 1), so a repeating texture reads the same texels while bakers see one copy. Charts of the same outline within one piece stack too (a letter's top and bottom). "Offset" (on by default) moves copies by U + 1 for bakers; off, they lie exactly on the original. Default off. See `docs/stacking.md` |
+| Stack: Copies, Offset | Identical pieces (buttons, rivets, mirrored halves) share their UV space: the copies get the original's UVs exactly, on top of it inside the square. Charts of the same outline within one piece stack too (a letter's top and bottom). "Offset" (off by default) moves copies by one whole unit (U + 1), outside the square: a repeating texture reads the same texels and bakers see one copy. Default off. See `docs/stacking.md` |
 | Stack: Halves | With Copies: a mirror-symmetric piece (one welded mesh) is split along its plane of symmetry and the halves stack as mirrored copies. The texture then mirrors too (lettering reads backwards on one side). Default off |
 | Hidden faces: Normal / Shrink / Stack | Faces nobody can see because they lie against another surface (the bottom of a letter on a dial, the underside of a glued-on part) get charts of their own. Shrink: 1% of the texture space. Stack: stacked onto a visible chart of the same outline (the letter's top), else shrunk. Default Normal. See `docs/hidden.md` |
 | Feature lines (0..1) | Pulls OzoneUV's seams onto valleys and ridges of the surface (where a belt meets the body, hems, rims, folds), found from its curvature. Default 0.5. See `docs/feature-lines.md` |
@@ -114,8 +114,8 @@ OzoneUV IN OUT [options]        unwrap IN (.obj .gltf .glb .fbx .dae, or via a c
   --upright        turn charts so the model's up points up in the UV map
   --pack-cuts C    off | few (default) | more: cut charts to pack tighter
   --parts P        off (default) | main | all: charts per texturable part
-  --stack          identical pieces share UV space (copies at U + 1)
-  --stack-overlap  the same, copies exactly on the original
+  --stack          identical pieces share UV space (copies on the original)
+  --stack-offset   the same, copies at U + 1 (outside the square, for bakers)
   --mirror         also split symmetric pieces into halves that stack
   --feature-lines F  0..1: seams onto valleys and ridges (default 0.5)
   --texture-edges T  0..1: seams onto colour edges of the model's texture
