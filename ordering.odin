@@ -25,6 +25,9 @@ package ozone
 // arXiv 2602.00898, 2026).
 
 import "base:intrinsics"
+import "core:mem"
+import "core:sync"
+import "core:thread"
 
 LEAF_SIZE :: 128 // fits one u128 bitset per vertex
 
@@ -47,17 +50,20 @@ ND :: struct {
 	queue:  []i32,
 	side:   []u8,  // 0 below, 1 above, 2 separator (scratch per call)
 	scratch: []i32,
-	stamp:  i32,
+	stamp:  ^i32, // shared counter: every region gets its own stamp
+	depth:  int,  // levels of the dissection done on threads of their own
 }
 
 nested_dissection :: proc(g: Graph) -> (o: Ordering) {
 	n := g.n
 	o.perm = make([]i32, n)
 	o.iperm = make([]i32, n)
+	stamp_counter: i32
 	nd := ND{
 		g = g, perm = o.perm,
 		mark = make([]i32, n), level = make([]i32, n), queue = make([]i32, n),
 		side = make([]u8, n), scratch = make([]i32, n),
+		stamp = &stamp_counter,
 	}
 	defer { delete(nd.mark); delete(nd.level); delete(nd.queue); delete(nd.side); delete(nd.scratch) }
 	verts := make([]i32, n)
@@ -108,8 +114,7 @@ dissect :: proc(nd: ^ND, verts: []i32, out: int) {
 		order_leaf(nd, verts, out)
 		return
 	}
-	nd.stamp += 1
-	stamp := nd.stamp
+	stamp := sync.atomic_add(nd.stamp, 1) + 1
 	for v in verts do nd.mark[v] = stamp
 
 	// Pseudo-peripheral root: BFS repeatedly from a minimum-degree vertex of
@@ -202,14 +207,48 @@ dissect :: proc(nd: ^ND, verts: []i32, out: int) {
 		order_leaf_large(nd, verts, out)
 		return
 	}
-	dissect(nd, verts[:n0], out)
-	dissect(nd, verts[n0:n0 + n1], out + n0)
+	if nd.depth < 2 && n0 >= 20_000 && n1 >= 20_000 {
+		// Big halves side by side: they share no vertex, so the shared
+		// per-vertex arrays don't clash; each thread has its own queue and
+		// scratch. The ordering is the same as one after the other.
+		job := ND_Job{nd = nd^, verts = verts[:n0], out = out}
+		job.nd.depth += 1
+		job.nd.queue = make([]i32, n0)
+		job.nd.scratch = make([]i32, n0)
+		th := thread.create_and_start_with_poly_data(&job, nd_job)
+		rest := nd^
+		rest.depth += 1
+		dissect(&rest, verts[n0:n0 + n1], out + n0)
+		thread.join(th)
+		thread.destroy(th)
+		delete(job.nd.queue)
+		delete(job.nd.scratch)
+	} else {
+		dissect(nd, verts[:n0], out)
+		dissect(nd, verts[n0:n0 + n1], out + n0)
+	}
 	// The separator last; ordered among itself by minimum degree when small.
 	if len(sep) <= LEAF_SIZE {
 		order_leaf(nd, sep, out + n0 + n1)
 	} else {
 		for v, i in sep do nd.perm[out + n0 + n1 + i] = v
 	}
+}
+
+@(private = "file")
+ND_Job :: struct {
+	nd:    ND,
+	verts: []i32,
+	out:   int,
+}
+
+@(private = "file")
+nd_job :: proc(j: ^ND_Job) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+	dissect(&j.nd, j.verts, j.out)
 }
 
 // Exact minimum degree on <= 128 vertices: adjacency as u128 bitsets;
@@ -219,8 +258,7 @@ order_leaf :: proc(nd: ^ND, verts: []i32, out: int) {
 	n := len(verts)
 	if n == 0 do return
 	assert(n <= LEAF_SIZE)
-	nd.stamp += 1
-	stamp := nd.stamp
+	stamp := sync.atomic_add(nd.stamp, 1) + 1
 	for v, i in verts {
 		nd.mark[v] = stamp
 		nd.level[v] = i32(i) // local index
