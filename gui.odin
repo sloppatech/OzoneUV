@@ -92,6 +92,8 @@ App :: struct {
 	panel_scroll:  f32, // settings panel: how far it is scrolled (only when the window is too short)
 	save_png:      bool, // Save also writes the UV layout as <name>_layout.png
 	straighten_limit: f32, // the Straighten slider (kept while Straighten is off)
+	save_lightmap: bool, // Save also writes a second UV set for lightmaps (exportmeta.odin)
+	drop_copies:   bool, // Save leaves the faces of stacked copies out
 	panel_h:       f32, // and how tall its content was last frame
 	seam_lines:    [dynamic][2][3]f32, // display space
 	outline:       [dynamic][2][2]f32, // chart borders in UV space
@@ -719,7 +721,19 @@ save_output :: proc(app: ^App, path: string) {
 	layout := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), "_layout.png"}, context.temp_allocator)
 	// Textures dropped on charts: baked into <name>_uv_texture.png, which the model's material uses (texbake.odin).
 	tex_path, baked, ok_tex := save_chart_texture(app, path)
-	ok := save_mesh(path, app.mesh, app.result.uvs, app.result.uv_index, baked && ok_tex ? filepath.base(tex_path) : "")
+	opt: Export_Options
+	if baked && ok_tex do opt.texture = tex_path
+	if app.drop_copies do opt.drop_faces = app.result.face_stacked
+	lm: Unwrap_Result
+	defer unwrap_result_destroy(&lm)
+	if app.save_lightmap {
+		// A second unwrap for the lightmap set (runs here, while saving).
+		err: string
+		lm, err = unwrap(app.mesh, lightmap_params(app.last_params), &app.marks)
+		if err != "" { set_status(app, "FAILED: lightmap UVs: %s", err); return }
+		opt.lightmap_uvs, opt.lightmap_index = lm.uvs, lm.uv_index
+	}
+	ok := save_mesh(path, app.mesh, app.result.uvs, app.result.uv_index, opt)
 	// The painted marks go with the saved model too (opening it later brings them back).
 	if ok && (app.marks.version > 0 || len(app.edit.pins) > 0) do _ = save_marks_and_pins(app, path)
 	tex_note := baked ? (ok_tex ? fmt.tprintf(", %s", filepath.base(tex_path)) : fmt.tprintf("  (FAILED to write %s)", filepath.base(tex_path))) : ""
@@ -1346,6 +1360,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 
 		panel_check(&p, "Layout PNG", &app.save_png, "Save also writes the UV layout as an image next to the model (<name>_uv_layout.png). Off: only the model file (FBX, OBJ, glTF).")
+		panel_check(&p, "Lightmap UVs", &app.save_lightmap, "Save also writes a second UV set for lightmaps: no overlaps (no stacking), packed for 128 texels with 2 texels between charts. FBX: UV layer 1, glTF: TEXCOORD_1; OBJ holds one set, so it goes into <name>_lightmap.obj. Saving takes as long as one more unwrap.")
+		panel_check(&p, "Drop copies", &app.drop_copies, "Save leaves out the faces of stacked copies (Copies, hidden faces stacked), e.g. for a bake mesh where only the originals should be baked.", app.has_result && app.result.face_stacked != nil)
 		panel_section(&p, "UNWRAP")
 		panel_field(&p, "Size", "The texture size the charts are packed for. Padding and the packing grid are in texels of this size.")
 		{
