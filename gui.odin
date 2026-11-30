@@ -296,6 +296,9 @@ build_gpu :: proc(app: ^App) {
 		}
 	}
 
+	// The file's polygon edges, for the wireframe (each edge once in 3D; in UV
+	// space only once there are UVs, so a file without UVs shows them too).
+	build_poly_wire(app, r, has_uv)
 	if !has_uv do return
 	for s in r.seams {
 		a := display_pos(app, m.positions[s[0]])
@@ -310,20 +313,6 @@ build_gpu :: proc(app: ^App) {
 		count[e] += 1
 	}
 	for e, k in count do if k == 1 do append(&app.outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
-	// The file's polygon edges, for the wireframe (each edge once in 3D).
-	if app.params.keep_polygons do if inner := polygon_inner_edges(m^, context.temp_allocator); inner != nil {
-		seen := make(map[[2]u32]bool, len(m.indices) / 2, context.temp_allocator)
-		for c in 0 ..< len(m.indices) do if !inner[c] {
-			c2 := c - c % 3 + (c + 1) % 3
-			va, vb := m.indices[c], m.indices[c2]
-			key := [2]u32{min(va, vb), max(va, vb)}
-			if !(key in seen) {
-				seen[key] = true
-				append(&app.poly_wire3d, [2][3]f32{display_pos(app, m.positions[va]), display_pos(app, m.positions[vb])})
-			}
-			append(&app.poly_wire_uv, [2][2]f32{r.uvs[r.uv_index[c]], r.uvs[r.uv_index[c2]]})
-		}
-	}
 	// The selected chart's border, drawn brighter.
 	if sel >= 0 {
 		for t in 0 ..< nf do if r.face_chart[t] == sel do for k in 0 ..< 3 {
@@ -335,6 +324,27 @@ build_gpu :: proc(app: ^App) {
 				append(&app.sel_lines, [2][3]f32{display_pos(app, a), display_pos(app, b)})
 			}
 		}
+	}
+}
+
+// The wireframe of the file's polygons (no diagonals): in 3D always, in UV
+// space when there are UVs. Empty without polygons (the triangles are drawn).
+@(private = "file")
+build_poly_wire :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool) {
+	m := &app.mesh
+	if !app.params.keep_polygons do return
+	inner := polygon_inner_edges(m^, context.temp_allocator)
+	if inner == nil do return
+	seen := make(map[[2]u32]bool, len(m.indices) / 2, context.temp_allocator)
+	for c in 0 ..< len(m.indices) do if !inner[c] {
+		c2 := c - c % 3 + (c + 1) % 3
+		va, vb := m.indices[c], m.indices[c2]
+		key := [2]u32{min(va, vb), max(va, vb)}
+		if !(key in seen) {
+			seen[key] = true
+			append(&app.poly_wire3d, [2][3]f32{display_pos(app, m.positions[va]), display_pos(app, m.positions[vb])})
+		}
+		if has_uv do append(&app.poly_wire_uv, [2][2]f32{r.uvs[r.uv_index[c]], r.uvs[r.uv_index[c2]]})
 	}
 }
 
@@ -998,6 +1008,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					app.view = .Charts; app.wire = os.get_env("OZONE_WIRE", context.temp_allocator) != ""; build_gpu(&app)
 					shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); quit = true
 				}
+				// OZONE_NOUNWRAP=1: the model as loaded (no unwrap).
+				if os.get_env("OZONE_NOUNWRAP", context.temp_allocator) != "" { shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); quit = true }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "lines" { app.view = .Lines; app.show_seams = false; build_gpu(&app) }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "charts" { app.view = .Charts; build_gpu(&app) }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "field" { app.view = .Field; app.show_seams = false; build_gpu(&app) }
