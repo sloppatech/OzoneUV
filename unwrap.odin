@@ -14,6 +14,7 @@ import "core:math/linalg"
 import "core:mem"
 import "core:os"
 import "core:sync"
+import "core:time"
 
 // How the seams are searched for. All three give the same kind of charts;
 // see docs/speed-research.md.
@@ -195,6 +196,7 @@ unwrap :: proc(m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: 
 
 unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks: ^Seam_Marks = nil) -> (r: Unwrap_Result, err: string) {
 	sync.atomic_store(&unwrap_progress, 0)
+	phase_start()
 	// Keep polygons off: the cutter sees triangles only (a shallow copy without
 	// the polygon list; nothing in it is freed here).
 	m := m
@@ -218,6 +220,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 				guide = texture_edge_strength(m)
+				phase_mark("texture edges")
 			}
 			defer delete(guide)
 			lines: []f32
@@ -227,6 +230,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 				lines = feature_line_strength(m)
+				phase_mark("feature lines")
 			}
 			defer delete(lines)
 			// Parts (parts.odin): their borders are seams from the start, like
@@ -365,8 +369,10 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 				field = cross_field(m)
+				phase_mark("cross field")
 			}
 			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines, params.follow_field > 0 && auto ? &field : nil, params.follow_field, params.only_my_seams)
+			phase_mark("cutting and flattening")
 			cache.forced = cache.ozone.forced_cuts
 			// Stacking (stack.odin): identical pieces get their original's charts.
 			if params.stack {
@@ -375,6 +381,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 				stack_charts(m, &cache.ozone, part_marks.cut, params.mirror)
+				phase_mark("stacking")
 				// Halves that didn't match vertex for vertex: the second takes the first's charts.
 				if params.mirror && len(mirror_planes) > 0 {
 					made := transfer_mirror_halves(m, &cache.ozone, mirror_side, mirror_plane_of, mirror_planes[:])
@@ -404,6 +411,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 		r.forced_cuts = cache.forced
 		r.file_seams = cache.file_seams
 		err = pack_uv_charts(m, cache.ozone, params, &r, &cache.layout, stable)
+		phase_mark("packing")
 		return
 	}
 	if cache.atlas == nil || cache.key != key {
@@ -673,3 +681,16 @@ describe_result :: proc(r: Unwrap_Result, allocator := context.temp_allocator) -
 	return fmt.aprintf("%d charts  seams %.3g  stretch %.3f, %.0f%% over 10%%, worst %.2f  packed %.0f%%  %.2fs",
 		r.chart_count, r.seam_length, r.stretch_l2, r.distorted * 100, r.stretch_max, r.utilization * 100, r.ms / 1000, allocator = allocator)
 }
+
+// OZONE_TRACE: time since the last mark, per phase of an unwrap.
+@(private = "file")
+phase_t: time.Tick
+
+phase_mark :: proc(what: string) {
+	if os.get_env("OZONE_TRACE", context.temp_allocator) == "" do return
+	now := time.tick_now()
+	if phase_t != {} do fmt.eprintfln("phase: %s %.0f ms (since the last mark)", what, time.duration_milliseconds(time.tick_diff(phase_t, now)))
+	phase_t = now
+}
+
+phase_start :: proc() { phase_t = time.tick_now() }

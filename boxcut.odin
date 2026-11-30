@@ -35,6 +35,7 @@ import "core:math/linalg"
 import "core:mem"
 import "core:os"
 import "core:slice"
+import "core:thread"
 import "core:time"
 
 Pack_Cuts :: enum i32 { Off, Few, More }
@@ -505,27 +506,59 @@ box_cut :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> (out: Uv_Charts
 			append(&prepared, Prepared_Cut{l, best_pos, best_cost, coords, min_piece})
 		}
 		slice.stable_sort_by(prepared[:], proc(a, b: Prepared_Cut) -> bool { return a.l.group < b.l.group || (a.l.group == b.l.group && a.cost < b.cost) })
+		// The candidates to pack: the two cheapest per group, within the seam budget.
+		picked := make([dynamic]int, context.temp_allocator)
 		per_group := 0
 		for pc, i in prepared {
 			per_group = i > 0 && prepared[i - 1].l.group == pc.l.group ? per_group + 1 : 0
-			if per_group >= 2 do continue
-			l, best_pos, coords, min_piece := pc.l, pc.pos, pc.coords, pc.min_piece
-			plan := plan_cut(m, w, l, best_pos, &lay, by_chart, coords, min_piece)
-			trial := work_clone(w)
-			execute_cut(&trial, by_chart, plan.charts[:], best_pos, coords, l.round)
-			b := boundary_cost(m, trial)
-			if b > budget * b0 { work_destroy(&trial); continue }
-			tl := pack_estimate_layout(m, trial.c, params)
-			s := score(tl.scale, b, b0)
-			if trace do fmt.printfln("  round %d, %s: %d chart(s) cut, seam cost %.3g -> scale %.5g, score %.4g (now %.4g)", round, l.kind, len(plan.charts), b / b0, tl.scale, s, cur)
-			// Kept only if the fill grows by at least 2% (the paper's minimum
-			// improvement) and the score improves.
-			if tl.scale > 0 && tl.scale * tl.scale >= 1.02 * lay.scale * lay.scale && s > best_score * 1.005 {
-				if have_best { work_destroy(&best); coarse_layout_destroy(&best_lay) }
-				best, best_lay, best_score, best_kind, have_best = trial, tl, s, l.kind, true
+			if per_group < 2 do append(&picked, i)
+		}
+		// Packed two at a time, side by side (each estimate already uses six
+		// threads; the machine has room for two). Only two trial copies exist
+		// at once, and they are judged in the same order as one at a time, so
+		// the result is the same.
+		Trial :: struct { w: Work, b: f64, n: int, tl: Coarse_Layout, ok: bool, m: Mesh, params: Unwrap_Params }
+		estimate :: proc(t: ^Trial) {
+			arena: mem.Dynamic_Arena
+			mem.dynamic_arena_init(&arena)
+			defer mem.dynamic_arena_destroy(&arena)
+			context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+			t.tl = pack_estimate_layout(t.m, t.w.c, t.params)
+		}
+		for start := 0; start < len(picked); start += 2 {
+			pair: [2]Trial
+			for j in 0 ..< 2 {
+				if start + j >= len(picked) do break
+				pc := prepared[picked[start + j]]
+				plan := plan_cut(m, w, pc.l, pc.pos, &lay, by_chart, pc.coords, pc.min_piece)
+				trial := work_clone(w)
+				execute_cut(&trial, by_chart, plan.charts[:], pc.pos, pc.coords, pc.l.round)
+				b := boundary_cost(m, trial)
+				if b > budget * b0 { work_destroy(&trial); continue }
+				pair[j] = Trial{w = trial, b = b, n = len(plan.charts), ok = true, m = m, params = params}
+			}
+			if pair[0].ok && pair[1].ok {
+				th := thread.create_and_start_with_poly_data(&pair[1], estimate)
+				estimate(&pair[0])
+				thread.join(th)
+				thread.destroy(th)
 			} else {
-				work_destroy(&trial)
-				coarse_layout_destroy(&tl)
+				for &t in pair do if t.ok do estimate(&t)
+			}
+			for &t, j in pair {
+				if !t.ok do continue
+				l := prepared[picked[start + j]].l
+				s := score(t.tl.scale, t.b, b0)
+				if trace do fmt.printfln("  round %d, %s: %d chart(s) cut, seam cost %.3g -> scale %.5g, score %.4g (now %.4g)", round, l.kind, t.n, t.b / b0, t.tl.scale, s, cur)
+				// Kept only if the fill grows by at least 2% (the paper's minimum
+				// improvement) and the score improves.
+				if t.tl.scale > 0 && t.tl.scale * t.tl.scale >= 1.02 * lay.scale * lay.scale && s > best_score * 1.005 {
+					if have_best { work_destroy(&best); coarse_layout_destroy(&best_lay) }
+					best, best_lay, best_score, best_kind, have_best = t.w, t.tl, s, l.kind, true
+				} else {
+					work_destroy(&t.w)
+					coarse_layout_destroy(&t.tl)
+				}
 			}
 		}
 		if !have_best do break
