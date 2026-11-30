@@ -521,26 +521,36 @@ symmetry_borders :: proc(m: Mesh, borders: []bool, out_side: ^[]i8 = nil, out_pl
 			seen[v] = true
 			append(&verts, v)
 			p := linalg.array_cast(m.positions[v], f64)
-			centre += p
 			lo = linalg.min(lo, p); hi = linalg.max(hi, p)
 		}
-		centre /= f64(len(verts))
 		tol := 0.01 * linalg.length(hi - lo)
 		if tol <= 0 do continue
+		// Centre and principal axes of the surface (area-weighted, so they don't
+		// depend on how either half is triangulated): the second moment of a
+		// triangle about the centre is A/12 (sum d_i d_i^T + (sum d_i)(sum d_i)^T).
+		area_sum: f64
+		for f in faces[u] {
+			p0, p1, p2 := tri_pos(m, int(f), 0), tri_pos(m, int(f), 1), tri_pos(m, int(f), 2)
+			a := linalg.length(linalg.cross(p1 - p0, p2 - p0)) / 2
+			centre += a * (p0 + p1 + p2) / 3
+			area_sum += a
+		}
+		if area_sum <= 0 do continue
+		centre /= area_sum
 		C: matrix[3, 3]f64
-		for v in verts {
-			d := linalg.array_cast(m.positions[v], f64) - centre
-			for r in 0 ..< 3 do for k in 0 ..< 3 do C[r, k] += d[r] * d[k]
+		for f in faces[u] {
+			d := [3][3]f64{tri_pos(m, int(f), 0) - centre, tri_pos(m, int(f), 1) - centre, tri_pos(m, int(f), 2) - centre}
+			a := linalg.length(linalg.cross(d[1] - d[0], d[2] - d[0])) / 2
+			s := d[0] + d[1] + d[2]
+			for r in 0 ..< 3 do for k in 0 ..< 3 do C[r, k] += a / 12 * (d[0][r] * d[0][k] + d[1][r] * d[1][k] + d[2][r] * d[2][k] + s[r] * s[k])
 		}
 		E, _ := jacobi3(C)
-		// Spatial hash of the unit's vertices.
-		key :: proc(p: [3]f64, cell: f64) -> [3]i64 { return {i64(math.floor(p.x / cell)), i64(math.floor(p.y / cell)), i64(math.floor(p.z / cell))} }
-		grid := make(map[[3]i64][dynamic]u32, len(verts), context.temp_allocator)
-		for v in verts {
-			k := key(linalg.array_cast(m.positions[v], f64), tol)
-			if !(k in grid) do grid[k] = make([dynamic]u32, context.temp_allocator)
-			append(&grid[k], v)
-		}
+		// A plane of symmetry: nearly every vertex, mirrored, lies on the
+		// surface (on a triangle, not necessarily a vertex: the halves may be
+		// triangulated differently, see mirrortransfer.odin).
+		edge_sum: f64
+		for f in faces[u] do edge_sum += linalg.length(tri_pos(m, int(f), 1) - tri_pos(m, int(f), 0))
+		grid := grid_build(m, faces[u][:], max(tol, 2 * edge_sum / f64(len(faces[u]))))
 		best_axis, best_frac := -1, 0.0
 		for axis in 0 ..< 3 {
 			n := [3]f64{E[0, axis], E[1, axis], E[2, axis]}
@@ -548,15 +558,7 @@ symmetry_borders :: proc(m: Mesh, borders: []bool, out_side: ^[]i8 = nil, out_pl
 			for v in verts {
 				p := linalg.array_cast(m.positions[v], f64)
 				q := p - n * (2 * linalg.dot(p - centre, n))
-				k := key(q, tol)
-				found := false
-				for dx in -1 ..= 1 do for dy in -1 ..= 1 do for dz in -1 ..= 1 {
-					if found do break
-					if list, ok := grid[{k.x + i64(dx), k.y + i64(dy), k.z + i64(dz)}]; ok do for w in list {
-						if linalg.length(linalg.array_cast(m.positions[w], f64) - q) <= tol { found = true; break }
-					}
-				}
-				if found do hits += 1
+				if near_surface(m, &grid, q, tol) do hits += 1
 			}
 			frac := f64(hits) / f64(len(verts))
 			if frac > best_frac { best_frac, best_axis = frac, axis }

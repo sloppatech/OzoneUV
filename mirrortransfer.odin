@@ -13,12 +13,15 @@ package ozone
 //   - its chart is the chart of the A triangle nearest to its mirrored
 //     centre (smoothed by a majority filter, so B's chart borders don't
 //     zig-zag where they cross A's seams);
-//   - each of its corners takes the UV of the point on A's surface (within
-//     that chart) nearest to the corner's mirror image, interpolated
-//     barycentrically.
-// B's charts are stacked copies of A's (stack_of), so the packer places them
-// on top of A's (moved by U + 1 with Offset, for baking). B's seams are A's
-// seams mirrored, on B's own edges.
+//   - each of its corners takes the UV of the point on A's surface nearest
+//     to the corner's mirror image, looked up per triangle among the A
+//     triangles joined in UV to its landing triangle (details at step 3);
+//   - a corner is one UV vertex where its triangles agree, split where A's
+//     chart meets itself across its own seam.
+// A plane whose halves don't really match (chart areas, triangles off the
+// surface) is left alone. B's charts are stacked copies of A's (stack_of), so
+// the packer places them on top of A's (moved by U + 1 with Offset, for
+// baking). B's seams are A's seams mirrored, on B's own edges.
 
 import "core:fmt"
 import "core:math"
@@ -57,22 +60,33 @@ closest_on_triangle :: proc(p, a, b, c: [3]f64) -> (bary: [3]f64) {
 	return {1 - v - w, v, w}
 }
 
-// Triangles bucketed in a uniform grid, for nearest-triangle queries.
+// Linear barycentric weights of q's projection into the plane of triangle f
+// (not clamped: outside the triangle some are negative).
 @(private = "file")
+plane_bary :: proc(m: Mesh, f: i32, q: [3]f64) -> (w: [3]f64, ok: bool) {
+	a, b, c := tri_pos(m, int(f), 0), tri_pos(m, int(f), 1), tri_pos(m, int(f), 2)
+	e0, e1, d := b - a, c - a, q - a
+	d00, d01, d11 := linalg.dot(e0, e0), linalg.dot(e0, e1), linalg.dot(e1, e1)
+	d20, d21 := linalg.dot(d, e0), linalg.dot(d, e1)
+	den := d00 * d11 - d01 * d01
+	if den <= 1e-12 * d00 * d11 do return
+	v := (d11 * d20 - d01 * d21) / den
+	u := (d00 * d21 - d01 * d20) / den
+	return {1 - v - u, v, u}, true
+}
+
+// Triangles bucketed in a uniform grid, for nearest-triangle queries.
 Tri_Grid :: struct {
 	cell:  f64,
 	cells: map[[3]i32][dynamic]i32,
 }
 
-@(private = "file")
 grid_key :: #force_inline proc(g: ^Tri_Grid, p: [3]f64) -> [3]i32 {
 	return {i32(math.floor(p.x / g.cell)), i32(math.floor(p.y / g.cell)), i32(math.floor(p.z / g.cell))}
 }
 
-@(private = "file")
 tri_pos :: #force_inline proc(m: Mesh, f: int, k: int) -> [3]f64 { return linalg.array_cast(m.positions[m.indices[3 * f + k]], f64) }
 
-@(private = "file")
 grid_build :: proc(m: Mesh, faces: []i32, cell: f64) -> (g: Tri_Grid) {
 	g.cell = cell
 	g.cells = make(map[[3]i32][dynamic]i32, len(faces), context.temp_allocator)
@@ -135,10 +149,12 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 
 	b_chart := make([]i32, nf, context.temp_allocator) // per B face: its A chart (label), -1 elsewhere
 	for &x in b_chart do x = -1
-	b_uv := make(map[[2]u32][2]f32, 1024, context.temp_allocator) // (A chart, mesh vertex) -> UV
+	face_uv := make([][3][2]f64, nf, context.temp_allocator) // per B face: its corners' UVs, looked up per face
 	any := false
 	dbg_missing := 0
 	dbg_far: f64
+	dbg_off := 0
+	dbg_fallback := 0
 	defer if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" do fmt.printfln("mirror transfer: %d corners without a chart point, farthest %.1f cells", dbg_missing, dbg_far)
 	for &gr, pi in groups {
 		if gr.stacked || len(gr.a) == 0 || len(gr.b) == 0 do continue
@@ -165,7 +181,7 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 			// The outward normal, reflected, is the outward normal of the matching A surface.
 			fl := Facing{m, c, -1, mirror_dir(pl, face_n(m, f))}
 			fa, _ := grid_nearest(m, &g, mirror(pl, cen), facing, &fl)
-			if fa < 0 do fa, _ = grid_nearest(m, &g, mirror(pl, cen)) // nothing faces that way nearby: the nearest at all
+			if fa < 0 { fa, _ = grid_nearest(m, &g, mirror(pl, cen)); dbg_fallback += 1 } // nothing faces that way nearby: the nearest at all
 			if fa >= 0 do b_chart[f] = c.face_chart[fa]
 		}
 		// 2. Majority filter within B, so chart borders don't zig-zag.
@@ -198,43 +214,118 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 			}
 			if changed == 0 do break
 		}
-		// 3. UVs: each corner's mirror image on A's surface within its chart.
+		// 3. UVs. Each B face first lands on A (its mirrored centre, within its
+		// chart, facing the same way); its corners then look only at A triangles
+		// near that landing point, so the three corners of one face can't land on
+		// different sheets of a thin part. The UV is the found triangle's UV
+		// extended linearly (barycentric weights of the point projected into its
+		// plane, not clamped to the triangle), so corners beyond A's chart border
+		// spread out instead of collapsing onto the border. A vertex shared by
+		// several faces of the chart gets the mean of their lookups.
+		a_nb := make(map[i32][3]i32, len(gr.a), context.temp_allocator) // A faces across each UV edge
+		{
+			first := make(map[[2]u32]i32, 3 * len(gr.a) / 2, context.temp_allocator)
+			for f in gr.a do a_nb[f] = {-1, -1, -1}
+			for f in gr.a do for k in 0 ..< 3 {
+				ua, ub := c.uv_index[3 * int(f) + k], c.uv_index[3 * int(f) + (k + 1) % 3]
+				key := [2]u32{min(ua, ub), max(ua, ub)}
+				o, found := first[key]
+				if !found { first[key] = f; continue }
+				x, y := a_nb[f], a_nb[o]
+				if x[k] < 0 { x[k] = o; a_nb[f] = x }
+				for j in 0 ..< 3 do if y[j] < 0 { y[j] = f; a_nb[o] = y; break }
+			}
+		}
+		local := make([dynamic]i32, 0, 64, context.temp_allocator)
+		slice_has :: proc(s: []i32, x: i32) -> bool { for y in s do if y == x do return true; return false }
 		Filter :: struct { c: ^Uv_Charts, chart: i32 }
 		allow :: proc(data: rawptr, f: i32) -> bool { fl := (^Filter)(data); return fl.c.face_chart[f] == fl.chart }
-		// Each B face's corner UVs are looked up with that face's mirrored normal.
-		face_dir := make(map[i32][3]f64, len(gr.b), context.temp_allocator)
-		for f in gr.b do face_dir[f] = mirror_dir(pl, face_n(m, f))
 		for f in gr.b {
 			ch := b_chart[f]
 			if ch < 0 do continue
+			dir := mirror_dir(pl, face_n(m, f))
+			own := (tri_pos(m, int(f), 0) + tri_pos(m, int(f), 1) + tri_pos(m, int(f), 2)) / 3
+			fc := Facing{m, c, ch, dir}
+			land, lw := grid_nearest(m, &g, mirror(pl, own), facing, &fc)
+			if land < 0 { fl := Filter{c, ch}; land, lw = grid_nearest(m, &g, mirror(pl, own), allow, &fl) }
+			if land < 0 { dbg_missing += 3; continue }
+			at := tri_pos(m, int(land), 0) * lw[0] + tri_pos(m, int(land), 1) * lw[1] + tri_pos(m, int(land), 2) * lw[2]
+			// Around the landing point: the face's own size plus a grid cell.
+			size: f64
+			for k in 0 ..< 3 do size = max(size, linalg.length(tri_pos(m, int(f), k) - own))
+			// The A triangles joined to the landing one in UV (sharing UV edges)
+			// within that radius: layered sheets (fur shells, a fin's two sides)
+			// lie close in space but aren't joined, so corners can't jump to them.
+			r := size + g.cell
+			clear(&local)
+			append(&local, land)
+			for i := 0; i < len(local); i += 1 {
+				for o in a_nb[local[i]] {
+					if o < 0 || slice_has(local[:], o) do continue
+					cen := (tri_pos(m, int(o), 0) + tri_pos(m, int(o), 1) + tri_pos(m, int(o), 2)) / 3
+					if linalg.length(cen - at) < r do append(&local, o)
+				}
+			}
+			uvs: [3][2]f64
+			worst: f64
 			for k in 0 ..< 3 {
 				v := m.indices[3 * int(f) + k]
-				key := [2]u32{u32(ch), v}
-				if key in b_uv do continue
-				fl := Filter{c, ch}
 				q := mirror(pl, linalg.array_cast(m.positions[v], f64))
-				ff := Facing{m, c, ch, face_dir[f]}
-				fa, w := grid_nearest(m, &g, q, facing, &ff)
-				if fa < 0 do fa, w = grid_nearest(m, &g, q, allow, &fl)
-				uv: [2]f32
-				if fa >= 0 do for j in 0 ..< 3 do uv += c.uvs[c.uv_index[3 * int(fa) + j]] * f32(w[j])
-				if fa < 0 do dbg_missing += 1
-				else {
-					d := linalg.length(tri_pos(m, int(fa), 0) * w[0] + tri_pos(m, int(fa), 1) * w[1] + tri_pos(m, int(fa), 2) * w[2] - q)
-					dbg_far = max(dbg_far, d / g.cell)
+				fa, w := land, lw
+				best := math.inf_f64(1)
+				for o in local {
+					a0, a1, a2 := tri_pos(m, int(o), 0), tri_pos(m, int(o), 1), tri_pos(m, int(o), 2)
+					wo := closest_on_triangle(q, a0, a1, a2)
+					if d := linalg.length(a0 * wo[0] + a1 * wo[1] + a2 * wo[2] - q); d < best { best, fa, w = d, o, wo }
 				}
-				b_uv[key] = uv
+				worst = max(worst, best)
+				if lin, ok := plane_bary(m, fa, q); ok {
+					// Only a short way beyond the triangle (about the B face's size) is
+					// the linear extension trustworthy; past a sliver it runs off.
+					a0, a1, a2 := tri_pos(m, int(fa), 0), tri_pos(m, int(fa), 1), tri_pos(m, int(fa), 2)
+					if linalg.length(a0 * lin[0] + a1 * lin[1] + a2 * lin[2] - (a0 * w[0] + a1 * w[1] + a2 * w[2])) < size do w = lin
+				}
+				for j in 0 ..< 3 do uvs[k] += linalg.array_cast(c.uvs[c.uv_index[3 * int(fa) + j]], f64) * w[j]
 			}
+			// A face lying off A's surface by more than its own size has no
+			// mirror image on A (a small asymmetry: a tuft, a strap); its corners
+			// would all snap to the same few points and collapse. It keeps its own
+			// shape instead, through the landing triangle's map, extended linearly.
+			if worst > size {
+				dbg_off += 1
+				for k in 0 ..< 3 {
+					q := mirror(pl, tri_pos(m, int(f), k))
+					if lin, ok := plane_bary(m, land, q); ok {
+						uvs[k] = {}
+						for j in 0 ..< 3 do uvs[k] += linalg.array_cast(c.uvs[c.uv_index[3 * int(land) + j]], f64) * lin[j]
+					}
+				}
+			}
+			dbg_far = max(dbg_far, worst / g.cell)
+			face_uv[f] = uvs
+		}
+		// Accept the transfer only where B really is A's mirror image: per A chart
+		// the 3D area of the B faces given it matches A's (in all, within 10% of
+		// the half's area), and hardly any B face lies off A. Coarse low-poly
+		// pieces cut by the plane through their triangles, or pieces only roughly
+		// symmetric, keep their own charts.
+		area3 := make(map[i32][2]f64, 16, context.temp_allocator)
+		half: f64
+		for f in gr.a { x := area3[c.face_chart[f]]; x[0] += tri_area3(m, f); area3[c.face_chart[f]] = x; half += tri_area3(m, f) }
+		for f in gr.b do if b_chart[f] >= 0 { x := area3[b_chart[f]]; x[1] += tri_area3(m, f); area3[b_chart[f]] = x }
+		mismatch: f64
+		for _, x in area3 do mismatch += abs(x[0] - x[1])
+		ok := half > 0 && mismatch <= 0.1 * half && f64(dbg_off) <= 0.05 * f64(len(gr.b))
+		if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" {
+			fmt.printfln("  plane %d: A %d faces, B %d faces, %d B faces off A, %d labels by fallback, chart areas differ by %.0f%% of the half: %s",
+				pi, len(gr.a), len(gr.b), dbg_off, dbg_fallback, 100 * mismatch / max(half, 1e-30), ok ? "transferred" : "kept")
+		}
+		dbg_off, dbg_fallback = 0, 0
+		if !ok {
+			for f in gr.b do b_chart[f] = -1
+			continue
 		}
 		any = true
-		if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" {
-			na := make(map[i32]int, 16, context.temp_allocator)
-			nbc := make(map[i32]int, 16, context.temp_allocator)
-			for f in gr.a do na[c.face_chart[f]] += 1
-			for f in gr.b do if b_chart[f] >= 0 do nbc[b_chart[f]] += 1
-			fmt.printfln("  plane %d: A %d faces in %d charts, B %d faces", pi, len(gr.a), len(na), len(gr.b))
-			for ch, n in nbc do if n > 2 * na[ch] + 50 || na[ch] > 2 * n + 50 do fmt.printfln("    A chart %d: %d faces in A, %d in B", ch, na[ch], n)
-		}
 	}
 	if !any do return 0
 
@@ -275,7 +366,14 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 		if s := c.stack_of[ch]; s >= 0 && int(s) < len(new_id) && new_id[s] >= 0 do stack[new_id[ch]] = new_id[s]
 	}
 	copy_of := make(map[i32]i32, 64, context.temp_allocator) // A chart (old id) -> new B chart
-	vert_of := make(map[[2]u32]u32, 1024, context.temp_allocator) // (new B chart, mesh vertex) -> chart vertex
+	// A vertex of B shared by faces of one B chart is one UV vertex where the
+	// faces' lookups agree, and is split where they don't: there A's chart
+	// touches itself across its own seam (a tube cut open), and B gets that
+	// seam too. Agreeing lookups are averaged.
+	Cluster :: struct { id: u32, rep: [2]f64 }
+	vert_of := make(map[[2]u32][dynamic]Cluster, 1024, context.temp_allocator) // (new B chart, mesh vertex) -> its UV vertices
+	sum := make([dynamic][3]f64, 0, 1024, context.temp_allocator) // per new UV vertex: u, v, count
+	base := u32(len(out.uvs))
 	made := 0
 	for f in 0 ..< nf {
 		a := b_chart[f]
@@ -288,19 +386,28 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 			made += 1
 		}
 		out.face_chart[f] = nch
+		fu := face_uv[f]
+		tol := 0.25 * max(linalg.length(fu[1] - fu[0]), linalg.length(fu[2] - fu[1]), linalg.length(fu[0] - fu[2]))
 		for k in 0 ..< 3 {
 			v := m.indices[3 * f + k]
 			key := [2]u32{u32(nch), v}
-			nv, have := vert_of[key]
-			if !have {
+			if !(key in vert_of) do vert_of[key] = make([dynamic]Cluster, context.temp_allocator)
+			list := &vert_of[key]
+			nv := ~u32(0)
+			for cl in list do if linalg.length(cl.rep - fu[k]) <= tol { nv = cl.id; break }
+			if nv == ~u32(0) {
 				nv = u32(len(out.uvs))
-				append(&out.uvs, b_uv[[2]u32{u32(a), v}])
+				append(&out.uvs, [2]f32{})
 				append(&out.src, v)
-				vert_of[key] = nv
+				append(&sum, [3]f64{})
+				append(list, Cluster{nv, fu[k]})
 			}
+			s := &sum[nv - base]
+			s^ += {fu[k].x, fu[k].y, 1}
 			out.uv_index[3 * f + k] = nv
 		}
 	}
+	for s, i in sum do out.uvs[base + u32(i)] = {f32(s.x / s.z), f32(s.y / s.z)}
 	out.chart_count = len(stack)
 	out.stack_of = make([]i32, out.chart_count)
 	copy(out.stack_of, stack[:])
@@ -345,7 +452,22 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 		fmt.printfln("    after: triangles with under 1%% of their UV area: %d in A halves, %d in B halves, %d elsewhere", tiny[0], tiny[1], tiny[2])
 		for ch in i32(0) ..< i32(out.chart_count) {
 			r := ratio(m, &out, ch)
-			if r < 0.5 || r > 2 do fmt.printfln("    after: chart %d (copy of %d): uv/3d area %.3g", ch, out.stack_of[ch], r)
+			if r < 0.5 || r > 2 {
+				fmt.printfln("    after: chart %d (copy of %d): uv/3d area %.3g", ch, out.stack_of[ch], r)
+				// Signed UV areas: folds show as faces of the minority sign; big faces as a few huge ratios.
+				pos, neg, big_uv, all_uv: f64
+				nbig, nf2 := 0, 0
+				for f in 0 ..< nf do if out.face_chart[f] == ch {
+					q0, q1, q2 := out.uvs[out.uv_index[3 * f]], out.uvs[out.uv_index[3 * f + 1]], out.uvs[out.uv_index[3 * f + 2]]
+					s := f64(linalg.cross(q1 - q0, q2 - q0)) / 2
+					if s > 0 do pos += s; else do neg -= s
+					a3 := tri_area3(m, i32(f))
+					all_uv += abs(s)
+					nf2 += 1
+					if abs(s) > 4 * a3 { big_uv += abs(s); nbig += 1 }
+				}
+				fmt.printfln("      signed +%.4g / -%.4g; %d of %d faces over 4x hold %.0f%% of the UV area", pos, neg, nbig, nf2, 100 * big_uv / max(all_uv, 1e-30))
+			}
 		}
 		for ch in i32(0) ..< i32(c.chart_count) {
 			r := ratio(m, c, ch)
@@ -355,4 +477,23 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 	uv_charts_destroy(c)
 	c^ = out
 	return made
+}
+
+@(private = "file")
+tri_area3 :: proc(m: Mesh, f: i32) -> f64 { return linalg.length(linalg.cross(tri_pos(m, int(f), 1) - tri_pos(m, int(f), 0), tri_pos(m, int(f), 2) - tri_pos(m, int(f), 0))) / 2 }
+
+// Whether some triangle of the grid passes within tol of p (the grid's cells
+// at least tol wide).
+near_surface :: proc(m: Mesh, g: ^Tri_Grid, p: [3]f64, tol: f64) -> bool {
+	k0 := grid_key(g, p)
+	for x in k0.x - 1 ..= k0.x + 1 do for y in k0.y - 1 ..= k0.y + 1 do for z in k0.z - 1 ..= k0.z + 1 {
+		list, ok := g.cells[{x, y, z}]
+		if !ok do continue
+		for f in list {
+			a, b, c := tri_pos(m, int(f), 0), tri_pos(m, int(f), 1), tri_pos(m, int(f), 2)
+			w := closest_on_triangle(p, a, b, c)
+			if linalg.length(a * w[0] + b * w[1] + c * w[2] - p) <= tol do return true
+		}
+	}
+	return false
 }

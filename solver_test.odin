@@ -970,6 +970,87 @@ mirror_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args
 		"welded symmetric shape: %d chart(s) stacked, one half inside 0..1 %v, the other at U + 1 %v", r.stacked, pos_inside, neg_moved)
 }
 
+// Mirror halves triangulated differently (a sculpt, a retopology): the same
+// shape as above, but every triangle of the mirrored half split at its centre.
+// The halves can't be matched vertex for vertex; mirrortransfer.odin gives the
+// second half the first half's charts: every corner of it lies, moved by
+// U + 1, on the UV of its mirror point in the first half, and no triangle is
+// flipped or collapsed.
+mirror_transfer_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("mirror halves, triangulated differently")
+	base := make_test_sphere(8)
+	defer mesh_destroy(&base)
+	shape :: proc(p: [3]f32) -> [3]f32 { return {p.x * 1.4, p.y * 0.9 + 0.3 * p.z, p.z * 0.7 + 0.2 * p.y * p.y} }
+	b: Builder
+	defer delete(b.index)
+	n := triangle_count(base)
+	for t in 0 ..< n {
+		a, bb, c := base.positions[base.indices[3 * t]], base.positions[base.indices[3 * t + 1]], base.positions[base.indices[3 * t + 2]]
+		if (a.x + bb.x + c.x) / 3 <= 0 do continue
+		for p in ([3][3]f32{a, bb, c}) do append(&b.mesh.indices, builder_add(&b, shape(p)))
+		// Mirrored (winding reversed) and split into three at the centre.
+		q := [3][3]f32{shape(a), shape(c), shape(bb)}
+		for &x in q do x.x = -x.x
+		mid := (q[0] + q[1] + q[2]) / 3
+		for k in 0 ..< 3 {
+			append(&b.mesh.indices, builder_add(&b, q[k]))
+			append(&b.mesh.indices, builder_add(&b, q[(k + 1) % 3]))
+			append(&b.mesh.indices, builder_add(&b, mid))
+		}
+	}
+	m := b.mesh
+	defer mesh_destroy(&m)
+	compute_smooth_normals(&m)
+	p := DEFAULT_UNWRAP
+	p.mode, p.resolution, p.pack_cuts, p.stack, p.mirror = .Ozone, 512, .Off, true, true
+	r, err := unwrap(m, p)
+	defer unwrap_result_destroy(&r)
+	// Corner UVs by position, per half (x > 0 / x < 0 by triangle centre).
+	key :: proc(p: [3]f32) -> [3]i32 { return {i32(math.round(p.x * 1e4)), i32(math.round(p.y * 1e4)), i32(math.round(p.z * 1e4))} }
+	pos_uv := make(map[[3]i32][dynamic][2]f32, 256, context.temp_allocator)
+	sign := [2]int{} // B triangles: positive, negative UV area
+	collapsed := 0
+	for t in 0 ..< triangle_count(m) {
+		ps := [3][3]f32{m.positions[m.indices[3 * t]], m.positions[m.indices[3 * t + 1]], m.positions[m.indices[3 * t + 2]]}
+		us := [3][2]f32{r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]}
+		if (ps[0].x + ps[1].x + ps[2].x) > 0 {
+			for k in 0 ..< 3 {
+				kk := key(ps[k])
+				if !(kk in pos_uv) do pos_uv[kk] = make([dynamic][2]f32, context.temp_allocator)
+				append(&pos_uv[kk], us[k])
+			}
+			continue
+		}
+		s := linalg.cross(us[1] - us[0], us[2] - us[0])
+		a3 := linalg.length(linalg.cross(ps[1] - ps[0], ps[2] - ps[0]))
+		if abs(s) < 1e-4 * a3 do collapsed += 1
+		sign[s > 0 ? 0 : 1] += 1
+	}
+	// Each corner of the split half that is a mirror image of a corner of the
+	// other half: its UV minus (1, 0) (or plus, whichever half moved) is one
+	// of that corner's UVs.
+	matched, checked := 0, 0
+	worst: f32
+	for t in 0 ..< triangle_count(m) {
+		for k in 0 ..< 3 {
+			pp := m.positions[m.indices[3 * t + k]]
+			if pp.x >= -1e-4 do continue
+			list, ok := pos_uv[key({-pp.x, pp.y, pp.z})]
+			if !ok do continue // a split centre
+			checked += 1
+			u := r.uvs[r.uv_index[3 * t + k]]
+			best := f32(1e9)
+			for a in list do best = min(best, linalg.length(u - {1, 0} - a), linalg.length(u + {1, 0} - a))
+			worst = max(worst, best)
+			if best < 2e-3 do matched += 1
+		}
+	}
+	one_sign := min(sign[0], sign[1]) == 0
+	check(failures, err == "" && r.stacked > 0 && checked > 0 && matched == checked && collapsed == 0 && one_sign,
+		"differently triangulated halves: %d chart(s) stacked, %d of %d corners on their mirror point's UV (worst off %.2g), %d collapsed, UV orientations %v",
+		r.stacked, matched, checked, worst, collapsed, sign)
+}
+
 // Hidden faces: an asymmetric flat prism (like a letter) resting on a plate.
 // Its bottom lies on the plate and is found hidden; with "Stack" it is
 // stacked under the prism's top (copy at U + 1); the plate's top stays visible.

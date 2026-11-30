@@ -76,8 +76,9 @@ two halves then stack as mirrored copies.
 - **Candidate planes:** the three planes through the piece's centre,
   perpendicular to its principal axes.
 - **A plane counts** if at least 95% of the vertices, mirrored across it,
-  land on a vertex within 1% of the piece's size. That allows a sculpt's
-  small asymmetries.
+  lie within 1% of the piece's size of its surface (any triangle, not only a
+  vertex, so halves triangulated differently count). Centre and axes are
+  area-weighted. That allows a sculpt's small asymmetries.
 - **Only clean splits:** both halves 35–65% of the area, each half one
   connected piece, and the border at most three times the piece's size. A
   plane through fine structure, such as the Kompass's letters, zig-zags and
@@ -97,9 +98,29 @@ Results:
 - **Test** (`--selftest`, "mirror halves"): a welded, mirror-symmetric shape
   is split at its plane, and one half stacks onto the other.
 
-**Limit:** the halves stack only if their triangulations mirror each other,
-as with mirror-modifier models. Halves that were triangulated differently
-(the Teapot's other pieces) are split but not stacked.
+**Halves triangulated differently** (added 2026-11-30, `mirrortransfer.odin`):
+where the halves don't mirror each other vertex for vertex (a sculpt, a
+retopology, the dog), the second half takes the first half's charts:
+
+- **Charts:** each triangle, mirrored, lands on the first half (the nearest
+  triangle facing the same way) and takes its chart. A majority filter keeps
+  the chart borders from zig-zagging.
+- **UVs:** each corner gets the first half's UV at its mirror point, looked
+  up per triangle among the first-half triangles joined to the landing one,
+  so a corner can't jump to another layer close by (fur shells, a fin's two
+  sides). Past a chart border the UVs are extended linearly.
+- **Seams:** a corner is one UV vertex where its triangles agree, and split
+  where the first half's chart meets itself across its own seam.
+- **Asymmetric bits** (more than their own size off the mirrored surface)
+  keep their shape.
+- **Only where the halves match:** the copies' chart areas must match the
+  first half's within 10% of the half, and at most 5% of the triangles may lie
+  off the surface. Otherwise (the Ju 52's coarse pieces, cut through their
+  triangles) the piece keeps its own charts.
+- The copies stack like any other (U + 1 with Offset, for baking).
+- **Test** (`--selftest`, "mirror halves, triangulated differently"): the same
+  shape with every triangle of one half split at its centre. All 2112 corners
+  land on their mirror point's UV, and none is flipped or collapsed.
 
 ## Charts of the same outline within a piece, and exact overlap (added 2026-11-29)
 

@@ -380,6 +380,7 @@ selftest :: proc() -> int {
 	parts_selftest(check, &failures)
 	stack_selftest(check, &failures)
 	mirror_selftest(check, &failures)
+	mirror_transfer_selftest(check, &failures)
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
 	file_seams_selftest(check, &failures)

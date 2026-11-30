@@ -370,8 +370,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 				stack_charts(m, &cache.ozone, part_marks.cut, params.mirror)
 				// Halves that didn't match vertex for vertex: the second takes the first's charts.
-				// Work in progress (folds on thin parts, see todo): only with OZONE_MIRROR_TRANSFER=1.
-				if params.mirror && len(mirror_planes) > 0 && os.get_env("OZONE_MIRROR_TRANSFER", context.temp_allocator) != "" {
+				if params.mirror && len(mirror_planes) > 0 {
 					made := transfer_mirror_halves(m, &cache.ozone, mirror_side, mirror_plane_of, mirror_planes[:])
 					if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" do fmt.printfln("mirror transfer: %d charts copied to second halves", made)
 				}

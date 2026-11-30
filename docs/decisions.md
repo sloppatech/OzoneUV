@@ -312,7 +312,7 @@ limit.
 1. **Planes from the principal axes, verified by mirroring the vertices:**
    at least 95% must land within 1% of the size (the signature, align,
    verify scheme of the stacking).
-2. **Only clean splits:** each side 35â€“65% of the area, each side
+2. **Only clean splits:** each side 35–65% of the area, each side
    connected, and the border at most three times the piece's size. Without
    the last two rules the Kompass went from 42 to 507 charts (planes through
    its letters and rings).
@@ -322,6 +322,48 @@ limit.
    halves mirror the texture, which is wrong for lettering (the Kompass) and
    right for characters.
 
+
+## Mirror halves triangulated differently, `mirrortransfer.odin` (2026-11-30)
+
+The artist's requirement for game assets: on a symmetric model (an aircraft
+of two halves, a person in symmetric clothing) both halves get exactly the
+same UV charts, laid on top of each other. Normals are always baked, and a
+mirrored texture on one half is fine.
+
+1. **Planes are verified against the surface, not the vertices:** a mirrored
+   vertex counts if it lies within 1% of the size of any triangle. Centre and
+   axes are area-weighted. Before, a half triangulated differently (a sculpt,
+   a retopology) was never found. The Teapot's body is now split too.
+2. **The second half takes the first half's charts:** each triangle, mirrored,
+   lands on the first half (nearest triangle facing the same way). Its chart
+   is that triangle's chart, smoothed by a majority filter. Its corners take
+   the UVs there.
+3. **Corners are looked up per triangle, among first-half triangles joined to
+   the landing one in UV and near it.** Looking each corner up across the
+   whole half let the corners of one triangle land on different layers of the
+   dog's fur, which folded the copies (2.2× their area).
+4. **Linear extension past the triangle** (unclamped barycentric weights), at
+   most about the triangle's own size, so corners past a chart border spread
+   out instead of collapsing onto it.
+5. **A shared corner is one UV vertex only where its triangles agree.** Where
+   they don't, the first half's chart touches itself across its own seam (a
+   tube cut open), and the second half gets that seam too. Averaging such
+   corners flipped 100 triangles on the dog.
+6. **Triangles off the first half's surface** by more than their own size (a
+   small asymmetry) keep their own shape through the landing triangle's map.
+   Snapping their corners collapsed them.
+7. **Accepted only where the halves really match:** per chart, the 3D area
+   given to the second half matches the first half's (within 10% of the half
+   in all), and at most 5% of the triangles lie off the surface. The Ju 52's
+   coarse pieces, cut through their triangles, keep their own charts.
+   Otherwise its stretch rose from 1.05 to 1.22.
+
+Results with Mirror halves:
+- **Dog:** stretch 1.065, 27% over 10% (1.011 / 27% before; the halves were
+  not stacked then).
+- **Teapot:** 1.036, 63% over 10%, worst 3.8 (1.043 / 48%, worst 11.9).
+- **Rowing boat:** 1.007 / 14% (unchanged).
+- **Ju 52:** 1.051 / 2% (1.050 / 3%).
 ## Hidden faces, `hidden.odin` (2026-11-29)
 
 The user asked why the Kompass letters appear twice, and chose to have both
