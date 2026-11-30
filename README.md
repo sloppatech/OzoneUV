@@ -35,6 +35,8 @@ Grouped as in the panel. Details are in `docs/`.
 |---|---|---|
 | Size | Texture size the charts are packed for | 2K |
 | Padding | Texels between charts | 4 |
+| Density: Fixed | Texels per model unit instead of the largest that fits, so props match; charts that don't fit spill into UDIM tiles 1002, 1003... | Off |
+| Materials | Each material packed on its own: Own square (overlapping 0-1 squares) or UDIM (side by side) | Shared |
 | Seams/stretch | Fewer seams (left) or less stretch (right) | 0.4 |
 | Rotate, Upright | Let the packer turn charts; Upright keeps the model's up pointing up (bricks, wood grain, text) | Rotate on |
 | Pack cuts | Cut charts that waste space (Box Cutter); seams grow by at most 30% (Few) or 50% (More) | Few |
@@ -61,7 +63,7 @@ Grouped as in the panel. Details are in `docs/`.
 | Parts | Separate charts for parts textured on their own (Main: clothes, boots; All: down to buttons) | Off |
 | Stack: Copies | Identical pieces share texture space, lying on top of each other | Off |
 | Stack: Halves | Also split mirror-symmetric pieces into two stacked halves (the texture mirrors) | Off |
-| Stack: Offset | Move stacked copies one unit right (U + 1), outside the square, for bakers | Off |
+| Stack: Offset | Move stacked copies one tile right (U + 1), up (V + 1) or down (V - 1), outside the squares in use, for bakers | Off, U + 1 |
 | Hidden faces | Faces lying against another surface: unwrap normally, shrink, or stack them | Normal |
 
 **View**: Checker, Texture, Stretch (blue squashed, red stretched), Charts,
@@ -112,7 +114,11 @@ Same settings as the GUI. Common options:
 --parts main|all     charts per texturable part
 --stack              stack identical pieces
 --mirror             also stack mirrored halves
---layout PNG         also write the UV layout as an image
+--layout PNG         also write the UV layout as an image (one PNG per UDIM tile)
+--density T          fixed texel density: T texels per model unit
+--weight MAT=W       material MAT (name or index) gets W times the texels
+--material-squares own|udim   each material its own square or UDIM tile
+--stack-tile right|up|down    where offset stacked copies go
 ```
 
 `OzoneUV --help` lists them all.
