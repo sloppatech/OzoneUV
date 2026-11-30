@@ -1282,3 +1282,39 @@ cross_field_seams_selftest :: proc(check: proc(failures: ^int, ok: bool, what: s
 	}
 	check(failures, err == "" && total > 0 && along == total, "open tube with the cross field: %d chart(s), %d of %d seam edges run along the tube", r.chart_count, along, total)
 }
+// Only my seams: a cube with seams painted around its top face. OzoneUV adds
+// none: exactly two charts (the top, and the open box below, which lies flat
+// as it is), and the seams are exactly the painted edges. A ball with no
+// painted seam can't lie flat: it gets the one cut it needs, counted.
+only_my_seams_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("only my seams")
+	cube := make_test_cube(4)
+	defer mesh_destroy(&cube)
+	marks := Seam_Marks{cut = make([]bool, len(cube.indices)), keep = make([]bool, triangle_count(cube)), version = 1}
+	defer seam_marks_destroy(&marks)
+	painted := make(map[[2]u32]bool, 64, context.temp_allocator)
+	for c in 0 ..< len(cube.indices) {
+		va, vb := cube.indices[c], cube.indices[c - c % 3 + (c + 1) % 3]
+		a, b := cube.positions[va], cube.positions[vb]
+		// Edges of the top face's rim: y = 1 and on the cube's side (|x| or |z| = 1) at both ends, along that side.
+		if abs(a.y - 1) > 1e-5 || abs(b.y - 1) > 1e-5 do continue
+		if !((abs(abs(a.x) - 1) < 1e-5 && abs(a.x - b.x) < 1e-5) || (abs(abs(a.z) - 1) < 1e-5 && abs(a.z - b.z) < 1e-5)) do continue
+		marks.cut[c] = true
+		painted[{min(va, vb), max(va, vb)}] = true
+	}
+	p := DEFAULT_UNWRAP
+	p.mode, p.resolution, p.only_my_seams = .Ozone, 512, true
+	r, err := unwrap(cube, p, &marks)
+	defer unwrap_result_destroy(&r)
+	same := len(r.seams) == len(painted)
+	for s in r.seams do if !({min(s[0], s[1]), max(s[0], s[1])} in painted) do same = false
+	check(failures, err == "" && r.chart_count == 2 && r.forced_cuts == 0 && same,
+		"cube with its top face's rim painted: %d charts (2), %d forced cuts, seams exactly the %d painted edges %v (%d seams)", r.chart_count, r.forced_cuts, len(painted), same, len(r.seams))
+
+	ball := make_test_sphere(6)
+	defer mesh_destroy(&ball)
+	r2, err2 := unwrap(ball, p)
+	defer unwrap_result_destroy(&r2)
+	check(failures, err2 == "" && r2.chart_count == 1 && r2.forced_cuts == 1,
+		"ball, nothing painted: %d chart(s), %d needed a cut to lie flat", r2.chart_count, r2.forced_cuts)
+}

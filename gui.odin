@@ -663,6 +663,7 @@ poll_job :: proc(app: ^App) {
 	if fs := app.result.file_seams; fs.uv_edges + fs.hard_edges > 0 do again = fmt.tprintf("%s  (seams from the file: %d UV, %d hard edges)", again, fs.uv_edges, fs.hard_edges)
 	if app.result.file_seams.flat_shaded do again = fmt.tprintf("%s  (hard edges ignored: the file is flat-shaded)", again)
 	if app.result.plates > 0 do again = fmt.tprintf("%s  (%d thin plate%s)", again, app.result.plates, app.result.plates == 1 ? "" : "s")
+	if app.result.forced_cuts > 0 do again = fmt.tprintf("%s  (%d piece%s needed a seam to lie flat)", again, app.result.forced_cuts, app.result.forced_cuts == 1 ? "" : "s")
 	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
 	// Settings changed meanwhile: run again. Brush strokes wait for Unwrap (the artist paints several first).
 	if app.rerun || app.params != app.last_params do start_job(app)
@@ -974,6 +975,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "charts" { app.view = .Charts; build_gpu(&app) }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "field" { app.view = .Field; app.show_seams = false; build_gpu(&app) }
 				switch os.get_env("OZONE_PARTS", context.temp_allocator) { case "main": app.params.parts = .Main; case "all": app.params.parts = .All }
+				if os.get_env("OZONE_ONLYMINE", context.temp_allocator) != "" do app.params.only_my_seams = true
 				if os.get_env("OZONE_STACK", context.temp_allocator) != "" do app.params.stack = true
 				if os.get_env("OZONE_STACK", context.temp_allocator) == "mirror" do app.params.mirror = true
 				if os.get_env("OZONE_STACK", context.temp_allocator) == "overlap" do app.params.stack_offset = false
@@ -1216,7 +1218,9 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if !rl.CheckCollisionPointRec(mouse, area_p) do rl.GuiLock() // parts scrolled out of sight
 		p := panel_begin(area_p.x, area_p.y - app.panel_scroll, area_p.width)
 		ozone := app.params.mode == .Ozone
-		tex := ozone && mesh_has_texture(app.mesh)
+		free := ozone && !app.params.only_my_seams // automatic seams allowed
+		why_free := ozone ? "off with Only my seams (SEAMS, Extra seams)" : "needs OzoneUV seams (SEAMS, Cut by)"
+		tex := free && mesh_has_texture(app.mesh)
 
 		ui_why = "load a mesh first"
 		panel_section(&p, "FILE")
@@ -1258,22 +1262,23 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			panel_slider(&p, &pad, 0, 16, fmt.tprintf("%d px", app.params.padding), "Empty texels between charts.")
 			app.params.padding = int(math.round(pad))
 		}
-		panel_field(&p, "Seams/stretch", "Left: fewer, longer seams, charts may stretch more. Right: less stretch, more and smaller charts.")
-		panel_slider(&p, &app.params.quality, 0, 1, fmt.tprintf("%.2f", app.params.quality), "0 = fewest seams, 1 = least stretch.")
+		ui_why = "off with Only my seams (SEAMS, Extra seams)"
+		panel_field(&p, "Seams/stretch", "Left: fewer, longer seams, charts may stretch more. Right: less stretch, more and smaller charts.", !(ozone && app.params.only_my_seams))
+		panel_slider(&p, &app.params.quality, 0, 1, fmt.tprintf("%.2f", app.params.quality), "0 = fewest seams, 1 = least stretch.", !(ozone && app.params.only_my_seams))
 		app.params.quality = math.round(app.params.quality * 20) / 20
 		panel_field(&p, "Charts", "How the packer may place charts.")
 		panel_check(&p, "Rotate", &app.params.rotate, "Let the packer turn charts (any angle that packs tighter). Off: every chart keeps the direction it was flattened in.")
 		ui_why = "needs Rotate"
 		panel_check(&p, "Upright", &app.params.upright, "Turn charts so the model's up points up in the UV map: for bricks, wood grain, text. Charts lying flat (tops, bottoms) still turn freely.", app.params.rotate)
-		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
-		panel_field(&p, "Pack cuts", "Cut charts that hold the packing back (Box Cutter, Limper et al. 2018): long or L-shaped charts are split where it packs tighter. OzoneUV seams only.", ozone)
+		ui_why = why_free
+		panel_field(&p, "Pack cuts", "Cut charts that hold the packing back (Box Cutter, Limper et al. 2018): long or L-shaped charts are split where it packs tighter. OzoneUV seams only.", free)
 		{
 			pc := i32(app.params.pack_cuts)
 			panel_choice(&p, PACK_CUT_NAMES, &pc, {
 				"No extra cuts.",
 				"Cuts that pack tighter, adding at most 30% seam length (default).",
 				"More cuts, adding at most 50% seam length.",
-			}, ozone)
+			}, free)
 			app.params.pack_cuts = Pack_Cuts(pc)
 		}
 
@@ -1289,8 +1294,15 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.params.mode = Seam_Mode(mode)
 		}
 		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
-		panel_field(&p, "Hide seams", "How hard seams are pulled into places that are rarely seen: occluded, facing down, in creases. 0 = ignore visibility.", ozone)
-		panel_slider(&p, &app.params.hide, 0, 1, fmt.tprintf("%.2f", app.params.hide), "0 = ignore where seams are seen, 1 = hide them as much as possible.", ozone)
+		panel_field(&p, "Extra seams", "Whether OzoneUV may add seams of its own. With None, only the seams you painted with the brush, and the file's UV seams and hard edges if taken (From the file), cut the model.", ozone)
+		{
+			none := app.params.only_my_seams
+			panel_check(&p, "None, only mine", &none, "Unwrap with exactly the seams you placed: painted ones, and the file's (From the file). No seams for stretch, packing, parts, plates or halves. A piece that can't lie flat at all (closed like a ball, a ring with two open ends, a handle) still gets the one cut it needs; the status bar counts them.", ozone)
+			app.params.only_my_seams = none
+		}
+		ui_why = why_free
+		panel_field(&p, "Hide seams", "How hard seams are pulled into places that are rarely seen: occluded, facing down, in creases. 0 = ignore visibility.", free)
+		panel_slider(&p, &app.params.hide, 0, 1, fmt.tprintf("%.2f", app.params.hide), "0 = ignore where seams are seen, 1 = hide them as much as possible.", free)
 		app.params.hide = math.round(app.params.hide * 20) / 20
 		panel_field(&p, "Up", "Which axis points up in the file: Y (glTF, most tools) or Z (Blender, 3ds Max exports). Hiding seams underneath and Upright use it.")
 		{
@@ -1300,20 +1312,20 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				build_gpu(&app) // the view turns with it
 			}
 		}
-		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
-		panel_field(&p, "Thin plates", "Thin flat pieces (a can's pull tab, a card, a blade, a coin) get three charts: front, back, and the strip around the edge. Front and back then have the same outline.", ozone)
-		panel_check(&p, "Front, back, edge", &app.params.plates, "Cut thin plates where their faces turn from front or back to the edge (over 45°). More seams on models with many plates (gears), but front and back match.", ozone)
-		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
-		panel_field(&p, "From the file", "Seams that are already in the file become seams here too. OzoneUV still adds seams where a chart would stretch too much.", ozone)
+		ui_why = why_free
+		panel_field(&p, "Thin plates", "Thin flat pieces (a can's pull tab, a card, a blade, a coin) get three charts: front, back, and the strip around the edge. Front and back then have the same outline.", free)
+		panel_check(&p, "Front, back, edge", &app.params.plates, "Cut thin plates where their faces turn from front or back to the edge (over 45°). More seams on models with many plates (gears), but front and back match.", free)
+		ui_why = why_free
+		panel_field(&p, "From the file", "Seams that are already in the file become seams here too. OzoneUV still adds seams where a chart would stretch too much, unless Extra seams is None.", ozone)
 		has_file_uvs := app.has_mesh && len(app.mesh.uvs) == len(app.mesh.indices)
 		if ozone do ui_why = "the file has no UVs"
 		panel_check(&p, "UV seams", &app.params.file_uv_seams, "Keep the file's own UV seams (from a previous unwrap, by an artist or another tool) as seams.", ozone && has_file_uvs)
-		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
+		ui_why = why_free
 		panel_check(&p, "Hard edges", &app.params.hard_edges, "Edges where the file's normals are split (hard edges, smoothing groups) become seams, so a baked normal map shows no line along them. Ignored for flat-shaded files, where every edge is hard.", ozone)
 		has_polys := app.has_mesh && mesh_has_polygons(app.mesh)
 		if ozone do ui_why = "the file has only triangles"
 		panel_check(&p, "Keep quads", &app.params.keep_polygons, "The file's quads and polygons stay whole: no seam runs along their diagonals, the wireframe shows polygon edges, and OBJ / FBX are saved with the polygons. Off: seams may cut through them (sometimes packs tighter), and cut polygons are saved as triangles.", ozone && has_polys)
-		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
+		ui_why = why_free
 		ui_why = "OzoneUV seams always flatten with SLIM"
 		panel_field(&p, "Flatten", "How xatlas's charts are flattened. OzoneUV seams always use SLIM.", !ozone)
 		{
@@ -1326,43 +1338,43 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.params.flatten = Flatten(fl)
 		}
 
-		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
+		ui_why = why_free
 		panel_section(&p, "FOLLOW")
-		panel_field(&p, "Feature lines", "Pull seams onto valleys and ridges of the surface (curvature feature lines), e.g. where a belt meets the body. OzoneUV seams.", ozone)
-		panel_slider(&p, &app.params.feature_lines, 0, 1, fmt.tprintf("%.2f", app.params.feature_lines), "0 = off, 1 = seams follow feature lines strongly.", ozone)
+		panel_field(&p, "Feature lines", "Pull seams onto valleys and ridges of the surface (curvature feature lines), e.g. where a belt meets the body. OzoneUV seams.", free)
+		panel_slider(&p, &app.params.feature_lines, 0, 1, fmt.tprintf("%.2f", app.params.feature_lines), "0 = off, 1 = seams follow feature lines strongly.", free)
 		app.params.feature_lines = math.round(app.params.feature_lines * 20) / 20
 		tex_tip := tex ? "Pull seams onto colour edges of the model's own texture (where one colour region meets another), sampled with the file's UVs." : "Pull seams onto colour edges of the model's own texture. Needs OzoneUV seams and a model with a base colour texture and its own UVs."
 		panel_field(&p, "Texture edges", tex_tip, tex)
 		panel_slider(&p, &app.params.texture_edges, 0, 1, fmt.tprintf("%.2f", app.params.texture_edges), tex_tip, tex)
 		app.params.texture_edges = math.round(app.params.texture_edges * 20) / 20
-		panel_field(&p, "Cross field", "Seams follow the cross field (View > Field): along and around the shape, like the seams of a sewing pattern - a limb becomes one piece with a lengthwise seam, cut off by a ring. 0 = off. Takes a few seconds more on large models.", ozone)
-		panel_slider(&p, &app.params.follow_field, 0, 1, fmt.tprintf("%.2f", app.params.follow_field), "0 = off, 1 = seams follow the field strongly.", ozone)
+		panel_field(&p, "Cross field", "Seams follow the cross field (View > Field): along and around the shape, like the seams of a sewing pattern - a limb becomes one piece with a lengthwise seam, cut off by a ring. 0 = off. Takes a few seconds more on large models.", free)
+		panel_slider(&p, &app.params.follow_field, 0, 1, fmt.tprintf("%.2f", app.params.follow_field), "0 = off, 1 = seams follow the field strongly.", free)
 		app.params.follow_field = math.round(app.params.follow_field * 20) / 20
-		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
-		panel_field(&p, "Parts", "Cut the model into the parts an artist textures on their own first (a belt, gloves, boots), found from the texture's colour regions, feature lines and materials. Each part gets charts of its own.", ozone)
+		ui_why = why_free
+		panel_field(&p, "Parts", "Cut the model into the parts an artist textures on their own first (a belt, gloves, boots), found from the texture's colour regions, feature lines and materials. Each part gets charts of its own.", free)
 		{
 			pm := i32(app.params.parts)
 			panel_choice(&p, PARTS_NAMES, &pm, {
 				"No parts: the cutter decides alone.",
 				"Main parts only (at least 1% of the surface): clothes, limbs, boots.",
 				"Every accessory, down to buttons and belt loops (repeated ones can stack).",
-			}, ozone)
+			}, free)
 			app.params.parts = Parts_Mode(pm)
 		}
 		panel_field(&p, "Stack", "Charts of the same shape share texture space: Copies, mirrored Halves, and whether copies are Offset by one UV unit.", ozone)
 		panel_check(&p, "Copies", &app.params.stack, "Identical pieces (buttons, rivets, copies) and charts of the same outline (a letter's top and bottom) are laid on top of each other, so they are textured once.", ozone)
 		ui_why = ozone ? "needs Copies" : "needs OzoneUV seams (SEAMS, Cut by)"
-		panel_check(&p, "Halves", &app.params.mirror, "Also split mirror-symmetric pieces at their plane, so both halves stack. Their texture is mirrored too: lettering reads backwards on one side.", ozone && app.params.stack)
+		panel_check(&p, "Halves", &app.params.mirror, "Also split mirror-symmetric pieces at their plane, so both halves stack. Their texture is mirrored too: lettering reads backwards on one side.", free && app.params.stack)
 		panel_check(&p, "Offset", &app.params.stack_offset, "On: stacked copies are moved one UV unit to the right (U + 1); same texels when the texture repeats, and bakers see only one. Off: copies lie exactly on their original inside the square.", ozone && app.params.stack)
-		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
-		panel_field(&p, "Hidden faces", "Faces nobody can see because they lie against another surface (the bottom of a letter on a dial).", ozone)
+		ui_why = why_free
+		panel_field(&p, "Hidden faces", "Faces nobody can see because they lie against another surface (the bottom of a letter on a dial).", free)
 		{
 			hm := i32(app.params.hidden)
 			panel_choice(&p, HIDDEN_NAMES, &hm, {
 				"Hidden faces are unwrapped like all others.",
 				"Hidden faces get charts of their own, packed at a tenth of their size (1% of the space).",
 				"Hidden faces stack onto a visible chart of the same outline; shrunk if there is none.",
-			}, ozone)
+			}, free)
 			app.params.hidden = Hidden_Mode(hm)
 		}
 

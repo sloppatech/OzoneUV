@@ -196,6 +196,9 @@ Cutter :: struct {
 	root_of:    []i32, // per face: initial component
 	round:      [dynamic]bool,
 	splits:     [dynamic]int,
+	// "Only my seams": no seams but the painted (and file) ones; a piece that
+	// can't lie flat as it is gets only the cut it needs (make_disk).
+	only_marked: bool,
 }
 
 @(private = "file")
@@ -880,7 +883,7 @@ quality_to_max_energy :: proc(q: f32) -> f64 {
 
 // Segments and flattens the mesh. Returns the charts in model units, ready
 // for pack_uv_charts.
-ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0, lines: []f32 = nil, follow_lines: f32 = 0, field: ^Cross_Field = nil, follow_field: f32 = 0) -> (charts: Uv_Charts) {
+ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0, lines: []f32 = nil, follow_lines: f32 = 0, field: ^Cross_Field = nil, follow_field: f32 = 0, only_marked := false) -> (charts: Uv_Charts) {
 	sync.atomic_store(&unwrap_progress, 0)
 	nf := triangle_count(m)
 	vis: []f32
@@ -894,10 +897,11 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 		in_set = make([]i32, nf), local_of = make([]i32, nf), // this thread's scratch
 		max_energy = quality_to_max_energy(quality),
 		t0 = time.tick_now(),
+		only_marked = only_marked,
 	}
 	defer { corner_topo_destroy(&cu.topo); delete(cu.cut); delete(cu.piece_of); delete(cu.in_set); delete(cu.local_of); delete(cu.root_of); delete(cu.round); delete(cu.splits) }
 	for f in 0 ..< nf { cu.piece_of[f] = -1; cu.total_area += cu.topo.area[f] }
-	cut_feature_lines(&cu)
+	if !only_marked do cut_feature_lines(&cu) // sharp edges: seams of their own
 	if marks != nil && len(marks.cut) == 3 * nf {
 		// Painted seams are seams from the start, and stay (no merge reopens them).
 		cu.user_cut = marks.cut
@@ -975,7 +979,7 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 	}
 	by_first_face :: proc(a, b: Accepted_Piece) -> bool { return first_face(a) < first_face(b) }
 	slice.sort_by(sh.pieces[:], by_first_face)
-	for _ in 0 ..< 3 {
+	if !only_marked do for _ in 0 ..< 3 {
 		// Rounds, so chains (a joins b, b joins c) resolve one step at a time.
 		if merge_small_pieces(&cu, &sh, trace) == 0 do break
 	}
@@ -1006,7 +1010,13 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 	charts.edge_cost = make([]f32, 3 * nf)
 	for c in 0 ..< 3 * nf do charts.edge_cost[c] = cu.topo.length[c] * cu.topo.cost[c]
 	charts.no_cut = make([]bool, nf)
-	for f in 0 ..< nf do charts.no_cut[f] = cu.round[cu.root_of[f]]
+	for f in 0 ..< nf do charts.no_cut[f] = cu.round[cu.root_of[f]] || only_marked // only my seams: Box Cutter adds none
+	if only_marked {
+		// Charts with a seam nobody painted: the cut they needed to lie flat.
+		forced := make([]bool, charts.chart_count, context.temp_allocator)
+		for c in 0 ..< 3 * nf do if cu.cut[c] && cu.topo.opp[c] >= 0 && !(cu.user_cut != nil && cu.user_cut[c]) do forced[charts.face_chart[c / 3]] = true
+		for x in forced do if x do charts.forced_cuts += 1
+	}
 	return
 }
 
@@ -1083,7 +1093,7 @@ process_faces :: proc(cu: ^Cutter, sh: ^Shared_Work, faces: []i32, trace: bool) 
 	t_disk := time.tick_now()
 	extra: []bool
 	disk := false
-	if len(faces) <= 40_000 || round do extra, disk = make_disk(cu, faces)
+	if len(faces) <= 40_000 || round || cu.only_marked do extra, disk = make_disk(cu, faces)
 	ms_disk := time.duration_milliseconds(time.tick_since(t_disk))
 	t_flat := time.tick_now()
 	area: f64
@@ -1095,7 +1105,7 @@ process_faces :: proc(cu: ^Cutter, sh: ^Shared_Work, faces: []i32, trace: bool) 
 	p := build_piece(cu, faces, disk ? extra : nil)
 	// Huge pieces that are not round are split without trying: an organic
 	// shape that big is never flat enough, and flattening it is slow.
-	huge := len(faces) > 40_000 && !round
+	huge := len(faces) > 40_000 && !round && !cu.only_marked
 	if disk && !huge {
 		// A huge round piece only needs to show whether one piece is good
 		// enough; a few steps tell.
@@ -1109,7 +1119,7 @@ process_faces :: proc(cu: ^Cutter, sh: ^Shared_Work, faces: []i32, trace: bool) 
 	// Only one face set of a round object exists before its first split, so
 	// this check-then-increment cannot race.
 	capped := round && sync.atomic_load(&cu.splits[root]) >= 1
-	if !(energy <= cu.max_energy || small || capped) {
+	if !cu.only_marked && !(energy <= cu.max_energy || small || capped) {
 		a, b, split_ok = split_piece(cu, faces)
 		if split_ok do sync.atomic_add(&cu.splits[root], 1)
 	}

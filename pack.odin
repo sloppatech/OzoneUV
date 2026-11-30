@@ -21,6 +21,7 @@ Uv_Charts :: struct {
 	no_cut:      []bool, // per triangle: no new seam may touch it (round objects); may be nil
 	stack_of:    []i32,  // per chart: the chart it is a stacked copy of (-1: none); nil = no stacking (stack.odin)
 	stack_overlap: bool, // stacked copies exactly on their original (else moved by U + 1 for baking)
+	forced_cuts: int,    // "Only my seams": pieces that needed a cut to lie flat at all (closed, or rings)
 }
 
 uv_charts_destroy :: proc(c: ^Uv_Charts) {

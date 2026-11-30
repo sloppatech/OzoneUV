@@ -48,6 +48,7 @@ Unwrap_Params :: struct {
 	hard_edges: bool,        // the file's hard edges (split normals) are seams (fileseams.odin)
 	keep_polygons: bool,     // the file's quads / polygons stay whole: no seam along their diagonals (quads.odin)
 	follow_field: f32,       // 0..1: seams follow the cross field, as in pattern making (crossfield.odin)
+	only_my_seams: bool,     // no seams but the painted ones and the file's (if taken): no automatic cuts; a piece that can't lie flat gets only the cut it needs
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -104,6 +105,7 @@ Chart_Key :: struct {
 	hard_edges: bool,
 	keep_polygons: bool,
 	follow_field: f32,
+	only_my_seams: bool,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -118,6 +120,7 @@ Atlas_Cache :: struct {
 	parts:  int,         // parts found for the cached charts
 	hidden: int,         // hidden charts stacked or shrunk
 	plates: int,         // thin plates given front, back and edge charts
+	forced: int,         // "Only my seams": charts that needed a cut to lie flat
 	file_seams: File_Seams, // seams taken from the file
 }
 
@@ -151,6 +154,7 @@ Unwrap_Result :: struct {
 	stacked:      int,  // charts stacked onto an identical original (stack.odin)
 	hidden:       int,  // hidden charts stacked onto a visible match or shrunk (hidden.odin)
 	plates:       int,  // thin plates given front, back and edge charts (plates.odin)
+	forced_cuts:  int,  // "Only my seams": charts that needed a cut nobody painted, to lie flat at all (closed, rings, handles)
 	file_seams:   File_Seams, // seams taken from the file (fileseams.odin)
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts
@@ -195,7 +199,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 	// the polygon list; nothing in it is freed here).
 	m := m
 	if !params.keep_polygons do m.face_poly = nil
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, keep_polygons = params.keep_polygons, follow_field = params.follow_field, marks = marks != nil ? marks.version : 0}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, keep_polygons = params.keep_polygons, follow_field = params.follow_field, only_my_seams = params.only_my_seams, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).
@@ -207,7 +211,8 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			atlas_cache_destroy(cache)
 			cache.layout = layout
 			guide: []f32
-			if params.texture_edges > 0 || params.parts != .Off { // parts lay their borders on colour edges
+			auto := !params.only_my_seams // "Only my seams": none of the automatic seams below
+			if auto && (params.texture_edges > 0 || params.parts != .Off) { // parts lay their borders on colour edges
 				arena: mem.Dynamic_Arena
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
@@ -216,7 +221,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			}
 			defer delete(guide)
 			lines: []f32
-			if params.feature_lines > 0 || params.parts != .Off {
+			if auto && (params.feature_lines > 0 || params.parts != .Off) {
 				arena: mem.Dynamic_Arena
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
@@ -229,7 +234,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			cut_marks := marks
 			part_marks: Seam_Marks
 			defer seam_marks_destroy(&part_marks)
-			if params.parts != .Off {
+			if auto && params.parts != .Off {
 				arena: mem.Dynamic_Arena
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
@@ -255,7 +260,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			mirror_plane_of: []i32
 			mirror_planes: [dynamic]Mirror_Plane
 			defer { delete(mirror_side); delete(mirror_plane_of); delete(mirror_planes) }
-			if params.stack && params.mirror {
+			if auto && params.stack && params.mirror {
 				arena: mem.Dynamic_Arena
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
@@ -304,7 +309,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			}
 			// Thin plates (plates.odin): front, back and edge apart from the start.
 			cache.plates = 0
-			if params.plates {
+			if auto && params.plates {
 				arena: mem.Dynamic_Arena
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
@@ -329,7 +334,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			// Hidden faces (hidden.odin): their borders are seams from the start.
 			hidden: []bool
 			defer delete(hidden)
-			if params.hidden != .Normal {
+			if auto && params.hidden != .Normal {
 				arena: mem.Dynamic_Arena
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
@@ -354,14 +359,15 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 			// The cross field (crossfield.odin), for pattern-making seams.
 			field: Cross_Field
 			defer cross_field_destroy(&field)
-			if params.follow_field > 0 {
+			if auto && params.follow_field > 0 {
 				arena: mem.Dynamic_Arena
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 				field = cross_field(m)
 			}
-			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines, params.follow_field > 0 ? &field : nil, params.follow_field)
+			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines, params.follow_field > 0 && auto ? &field : nil, params.follow_field, params.only_my_seams)
+			cache.forced = cache.ozone.forced_cuts
 			// Stacking (stack.odin): identical pieces get their original's charts.
 			if params.stack {
 				arena: mem.Dynamic_Arena
@@ -395,6 +401,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 		cache.ozone.stack_overlap = !params.stack_offset // packing only: no new cut needed
 		r.hidden = cache.hidden
 		r.plates = cache.plates
+		r.forced_cuts = cache.forced
 		r.file_seams = cache.file_seams
 		err = pack_uv_charts(m, cache.ozone, params, &r, &cache.layout, stable)
 		return

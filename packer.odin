@@ -519,7 +519,7 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result, layout: ^Pack_Layout, stable: bool) -> string {
 	// Charts that hold the scale down are cut first (boxcut.odin). Not on a
 	// stable repack: that keeps the charts as they were.
-	if params.pack_cuts != .Off && !stable {
+	if params.pack_cuts != .Off && !params.only_my_seams && !stable { // only my seams: no cuts for packing either
 		refined, n_cuts, seam_ratio := box_cut(m, c, params)
 		if n_cuts > 0 {
 			defer uv_charts_destroy(&refined)

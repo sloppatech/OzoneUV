@@ -483,6 +483,31 @@ options (Shrink and Stack).
 - **Results with UV seams:** hammer 17 → 47 charts with stretch over 10% 25%
   → 0%; Luger 255 → 433 charts, 5% → 1%; can 11 → 18 charts, 12% → 2%.
 
+
+## Only my seams (2026-11-30)
+
+The user asked for an option that unwraps with only the artist's placed seams,
+without generating new ones.
+
+1. **The artist's seams** are the painted ones and, when taken, the file's UV
+   seams and hard edges. Without "From the file" the option uses only painted
+   seams; the two stay separate checkboxes.
+2. **Every automatic source is off:** splitting for stretch, sharp-edge cuts,
+   merges, parts, thin plates, mirror halves, hidden-face borders, the cross
+   field, and Box Cutter (the packer skips it; round charts could otherwise
+   still be cut once).
+3. **The one exception:** a piece that can't be flattened as it is (closed,
+   several boundary loops, handles) gets the minimal cut from `make_disk` (a
+   slit, a path joining the loops, a cut through each handle). Not flattening
+   it would leave overlapping UVs. The status bar and CLI count these pieces.
+4. **Huge pieces** (over 40,000 triangles) are flattened anyway, with fewer
+   SLIM steps; normally they would be split without trying.
+5. **Test** (`--selftest`, "only my seams"): a cube with its top face's rim
+   painted gives exactly two charts whose seams are the 16 painted edges; a
+   ball with nothing painted gets one cut, counted.
+
+Rowing boat with its file's UV seams: 221 charts (file 219), the same seam
+length (331), stretch 1.000.
 ## Quads stay quads (2026-11-30)
 
 - **The artist asked for quads to stay quads,** in the display and the

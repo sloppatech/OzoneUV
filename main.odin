@@ -51,6 +51,11 @@ OzoneUV IN OUT.obj [options]  unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    visible chart of the same outline
   --mirror         also split symmetric pieces into mirrored halves that
                    stack (implies --stack; mirrors their texture too)
+  --only-my-seams  no seams but the file's own (with --file-seams and/or
+                   --hard-edges; in the GUI also the painted ones): nothing
+                   for stretch, packing, parts, plates or halves; a piece that
+                   can't lie flat at all (closed, a ring, a handle) gets only
+                   the cut it needs
   --file-seams     keep the file's own UV seams as seams (OzoneUV adds more
                    only where a chart would stretch too much)
   --hard-edges     the file's hard edges (split normals, smoothing groups)
@@ -175,6 +180,7 @@ cli :: proc(args: []string) -> int {
 		case "--mirror":    params.stack, params.mirror = true, true
 		case "--no-plates": params.plates = false
 		case "--file-seams": params.file_uv_seams = true
+		case "--only-my-seams": params.only_my_seams = true
 		case "--hard-edges": params.hard_edges = true
 		case "--no-keep-polygons": params.keep_polygons = false
 		case "--cross-field": v, _ := strconv.parse_f32(next(args, &i)); params.follow_field = clamp(v, 0, 1)
@@ -240,6 +246,7 @@ cli :: proc(args: []string) -> int {
 	fmt.println(describe_result(r))
 	if fs := r.file_seams; fs.uv_edges + fs.hard_edges > 0 do fmt.printfln("seams from the file: %d UV seam edges, %d hard edges", fs.uv_edges, fs.hard_edges)
 	if r.file_seams.flat_shaded do fmt.println("hard edges ignored: the file is flat-shaded (most edges are hard)")
+	if r.forced_cuts > 0 do fmt.printfln("only my seams: %d piece(s) needed a seam to lie flat (closed, rings or handles)", r.forced_cuts)
 	if os.get_env("OZONE_WORST", context.temp_allocator) != "" do debug_worst_faces(m, r)
 	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" { debug_edges(m, r); debug_texture_edges(m, r); debug_feature_lines(m, r) }
 	if os.get_env("OZONE_MIRROR", context.temp_allocator) != "" do debug_mirrored(m, r)
@@ -383,6 +390,7 @@ selftest :: proc() -> int {
 	stack_selftest(check, &failures)
 	mirror_selftest(check, &failures)
 	mirror_transfer_selftest(check, &failures)
+	only_my_seams_selftest(check, &failures)
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
 	file_seams_selftest(check, &failures)
