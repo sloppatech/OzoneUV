@@ -1,0 +1,11 @@
+OzoneUV.exe
+OzoneUV.pdb
+ozone.exe
+ozone.pdb
+release/
+out/
+*.obj.bak
+test_assets/
+*.pdf
+git release/
+*.res

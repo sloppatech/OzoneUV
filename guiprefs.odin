@@ -1,0 +1,53 @@
+package ozone
+
+// The GUI's layout between sessions: window size, the settings panel's width
+// and the split between the model and UV views, in the user's settings folder
+// (%LOCALAPPDATA%\OzoneUV\gui.ini on Windows). Plain "key value" lines.
+
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:strconv"
+import "core:strings"
+
+Gui_Prefs :: struct {
+	window:  [2]f32, // 0: not stored
+	panel_w: f32,
+	split:   f32,
+}
+
+@(private = "file")
+prefs_path :: proc(allocator := context.temp_allocator) -> string {
+	dir, err := os.user_config_dir(allocator)
+	if err != nil || dir == "" do return ""
+	p, _ := filepath.join({dir, "OzoneUV", "gui.ini"}, allocator)
+	return p
+}
+
+gui_prefs_load :: proc() -> (p: Gui_Prefs, ok: bool) {
+	path := prefs_path()
+	if path == "" do return
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil do return
+	text := string(data)
+	for line in strings.split_lines_iterator(&text) {
+		f := strings.fields(line, context.temp_allocator)
+		if len(f) < 2 do continue
+		v := make([]f32, len(f) - 1, context.temp_allocator)
+		for s, i in f[1:] { x, xok := strconv.parse_f32(s); if !xok do return; v[i] = x }
+		switch f[0] {
+		case "window": if len(v) >= 2 do p.window = {v[0], v[1]}
+		case "panel_width": p.panel_w = v[0]
+		case "split": p.split = v[0]
+		}
+	}
+	return p, true
+}
+
+gui_prefs_save :: proc(p: Gui_Prefs) {
+	path := prefs_path()
+	if path == "" do return
+	_ = os.make_directory_all(filepath.dir(path))
+	text := fmt.tprintf("window %.0f %.0f\npanel_width %.1f\nsplit %.4f\n", p.window.x, p.window.y, p.panel_w, p.split)
+	_ = os.write_entire_file(path, transmute([]u8)text)
+}
