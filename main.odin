@@ -51,11 +51,11 @@ OzoneUV IN OUT.obj [options]  unwrap IN (.obj, .gltf, .glb) and write OUT.obj
                    visible chart of the same outline
   --mirror         also split symmetric pieces into mirrored halves that
                    stack (implies --stack; mirrors their texture too)
-  --only-my-seams  no seams but the file's own (with --file-seams and/or
-                   --hard-edges; in the GUI also the painted ones): nothing
-                   for stretch, packing, parts, plates or halves; a piece that
-                   can't lie flat at all (closed, a ring, a handle) gets only
-                   the cut it needs
+  --only-my-seams  no seams but the painted ones (<model>.ozoneuv, from the GUI)
+                   and the file's own (with --file-seams and/or --hard-edges):
+                   nothing for stretch, packing, parts, plates or halves; a
+                   piece that can't lie flat at all (closed, a ring, a handle)
+                   gets only the cut it needs
   --file-seams     keep the file's own UV seams as seams (OzoneUV adds more
                    only where a chart would stretch too much)
   --hard-edges     the file's hard edges (split normals, smoothing groups)
@@ -239,7 +239,12 @@ cli :: proc(args: []string) -> int {
 	}
 
 	t0 := time.tick_now()
-	r, err := unwrap(m, params)
+	// Seams painted in the GUI (<file>.ozoneuv next to the model).
+	painted: ^Seam_Marks
+	saved, found, total, has_marks := seam_marks_load(seam_marks_path(in_path), m)
+	defer seam_marks_destroy(&saved)
+	if has_marks { painted = &saved; fmt.printfln("painted marks: %d of %d found (%s)", found, total, filepath.base(seam_marks_path(in_path))) }
+	r, err := unwrap(m, params, painted)
 	if err != "" { fmt.eprintln(err); return 1 }
 	defer unwrap_result_destroy(&r)
 	r.ms = time.duration_milliseconds(time.tick_since(t0))
@@ -391,6 +396,7 @@ selftest :: proc() -> int {
 	mirror_selftest(check, &failures)
 	mirror_transfer_selftest(check, &failures)
 	only_my_seams_selftest(check, &failures)
+	seam_marks_selftest(check, &failures)
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
 	file_seams_selftest(check, &failures)

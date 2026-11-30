@@ -1318,3 +1318,56 @@ only_my_seams_selftest :: proc(check: proc(failures: ^int, ok: bool, what: strin
 	check(failures, err2 == "" && r2.chart_count == 1 && r2.forced_cuts == 1,
 		"ball, nothing painted: %d chart(s), %d needed a cut to lie flat", r2.chart_count, r2.forced_cuts)
 }
+
+// Seam-brush marks kept with the mesh (seammarks.odin): painted on a cube,
+// saved, and read back onto the cube saved with UVs and loaded again (its
+// vertices split at the seams and in another order): the same edges and faces.
+seam_marks_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("painted marks kept with the mesh")
+	cube := make_test_cube(3)
+	defer mesh_destroy(&cube)
+	marks := Seam_Marks{cut = make([]bool, len(cube.indices)), keep = make([]bool, triangle_count(cube)), version = 1}
+	defer seam_marks_destroy(&marks)
+	Key :: [2][3]f32
+	edge_key :: proc(m: Mesh, c: int) -> Key {
+		a, b := m.positions[m.indices[c]], m.positions[m.indices[c - c % 3 + (c + 1) % 3]]
+		a = {math.round(a.x * 1e4), math.round(a.y * 1e4), math.round(a.z * 1e4)} // OBJ rounds positions
+		b = {math.round(b.x * 1e4), math.round(b.y * 1e4), math.round(b.z * 1e4)}
+		if b.x < a.x || (b.x == a.x && (b.y < a.y || (b.y == a.y && b.z < a.z))) do a, b = b, a
+		return {a, b}
+	}
+	want := make(map[Key]bool, 32, context.temp_allocator)
+	for c in 0 ..< len(cube.indices) {
+		a, b := cube.positions[cube.indices[c]], cube.positions[cube.indices[c - c % 3 + (c + 1) % 3]]
+		if abs(a.y - 1) < 1e-5 && abs(b.y - 1) < 1e-5 && abs(a.x - b.x) < 1e-5 && abs(abs(a.x) - 1) < 1e-5 { marks.cut[c] = true; want[edge_key(cube, c)] = true }
+	}
+	kept := 0
+	for t in 0 ..< triangle_count(cube) do if face_normal(cube, t).z < -0.9 { marks.keep[t] = true; kept += 1 }
+	dir := os.temp_directory(context.temp_allocator) or_else "."
+	obj, _ := filepath.join({dir, "ozone_marks.obj"}, context.temp_allocator)
+	side := seam_marks_path(obj)
+	defer { os.remove(obj); os.remove(side) }
+	p := DEFAULT_UNWRAP
+	p.resolution = 512
+	r, err := unwrap(cube, p)
+	defer unwrap_result_destroy(&r)
+	saved := err == "" && save_obj(obj, cube, r.uvs, r.uv_index) && seam_marks_save(side, cube, marks)
+	back, loaded := mesh_load(obj)
+	defer mesh_destroy(&back)
+	got, found, total, ok := seam_marks_load(side, back)
+	defer seam_marks_destroy(&got)
+	same := saved && loaded && ok && found == total
+	got_edges := make(map[Key]bool, 32, context.temp_allocator)
+	for c in 0 ..< len(back.indices) do if got.cut[c] do got_edges[edge_key(back, c)] = true
+	same = same && len(got_edges) == len(want)
+	for k in want do if !(k in got_edges) do same = false
+	got_kept := 0
+	for t in 0 ..< triangle_count(back) do if got.keep[t] { got_kept += 1; if face_normal(back, t).z >= -0.9 do same = false }
+	check(failures, same && got_kept == kept, "saved and read back onto the mesh saved with UVs: %d of %d marks found, %d of %d seam edges, %d of %d kept faces, all in place %v",
+		found, total, len(got_edges), len(want), got_kept, kept, same)
+	// Nothing painted: the file goes away.
+	empty := Seam_Marks{cut = make([]bool, len(cube.indices)), keep = make([]bool, triangle_count(cube))}
+	defer seam_marks_destroy(&empty)
+	_ = seam_marks_save(side, cube, empty)
+	check(failures, !os.exists(side), "nothing painted: no marks file")
+}

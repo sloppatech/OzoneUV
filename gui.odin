@@ -590,10 +590,18 @@ load_mesh :: proc(app: ^App, path: string) {
 	app.original, app.has_original = result_from_mesh_uvs(m)
 	frame_model(app)
 	if app.view == .Texture && !app.has_user_tex do app.view = .Checker
+	// Seams painted in an earlier session (<file>.ozoneuv, seammarks.odin).
+	painted := ""
+	if saved, found, total, has := seam_marks_load(seam_marks_path(path), m); has {
+		seam_marks_destroy(&app.marks)
+		app.marks = saved
+		rebuild_mark_lines(app)
+		painted = found == total ? fmt.tprintf(", %d painted marks loaded", found) : fmt.tprintf(", %d of %d painted marks loaded (the mesh changed)", found, total)
+	}
 	build_gpu(app)
 	own := app.has_original ? fmt.tprintf("its own UVs: %s", describe_uvs(app.original)) : "no UVs yet"
-	set_status(app, "%s  %d vertices, %d triangles, %s  -  press Unwrap (or Space)",
-		filepath.base(path), len(m.positions), triangle_count(m), own)
+	set_status(app, "%s  %d vertices, %d triangles, %s%s  -  press Unwrap (or Space)",
+		filepath.base(path), len(m.positions), triangle_count(m), own, painted)
 }
 
 describe_uvs :: proc(r: Unwrap_Result) -> string {
@@ -622,6 +630,9 @@ start_job :: proc(app: ^App) {
 	job.mesh = &app.mesh
 	job.cache = &app.cache
 	job.marks = seam_marks_clone(app.marks)
+	// Painted marks are kept with the model (seammarks.odin); only when they
+	// changed, so a model nobody painted gets no extra file.
+	if app.marks.version != app.last_marks do _ = seam_marks_save(seam_marks_path(app.mesh_path), app.mesh, app.marks)
 	app.last_marks = app.marks.version
 	job.params = app.params
 	app.last_params = app.params
@@ -683,6 +694,8 @@ save_output :: proc(app: ^App, path: string) {
 	if !app.has_result do return
 	layout := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), "_layout.png"}, context.temp_allocator)
 	ok := save_mesh(path, app.mesh, app.result.uvs, app.result.uv_index)
+	// The painted marks go with the saved model too (opening it later brings them back).
+	if ok && app.marks.version > 0 do _ = seam_marks_save(seam_marks_path(path), app.mesh, app.marks)
 	if !app.save_png {
 		if ok do set_status(app, "Saved %s", filepath.base(path))
 		else do set_status(app, "FAILED to save %s", path)
@@ -916,6 +929,20 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 
 	autotest := autotest_out != ""
 	autotest_stem := strings.trim_suffix(autotest_out, ".png")
+	// The layout of the last session (not in autotests: their pictures stay the same).
+	if !autotest {
+		if prefs, ok := gui_prefs_load(); ok {
+			if prefs.window.x >= 1100 && prefs.window.y >= 640 {
+				mon := rl.GetCurrentMonitor()
+				w := min(prefs.window.x, f32(rl.GetMonitorWidth(mon)))
+				h := min(prefs.window.y, f32(rl.GetMonitorHeight(mon)))
+				rl.SetWindowSize(i32(w), i32(h))
+			}
+			if prefs.panel_w >= 330 do pane_panel_w = prefs.panel_w
+			if prefs.split > 0 && prefs.split < 1 do pane_split = prefs.split
+		}
+	}
+	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split})
 	frame, phase := 0, 0
 
 	for !rl.WindowShouldClose() {
