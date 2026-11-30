@@ -58,7 +58,6 @@ OPEN (from the research)
 4. In Laterne_UV_Test instead of making rectangles for the frame it would be better to make the frame parts independant
 5. When stacking add option to not export hidden faces (e.g. W wouldn't be exported on the new UDIM)
 6. UDIM slider for layer up down and option UDIM side-by-side
-7. In Ruderboot currently some packed parts fall outside the UV map. This is not allowed.
 
 FROM THE GAME UV RULES (docs/uv-rules.md)
 - Lightmap: a "Lightmap" preset (low resolution, larger padding, no overlaps) written as a second UV set
