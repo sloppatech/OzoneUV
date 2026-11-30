@@ -59,6 +59,39 @@ OPEN (from the research)
 5. When stacking add option to not export hidden faces (e.g. W wouldn't be exported on the new UDIM)
 6. UDIM slider for layer up down and option UDIM side-by-side
 
+USABILITY (not committed to yet)
+- Plugin ABI / API: a stable, documented interface so others can write their own bridges
+  (Blender, 3ds Max, Maya, Houdini, Unity, Unreal). We provide the interface, not the plugins.
+  Plan: a plain C ABI DLL (ozoneuv.dll + ozoneuv.h); the CLI stays as the fallback for scripts.
+  - mesh in the host's own shape: flat arrays of positions, polygon sizes and corner vertex
+    indices (Blender loops, Max MNMesh, Maya / Houdini polygons)
+  - UVs out one per corner, in exactly the input corner order; triangulation, welding and
+    reordering stay internal, so the host writes the array straight into its UV layer
+  - callable from Python ctypes (Blender, Max pymxs, Maya, Houdini), C# P/Invoke (Unity),
+    C++ (Unreal, Max SDK); caller allocates all output buffers, nothing freed across the boundary
+  - settings as the CLI option string (ozone_unwrap(&mesh, "--res 2048 --stack", &out)): no struct
+    versioning, new options never break old hosts, the CLI docs are the API docs
+  - optional inputs: existing UVs, seam edges from the host (Blender Mark Seam, Max edge selection),
+    painted cut / keep edges, hard edges, a material id per face (Parts), several objects in one
+    call (stacking across objects)
+  - outputs: per-edge seam flags, chart id per face, the status-line stats, error code + message
+  - progress callback that can return "cancel" (no frozen host UI on long unwraps)
+  - one dependency-free DLL (no raylib; GPU optional as now), MIT; Linux / macOS builds too
+    (gpu_other.odin, args_other.odin exist)
+  - one small reference: the C header + ~50 lines of Blender Python (ctypes) unwrapping the active
+    object; plus an API version number and compatibility rules
+- Manual chart editing: move / rotate / scale a chart, pin it, re-pack only a selection, straighten
+  or align an edge. Every commercial tool has it; today only the brush and a re-unwrap
+- Texel density across files: a target density (texels per metre) so separately unwrapped props
+  match each other
+- Pack into an existing layout: add pieces without moving the charts already placed
+- Export keeps objects and materials (today one combined mesh; matters before the plugin API too)
+- Linux and macOS builds
+- Per-chart texel weighting: more texels for a face, fewer for shoe soles
+- Theming in a file instead of hard-coded: colours (panels, text, seams, charts, checker, stretch
+  ramp), font and sizes read from a theme file (e.g. theme.ini next to the exe or in
+  %LOCALAPPDATA%\OzoneUV), falling back to the built-in theme; a light and a dark theme shipped
+
 FROM THE GAME UV RULES (docs/uv-rules.md)
 - Lightmap: a "Lightmap" preset (low resolution, larger padding, no overlaps) written as a second UV set
 
