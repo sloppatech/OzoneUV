@@ -126,6 +126,8 @@ corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0, marks: ^Seam
 		t.cost[c] *= 1000
 		t.angle[c] = 0
 	}
+	// A bar's long sides (bars.odin): never sharp, so a bar stays one chart.
+	if marks != nil && len(marks.join) == nc do for c in 0 ..< nc do if marks.join[c] do t.angle[c] = 0
 	if vis != nil && hide > 0 do for c in 0 ..< nc {
 		ve := (vis[m.indices[c]] + vis[m.indices[next_corner(c)]]) / 2
 		t.cost[c] *= math.pow(0.05 + 0.95 * clamp(ve, 0, 1), 2 * hide)
@@ -199,6 +201,7 @@ Cutter :: struct {
 	// "Only my seams": no seams but the painted (and file) ones; a piece that
 	// can't lie flat as it is gets only the cut it needs (make_disk).
 	only_marked: bool,
+	darts:      bool, // a slit towards the worst place instead of a split, where that is enough and cheaper
 }
 
 @(private = "file")
@@ -884,7 +887,7 @@ quality_to_max_energy :: proc(q: f32) -> f64 {
 
 // Segments and flattens the mesh. Returns the charts in model units, ready
 // for pack_uv_charts.
-ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0, lines: []f32 = nil, follow_lines: f32 = 0, field: ^Cross_Field = nil, follow_field: f32 = 0, only_marked := false) -> (charts: Uv_Charts) {
+ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0, lines: []f32 = nil, follow_lines: f32 = 0, field: ^Cross_Field = nil, follow_field: f32 = 0, only_marked := false, darts := false) -> (charts: Uv_Charts) {
 	sync.atomic_store(&unwrap_progress, 0)
 	nf := triangle_count(m)
 	vis: []f32
@@ -899,6 +902,7 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 		max_energy = quality_to_max_energy(quality),
 		t0 = time.tick_now(),
 		only_marked = only_marked,
+		darts = darts,
 	}
 	defer { corner_topo_destroy(&cu.topo); delete(cu.cut); delete(cu.piece_of); delete(cu.in_set); delete(cu.local_of); delete(cu.root_of); delete(cu.round); delete(cu.splits) }
 	for f in 0 ..< nf { cu.piece_of[f] = -1; cu.total_area += cu.topo.area[f] }
@@ -1122,6 +1126,15 @@ process_faces :: proc(cu: ^Cutter, sh: ^Shared_Work, faces: []i32, trace: bool) 
 	capped := round && sync.atomic_load(&cu.splits[root]) >= 1
 	if !cu.only_marked && !(energy <= cu.max_energy || small || capped) && !sync.atomic_load(&unwrap_cancel) {
 		a, b, split_ok = split_piece(cu, faces)
+		// A dart instead, if it is enough and cheaper (try_darts).
+		if split_ok && cu.darts && disk && uvs != nil {
+			if dx, dp, duv, de, dok := try_darts(cu, faces, extra, p, uvs, split_seam_cost(cu, a, b)); dok {
+				delete(uvs)
+				piece_mesh_destroy(&p)
+				extra, p, uvs, energy, split_ok = dx, dp, duv, de, false
+				if trace do fmt.eprintfln("dart: piece of %d faces within the bound (energy %.4f)", len(faces), energy)
+			}
+		}
 		if split_ok do sync.atomic_add(&cu.splits[root], 1)
 	}
 	if trace do fmt.eprintfln("[%5.0f ms] piece %d faces  disk %v  energy %.4f  disk %.0f ms  flatten %.0f ms  split %.0f ms -> %s", time.duration_milliseconds(time.tick_since(cu.t0)), len(faces), disk, energy, ms_disk, ms_flat, time.duration_milliseconds(time.tick_since(t_split)), split_ok ? "split" : "accepted")
@@ -1480,4 +1493,172 @@ merge_group :: proc(cu: ^Cutter, sh: ^Shared_Work, owner: i32, small: []i32, out
 @(private = "file")
 merge_note :: proc(owner: i32, small: int, why: string) {
 	if os.get_env("OZONE_TRACE", context.temp_allocator) != "" do fmt.eprintfln("merge into piece %d (%d small) refused: %s", owner, small, why)
+}
+
+// ---------------------------------------------------------------------------
+// Darts (Fang & Ding 2014; the cone points of Boundary First Flattening): a
+// piece that is too distorted gets a short slit from its border towards where
+// it is most distorted, instead of being split in two. A dart is kept only if
+// it brings the piece within the bound with less seam cost than the split.
+
+DART_TRIES :: 3 // darts per piece, each towards the worst place left
+DART_SPREAD :: 1.5 // a darted chart may be at most this much longer (UV box) than before
+DART_ALLOWANCE :: 0.5 // a dart must bring the piece within this share of the allowed distortion (a split leaves halves well inside it)
+
+// Per triangle of a flattened piece: its symmetric Dirichlet energy (1 = no
+// distortion).
+@(private = "file")
+face_energies :: proc(p: Piece_Mesh, uvs: [][2]f32) -> []f64 {
+	nf := len(p.mesh.indices) / 3
+	out := make([]f64, nf, context.temp_allocator)
+	for i in 0 ..< nf {
+		out[i] = 1
+		ia, ib, ic := p.mesh.indices[3 * i], p.mesh.indices[3 * i + 1], p.mesh.indices[3 * i + 2]
+		p0, p1, p2 := linalg.array_cast(p.mesh.positions[ia], f64), linalg.array_cast(p.mesh.positions[ib], f64), linalg.array_cast(p.mesh.positions[ic], f64)
+		e1, e2 := p1 - p0, p2 - p0
+		l1 := linalg.length(e1)
+		if l1 <= 0 do continue
+		x := e1 / l1
+		q2 := [2]f64{linalg.dot(e2, x), linalg.length(linalg.cross(x, e2))}
+		if q2.y <= 1e-30 do continue
+		u0, u1, u2 := linalg.array_cast(uvs[ia], f64), linalg.array_cast(uvs[ib], f64), linalg.array_cast(uvs[ic], f64)
+		// J maps the triangle's own 2D frame to the UVs: J [q1 q2] = [u1-u0 u2-u0].
+		a, b := u1 - u0, u2 - u0
+		// inverse of [[l1, q2.x], [0, q2.y]]
+		j00 := a.x / l1; j10 := a.y / l1
+		j01 := (b.x - j00 * q2.x) / q2.y; j11 := (b.y - j10 * q2.x) / q2.y
+		det := j00 * j11 - j01 * j10
+		if det <= 1e-30 { out[i] = math.inf_f64(1); continue }
+		fro := j00 * j00 + j01 * j01 + j10 * j10 + j11 * j11
+		out[i] = 0.25 * (fro + fro / (det * det)) // (s1² + s2² + s1^-2 + s2^-2) / 4
+	}
+	return out
+}
+
+// Tries darts on a piece whose flattening is over the bound. `extra` (local
+// corners, from make_disk) is not changed; on success the new cuts, UVs,
+// piece and energy are returned. `split_cost`: what the split would cost.
+@(private = "file")
+try_darts :: proc(cu: ^Cutter, faces: []i32, extra: []bool, p: Piece_Mesh, uvs: [][2]f32, split_cost: f64) -> (out_extra: []bool, out_p: Piece_Mesh, out_uvs: [][2]f32, energy: f64, ok: bool) {
+	cur := make([]bool, len(extra), context.temp_allocator)
+	copy(cur, extra)
+	cp := p
+	cuv := uvs
+	owned := false // cp and cuv are ours (not the caller's)
+	extent0 := uv_extent(uvs) // the dart may not unroll the piece into a long ribbon
+	cost := 0.0
+	for _ in 0 ..< DART_TRIES {
+		edges := piece_edges(cp)
+		n := len(cp.mesh.positions)
+		on_border := make([]bool, n, context.temp_allocator)
+		for e in edges do if e.c1 < 0 { on_border[e.a] = true; on_border[e.b] = true }
+		// The worst vertex: area-weighted excess energy of its triangles.
+		fe := face_energies(cp, cuv)
+		score := make([]f64, n, context.temp_allocator)
+		for i in 0 ..< len(fe) {
+			ar := cu.topo.area[faces[i]]
+			ex := min(fe[i], 100) - 1
+			for k in 0 ..< 3 do score[cp.mesh.indices[3 * i + k]] += ar * ex
+		}
+		// Spread over the neighbourhood (a few rounds of averaging), then
+		// weighted by the distance from the border: the dart's tip goes where
+		// the distortion sits deep inside the piece (the cone point), not at
+		// the stretched rim it relieves.
+		tmp := make([]f64, n, context.temp_allocator)
+		deg := make([]f64, n, context.temp_allocator)
+		for e in edges { deg[e.a] += 1; deg[e.b] += 1 }
+		for _ in 0 ..< 8 {
+			for v in 0 ..< n do tmp[v] = score[v]
+			for e in edges { tmp[e.a] += score[e.b]; tmp[e.b] += score[e.a] }
+			for v in 0 ..< n do score[v] = tmp[v] / (1 + deg[v])
+		}
+		borders := make([dynamic]i32, context.temp_allocator)
+		for v in 0 ..< n do if on_border[v] do append(&borders, i32(v))
+		gd := piece_graph(cu, cp, edges, true)
+		depth, _, _ := dijkstra(gd, n, borders[:])
+		target, best := -1, 0.0
+		for v in 0 ..< n do if !on_border[v] && score[v] * depth[v] > best { target, best = v, score[v] * depth[v] }
+		if target < 0 do break
+		// The cheapest path from there to the border.
+		g := piece_graph(cu, cp, edges)
+		dist, via, hit := dijkstra(g, n, {i32(target)}, on_border)
+		if hit < 0 do break
+		cost += dist[hit]
+		if os.get_env("OZONE_TRACE", context.temp_allocator) != "" && cost >= split_cost do fmt.eprintfln("  dart refused: path cost %.3f >= split %.3f", cost, split_cost)
+		if cost >= split_cost do break
+		cut_path(cp, edges, via, hit, cur)
+		np := build_piece(cu, faces, cur)
+		nuv, e, fok := flatten_piece(np, 30)
+		if owned { delete(cuv); piece_mesh_destroy(&cp) }
+		cp, cuv, owned = np, nuv, true
+		if !fok { delete(cuv); piece_mesh_destroy(&cp); return }
+		if os.get_env("OZONE_TRACE", context.temp_allocator) != "" do fmt.eprintfln("  dart try: path cost %.3f (split %.3f), energy %.4f (bound %.4f)", cost, split_cost, e, cu.max_energy)
+		if e <= 1 + DART_ALLOWANCE * (cu.max_energy - 1) && !outline_crosses(cp, cuv) && uv_extent(cuv) <= DART_SPREAD * extent0 {
+			// Dart accepted: the cuts in `cur`.
+			out_extra = make([]bool, len(cur), context.temp_allocator)
+			copy(out_extra, cur)
+			return out_extra, cp, cuv, e, true
+		}
+	}
+	if owned { delete(cuv); piece_mesh_destroy(&cp) }
+	return
+}
+
+// Whether the piece's outline crosses itself in UV (a flattening that folds
+// over itself globally, though no triangle flips). Segments in a uniform
+// grid; neighbouring segments (sharing a vertex) don't count.
+@(private = "file")
+outline_crosses :: proc(p: Piece_Mesh, uvs: [][2]f32) -> bool {
+	edges := piece_edges(p)
+	segs := make([dynamic][2]i32, context.temp_allocator)
+	lo, hi := [2]f32{max(f32), max(f32)}, [2]f32{-max(f32), -max(f32)}
+	for e in edges do if e.c1 < 0 {
+		append(&segs, [2]i32{e.a, e.b})
+		for v in ([2]i32{e.a, e.b}) { lo = linalg.min(lo, uvs[v]); hi = linalg.max(hi, uvs[v]) }
+	}
+	n := len(segs)
+	if n < 4 do return false
+	cells := max(1, int(math.sqrt(f64(n))))
+	size := max(hi.x - lo.x, hi.y - lo.y) / f32(cells) + 1e-30
+	grid := make(map[[2]i32][dynamic]i32, context.temp_allocator)
+	cross :: proc(a, b, c: [2]f32) -> f32 { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+	for s, i in segs {
+		a, b := uvs[s[0]], uvs[s[1]]
+		k0 := [2]i32{i32((min(a.x, b.x) - lo.x) / size), i32((min(a.y, b.y) - lo.y) / size)}
+		k1 := [2]i32{i32((max(a.x, b.x) - lo.x) / size), i32((max(a.y, b.y) - lo.y) / size)}
+		for x in k0.x ..= k1.x do for y in k0.y ..= k1.y {
+			list := grid[{x, y}] or_else make([dynamic]i32, context.temp_allocator)
+			for j in list {
+				t := segs[j]
+				if t[0] == s[0] || t[0] == s[1] || t[1] == s[0] || t[1] == s[1] do continue
+				c, d := uvs[t[0]], uvs[t[1]]
+				d1, d2 := cross(a, b, c), cross(a, b, d)
+				d3, d4 := cross(c, d, a), cross(c, d, b)
+				if ((d1 > 0) != (d2 > 0)) && ((d3 > 0) != (d4 > 0)) && d1 != 0 && d2 != 0 && d3 != 0 && d4 != 0 do return true
+			}
+			append(&list, i32(i))
+			grid[{x, y}] = list
+		}
+	}
+	return false
+}
+
+// The longer side of the UVs' bounding box.
+@(private = "file")
+uv_extent :: proc(uvs: [][2]f32) -> f32 {
+	lo, hi := [2]f32{max(f32), max(f32)}, [2]f32{-max(f32), -max(f32)}
+	for q in uvs { lo = linalg.min(lo, q); hi = linalg.max(hi, q) }
+	return max(hi.x - lo.x, hi.y - lo.y)
+}
+
+// What a split costs: the seam between a and b, as the cutter weighs edges.
+@(private = "file")
+split_seam_cost :: proc(cu: ^Cutter, a, b: []i32) -> (cost: f64) {
+	mark_set(cu, b)
+	for f in a do for k in 0 ..< 3 {
+		c := 3 * int(f) + k
+		o := cu.topo.opp[c]
+		if o >= 0 && !cu.cut[c] && cu.in_set[int(o) / 3] == cu.stamp do cost += f64(cu.topo.length[c]) * (0.05 + f64(cu.topo.cost[c]))
+	}
+	return
 }

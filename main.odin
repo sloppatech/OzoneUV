@@ -67,10 +67,14 @@ Seams
                        (<model>.ozoneuv from the GUI); a piece that can't lie
                        flat at all gets only the one cut it needs
   --no-keep-polygons   seams may cut through quads and polygons
-  --no-plates          no separate front, back and edge charts for thin plates
   --straighten [L]     lay strips (walls, bevels, rims) straight and pack them
                        horizontal if that adds at most L stretch (default 5%;
                        5 or 0.05); --no-straighten: off
+  --no-plates          no separate front, back and edge charts for thin plates,
+                       and frames not cut at their mitred joints
+  --darts              a slit towards the stretched place instead of a split,
+                       where that is enough and shorter
+  --sym-seams          mirror-symmetric pieces get mirrored seams (cuts twice)
 
 Follow
   --feature-lines F    0..1: seams onto valleys and ridges (default 0.5)
@@ -212,6 +216,7 @@ cli :: proc(args: []string) -> int {
 	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" { debug_edges(m, r); debug_texture_edges(m, r); debug_feature_lines(m, r) }
 	if os.get_env("OZONE_MIRROR", context.temp_allocator) != "" do debug_mirrored(m, r)
 	if os.get_env("OZONE_SCALES", context.temp_allocator) != "" do debug_chart_scales(m, r)
+	if os.get_env("OZONE_CORNERS", context.temp_allocator) != "" do debug_corners(m, r)
 	{
 		// How visible the seams are: their length-weighted visibility (1 = all
 		// in plain view; lower = better hidden).
@@ -334,6 +339,8 @@ parse_unwrap_options :: proc(args: []string) -> (params: Unwrap_Params, layout: 
 			}
 		case "--mirror":    params.stack, params.mirror = true, true
 		case "--no-plates": params.plates = false
+		case "--sym-seams": params.sym_seams = true
+		case "--darts": params.darts = true
 		case "--straighten":
 			// Optional limit: a number (5 or 0.05 = 5%); 0 = off.
 			params.straighten = STRAIGHTEN_LIMIT
@@ -522,6 +529,9 @@ selftest :: proc() -> int {
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
 	straighten_selftest(check, &failures)
+	bars_selftest(check, &failures)
+	symmetric_seams_selftest(check, &failures)
+	darts_selftest(check, &failures)
 	file_seams_selftest(check, &failures)
 	quads_selftest(check, &failures)
 	cross_field_selftest(check, &failures)

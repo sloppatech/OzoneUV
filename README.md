@@ -51,7 +51,9 @@ Grouped as in the panel. Details are in `docs/`.
 | Extra seams: None, only mine | Use only your painted seams and the file's seams; nothing is added except the one cut a closed piece needs to lie flat | Off |
 | Hide seams | Pull seams into occluded and downward-facing places | 0.6 |
 | Up | Which axis points up in the file | Y |
-| Thin plates | Front, back and edge charts for thin pieces (a tab, a blade, a coin) | On |
+| Thin plates | Front, back and edge charts for thin pieces (a tab, a blade, a coin); frames of mitred bars cut at their joints | On |
+| Pattern: Darts | A slit towards the stretched place instead of cutting a chart in two | Off |
+| Pattern: Mirrored seams | Symmetric pieces get the same seams on both halves (cuts twice) | Off |
 | From the file | Keep the file's UV seams; make its hard edges seams (for normal-map baking) | Off |
 | Keep quads | No seams through quads and polygons; saved with the polygons | On |
 
