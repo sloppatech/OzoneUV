@@ -411,8 +411,9 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 		r.forced_cuts = cache.forced
 		r.file_seams = cache.file_seams
 		prof_find, prof_shape, prof_find_calls = 0, 0, 0
+		if os.get_env("OZONE_TRACE", context.temp_allocator) != "" { prof_seen = make(map[[3]u64]int); prof_on = true }
 		err = pack_uv_charts(m, cache.ozone, params, &r, &cache.layout, stable)
-		if os.get_env("OZONE_TRACE", context.temp_allocator) != "" do fmt.eprintfln("packing work (all threads): placement search %.0f ms in %d searches, rasterising %.0f ms", f64(prof_find) / 1e6, prof_find_calls, f64(prof_shape) / 1e6)
+		if os.get_env("OZONE_TRACE", context.temp_allocator) != "" { used, what := gpu_status(); fmt.eprintfln("packing work (all threads): placement search %.0f ms in %d searches, rasterising %.0f ms; GPU %s: %s, %d rasterisations there (%.0f ms inside, %.0f ms waiting)", f64(prof_find) / 1e6, prof_find_calls, f64(prof_shape) / 1e6, used ? "used" : "not used", what, gpu_raster_calls(), f64(gpu_work_ns) / 1e6, f64(gpu_wait_ns) / 1e6); total := 0; for _, n in prof_seen do total += n; fmt.eprintfln("shapes: %d asked for, %d different (chart, angle, scale); cache %d hits, %d made (%d with the cache full)", total, len(prof_seen), prof_hits, prof_misses, prof_full); prof_hits, prof_misses, prof_full = 0, 0, 0; delete(prof_seen); prof_seen = nil; prof_on = false }
 		phase_mark("packing")
 		return
 	}

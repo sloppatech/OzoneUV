@@ -1471,3 +1471,28 @@ weld_cracks_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string,
 	merged2 := weld_cracks(&two)
 	check(failures, merged2 == 0 && len(two.positions) == n_before, "two touching shells, borders running the same way: %d vertices merged (0)", merged2)
 }
+
+// The GPU (gpu.odin) changes nothing but the time: a model with charts big
+// enough to be rasterised there, unwrapped with and without it, gives the
+// very same UVs, bit for bit. Without a usable GPU both runs are on the CPU.
+gpu_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("GPU")
+	used, what := gpu_status()
+	fmt.printfln("  GPU %s: %s", used ? "used" : "not used", what)
+	m := make_test_sphere(40) // 19,200 triangles; few charts, each above GPU_RASTER_MIN
+	defer mesh_destroy(&m)
+	p := DEFAULT_UNWRAP
+	p.resolution = 2048
+	calls := gpu_raster_calls()
+	r1, err1 := unwrap(m, p)
+	defer unwrap_result_destroy(&r1)
+	on_gpu := gpu_raster_calls() - calls
+	gpu_off_for_test = true
+	r2, err2 := unwrap(m, p)
+	gpu_off_for_test = false
+	defer unwrap_result_destroy(&r2)
+	same := err1 == "" && err2 == "" && len(r1.uvs) == len(r2.uvs) && len(r1.uv_index) == len(r2.uv_index)
+	if same do for i in 0 ..< len(r1.uvs) do if transmute([2]u32)r1.uvs[i] != transmute([2]u32)r2.uvs[i] { same = false; break }
+	if same do for i in 0 ..< len(r1.uv_index) do if r1.uv_index[i] != r2.uv_index[i] { same = false; break }
+	check(failures, same && (!used || on_gpu > 0), "unwrapped with and without the GPU: %d rasterisations on the GPU, UVs identical %v (%d charts, packed %.0f%%)", on_gpu, same, r1.chart_count, r1.utilization * 100)
+}

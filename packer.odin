@@ -25,6 +25,7 @@ package ozone
 //   the new ones are fitted in, so a texture already painted still fits.
 
 import "base:intrinsics"
+import "base:runtime"
 import "core:math"
 import "core:math/linalg"
 import "core:mem"
@@ -410,7 +411,7 @@ Attempt :: struct {
 
 // One pack at a fixed scale. Fails (ok = false) as soon as a chart doesn't fit.
 @(private = "file")
-pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int, scale: f64, res, pad: i32, keep: ^Pack_Layout, out: ^Attempt, seed: u64 = 0) -> bool {
+pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int, scale: f64, res, pad: i32, keep: ^Pack_Layout, out: ^Attempt, seed: u64 = 0, cache: ^Shape_Cache = nil) -> bool {
 	border := (pad + 1) / 2
 	g := grid_make(res + 2 * pad)
 	defer grid_destroy(&g)
@@ -459,7 +460,8 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 		have_second := false
 		for k in 0 ..< n_angles {
 			t_s := time.tick_now()
-			s := make_shape(c, info, info.angles[k], scale, pad)
+			if prof_on { sync.mutex_lock(&prof_mutex); prof_seen[{info.key, transmute(u64)info.angles[k], transmute(u64)scale}] += 1; sync.mutex_unlock(&prof_mutex) }
+			s := cached_shape(cache, c, info, ci, info.angles[k], scale, pad)
 			sync.atomic_add(&prof_shape, i64(time.tick_since(t_s)))
 			// Tiny charts: a quarter turn is enough (the half turns only
 			// help irregular shapes nest).
@@ -563,8 +565,11 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 		n_strategies := 6 + (n <= 300 ? 42 : 0)
 		strategies := make([]Strategy, n_strategies)
 		defer delete(strategies)
+		own: Shape_Cache
+		defer shape_cache_destroy(&own)
+		cache := shared_shapes != nil ? shared_shapes : &own
 		for &st, i in strategies {
-			st = {c = c, infos = infos, order = orders[i % 3], criterion = (i / 3) % 2, res = res, pad = pad, total_area = total_area, trace = trace, index = i}
+			st = {c = c, infos = infos, order = orders[i % 3], criterion = (i / 3) % 2, res = res, pad = pad, total_area = total_area, trace = trace, index = i, cache = cache}
 			if i >= 6 {
 				st.seed = u64(i) * 0x9e3779b97f4a7c15
 				shuffled := make([]int, n, context.temp_allocator)
@@ -699,6 +704,7 @@ Strategy :: struct {
 	coarse:     f64, // the largest scale found on the coarse grid, in full-size units (0: none)
 	scale:      f64, // result: the largest scale that fit at full size (-1: none)
 	result:     Attempt,
+	cache:      ^Shape_Cache, // shapes shared by the strategies of one packing
 }
 
 // Finds the largest scale at which everything fits: bracket, then bisect.
@@ -715,7 +721,7 @@ run_strategy :: proc(st: ^Strategy) {
 
 	full_try :: proc(st: ^Strategy, s: f64, scratch: ^Attempt) -> bool {
 		t0 := time.tick_now()
-		ok := pack_at(st.c, st.infos, st.order, st.criterion, s, st.res, st.pad, nil, scratch, st.seed)
+		ok := pack_at(st.c, st.infos, st.order, st.criterion, s, st.res, st.pad, nil, scratch, st.seed, st.cache)
 		if st.trace do fmt.printfln("  strategy %d: scale %.5g at %d: %v (%.0f ms)", st.index, s, st.res, ok, time.duration_milliseconds(time.tick_since(t0)))
 		if ok && s > st.scale {
 			copy(st.result.placed, scratch.placed); copy(st.result.shapes_lo, scratch.shapes_lo)
@@ -726,7 +732,7 @@ run_strategy :: proc(st: ^Strategy) {
 	try :: proc(st: ^Strategy, s: f64, cres, cpad: i32, full: bool, scratch: ^Attempt) -> bool {
 		if full do return full_try(st, s, scratch)
 		t0 := time.tick_now()
-		ok := pack_at(st.c, st.infos, st.order, st.criterion, s, cres, cpad, nil, scratch, st.seed)
+		ok := pack_at(st.c, st.infos, st.order, st.criterion, s, cres, cpad, nil, scratch, st.seed, st.cache)
 		if st.trace do fmt.printfln("  strategy %d: scale %.5g at %d: %v (%.0f ms)", st.index, s, cres, ok, time.duration_milliseconds(time.tick_since(t0)))
 		return ok
 	}
@@ -769,7 +775,7 @@ confirm_strategy :: proc(st: ^Strategy) {
 	defer { delete(scratch.placed); delete(scratch.shapes_lo) }
 	full_try :: proc(st: ^Strategy, s: f64, scratch: ^Attempt) -> bool {
 		t0 := time.tick_now()
-		ok := pack_at(st.c, st.infos, st.order, st.criterion, s, st.res, st.pad, nil, scratch, st.seed)
+		ok := pack_at(st.c, st.infos, st.order, st.criterion, s, st.res, st.pad, nil, scratch, st.seed, st.cache)
 		if st.trace do fmt.printfln("  strategy %d: scale %.5g at %d: %v (%.0f ms)", st.index, s, st.res, ok, time.duration_milliseconds(time.tick_since(t0)))
 		if ok && s > st.scale {
 			copy(st.result.placed, scratch.placed); copy(st.result.shapes_lo, scratch.shapes_lo)
@@ -931,8 +937,11 @@ pack_estimate_layout :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, want_
 	n := c.chart_count
 	if n == 0 || p.total_area <= 0 do return
 	strategies: [6]Strategy
+	own: Shape_Cache
+	defer shape_cache_destroy(&own)
+	cache := shared_shapes != nil ? shared_shapes : &own
 	for &st, i in strategies {
-		st = {c = c, infos = p.infos, order = p.orders[i % 3], criterion = i / 3, res = p.res, pad = p.pad, total_area = p.total_area, index = i}
+		st = {c = c, infos = p.infos, order = p.orders[i % 3], criterion = i / 3, res = p.res, pad = p.pad, total_area = p.total_area, index = i, cache = cache}
 		st.result = {placed = make([]Placed_Chart, n), shapes_lo = make([][2]f64, n)}
 	}
 	threads: [6]^thread.Thread
@@ -953,7 +962,7 @@ pack_estimate_layout :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, want_
 	out.gscale = out.scale / f64(f)
 	att := Attempt{placed = make([]Placed_Chart, n), shapes_lo = make([][2]f64, n)}
 	st := strategies[win]
-	if !pack_at(c, p.infos, st.order, st.criterion, out.gscale, out.res, cpad, nil, &att) {
+	if !pack_at(c, p.infos, st.order, st.criterion, out.gscale, out.res, cpad, nil, &att, 0, cache) {
 		delete(att.placed); delete(att.shapes_lo)
 		out.scale = 0
 		return
@@ -980,3 +989,65 @@ is_stacked :: #force_inline proc(c: Uv_Charts, ch: int) -> bool {
 
 // OZONE_TRACE: time spent in the placement search and in rasterising shapes (ns, all threads).
 prof_find, prof_shape, prof_find_calls: i64
+prof_seen: map[[3]u64]int
+prof_on: bool
+prof_hits, prof_misses, prof_full: int
+prof_mutex: sync.Mutex
+
+// Shapes (a chart rasterised at an angle and scale) shared by the strategies
+// of one packing: they all start at the same scale and step the same way, so
+// most shapes are asked for many times (the rowing boat: 925,408 asked for,
+// 46,072 different). A shape is the same whoever makes it, so which thread
+// stores it first doesn't matter. Up to SHAPE_CACHE_BYTES; past that, shapes
+// are made anew each time.
+SHAPE_CACHE_BYTES :: 512 << 20
+
+// One cache for all packings of an unwrap (Box Cutter's trials and the final
+// packs), set by pack_uv_charts; charts are known by their content, so a
+// chart a cut didn't touch is found again.
+shared_shapes: ^Shape_Cache
+
+Shape_Key :: struct { chart: u64, faces: i32, pad: i32, angle, scale: u64 } // chart: its content (Chart_Info.key)
+
+Shape_Cache :: struct {
+	mutex:  sync.Mutex,
+	shapes: map[Shape_Key]Shape,
+	bytes:  int,
+}
+
+shape_cache_destroy :: proc(sc: ^Shape_Cache) {
+	for _, s in sc.shapes { delete(s.runs, runtime.heap_allocator()); delete(s.raw, runtime.heap_allocator()) }
+	delete(sc.shapes)
+	sc^ = {}
+}
+
+@(private = "file")
+cached_shape :: proc(sc: ^Shape_Cache, c: Uv_Charts, info: Chart_Info, ci: int, angle, scale: f64, pad: i32) -> Shape {
+	if sc == nil do return make_shape(c, info, angle, scale, pad)
+	key := Shape_Key{info.key, i32(len(info.faces)), pad, transmute(u64)angle, transmute(u64)scale}
+	sync.mutex_lock(&sc.mutex)
+	s, found := sc.shapes[key]
+	full := sc.bytes >= SHAPE_CACHE_BYTES
+	sync.mutex_unlock(&sc.mutex)
+	if found { sync.atomic_add(&prof_hits, 1); return s }
+	sync.atomic_add(&prof_misses, 1)
+	if full do sync.atomic_add(&prof_full, 1)
+	s = make_shape(c, info, angle, scale, pad)
+	if full do return s
+	// Keep a copy outside the per-chart arena.
+	kept := s
+	kept.runs = make([]Run, len(s.runs), runtime.heap_allocator())
+	copy(kept.runs, s.runs)
+	kept.raw = make([]Run, len(s.raw), runtime.heap_allocator())
+	copy(kept.raw, s.raw)
+	sync.mutex_lock(&sc.mutex)
+	defer sync.mutex_unlock(&sc.mutex)
+	if old, again := sc.shapes[key]; again {
+		delete(kept.runs, runtime.heap_allocator()); delete(kept.raw, runtime.heap_allocator())
+		return old
+	}
+	if sc.shapes == nil do sc.shapes = make(map[Shape_Key]Shape, 256, runtime.heap_allocator())
+	sc.shapes[key] = kept
+	sc.bytes += size_of(Run) * (len(kept.runs) + len(kept.raw)) + 64
+	return kept
+}

@@ -43,7 +43,25 @@ raster_tri :: proc(p: [3][2]i32, w, h: i32, bits: []u64, words: i32) {
 	}
 }
 
-// All triangles (corner indices into `verts`, fixed point) into `bits`.
+// All triangles (corner indices into `verts`, fixed point) into `bits`. Big
+// charts go to the GPU when there is one (gpu.odin): the triangles up to
+// RASTER_GPU_SPAN texels across there, larger ones here; the bits are the
+// same either way.
 raster_tris :: proc(verts: [][2]i32, tris: [][3]i32, w, h: i32, bits: []u64, words: i32) {
+	if len(tris) >= GPU_RASTER_MIN {
+		small := make([dynamic][3]i32, 0, len(tris), context.temp_allocator)
+		big := make([dynamic][3]i32, context.temp_allocator)
+		for t in tris {
+			p0, p1, p2 := verts[t[0]], verts[t[1]], verts[t[2]]
+			sx := (max(p0.x, p1.x, p2.x) >> RASTER_BITS) - (min(p0.x, p1.x, p2.x) >> RASTER_BITS)
+			sy := (max(p0.y, p1.y, p2.y) >> RASTER_BITS) - (min(p0.y, p1.y, p2.y) >> RASTER_BITS)
+			if sx <= RASTER_GPU_SPAN && sy <= RASTER_GPU_SPAN do append(&small, t)
+			else do append(&big, t)
+		}
+		if len(small) >= GPU_RASTER_MIN && gpu_raster(verts, small[:], w, h, bits, words) {
+			for t in big do raster_tri({verts[t[0]], verts[t[1]], verts[t[2]]}, w, h, bits, words)
+			return
+		}
+	}
 	for t in tris do raster_tri({verts[t[0]], verts[t[1]], verts[t[2]]}, w, h, bits, words)
 }

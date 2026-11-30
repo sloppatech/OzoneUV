@@ -46,8 +46,13 @@ uv_charts_clone :: proc(c: Uv_Charts) -> (o: Uv_Charts) {
 // Packs the charts and fills the UV parts of `r` (then measures it).
 // `layout` (may be nil) keeps the layout for stable repacks (OzoneUV packer).
 pack_uv_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result, layout: ^Pack_Layout = nil, stable := false) -> string {
-	if params.packer == .Ozone do return pack_ozone(m, c, params, r, layout, stable)
-	return pack_xatlas(m, c, params, r)
+	if params.packer == .Ozone {
+		cache: Shape_Cache
+		defer shape_cache_destroy(&cache)
+		shared_shapes = &cache
+		defer shared_shapes = nil
+		return pack_ozone(m, c, params, r, layout, stable)
+	}	return pack_xatlas(m, c, params, r)
 }
 
 @(private = "file")

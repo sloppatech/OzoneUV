@@ -399,6 +399,7 @@ selftest :: proc() -> int {
 	only_my_seams_selftest(check, &failures)
 	seam_marks_selftest(check, &failures)
 	weld_cracks_selftest(check, &failures)
+	gpu_selftest(check, &failures)
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
 	file_seams_selftest(check, &failures)
