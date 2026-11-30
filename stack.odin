@@ -365,6 +365,7 @@ apply_stacking :: proc(m: Mesh, c: ^Uv_Charts, unit: []i32, count: int, matches:
 	copy(out.stack_of, stack[:])
 	out.edge_cost = c.edge_cost; c.edge_cost = nil
 	out.no_cut = c.no_cut; c.no_cut = nil
+	out.straight = c.straight; c.straight = nil
 	// Stacked units are never cut further to pack (their charts must stay equal).
 	if out.no_cut == nil do out.no_cut = make([]bool, nf)
 	is_master := make([]bool, count, context.temp_allocator)

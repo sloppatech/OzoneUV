@@ -38,6 +38,7 @@ Grouped as in the panel. Details are in `docs/`.
 | Seams/stretch | Fewer seams (left) or less stretch (right) | 0.4 |
 | Rotate, Upright | Let the packer turn charts; Upright keeps the model's up pointing up (bricks, wood grain, text) | Rotate on |
 | Pack cuts | Cut charts that waste space (Box Cutter); seams grow by at most 30% (Few) or 50% (More) | Few |
+| Strips: Straighten | Lay long thin charts (walls, bevels, rims, pipes) out as straight rectangles, packed horizontal, where that adds at most the set stretch (5%) | Off |
 
 **Seams**
 
@@ -112,6 +113,7 @@ Same settings as the GUI. Common options:
 --parts main|all     charts per texturable part
 --stack              stack identical pieces
 --mirror             also stack mirrored halves
+--straighten [L]     straight, horizontal strips (at most L stretch, default 5)
 --layout PNG         also write the UV layout as an image
 ```
 

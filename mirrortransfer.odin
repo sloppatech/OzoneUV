@@ -447,6 +447,7 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 	out.stack_overlap = c.stack_overlap
 	out.edge_cost = c.edge_cost; c.edge_cost = nil
 	out.no_cut = c.no_cut; c.no_cut = nil
+	out.straight = c.straight; c.straight = nil
 	// Both halves stay as they are (Box Cutter mustn't cut one of them alone).
 	if out.no_cut == nil do out.no_cut = make([]bool, nf)
 	for &gr in groups do if !gr.stacked && len(gr.a) > 0 && len(gr.b) > 0 {

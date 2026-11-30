@@ -52,6 +52,9 @@ Seams
                        flat at all gets only the one cut it needs
   --no-keep-polygons   seams may cut through quads and polygons
   --no-plates          no separate front, back and edge charts for thin plates
+  --straighten [L]     lay strips (walls, bevels, rims) straight and pack them
+                       horizontal if that adds at most L stretch (default 5%;
+                       5 or 0.05); --no-straighten: off
 
 Follow
   --feature-lines F    0..1: seams onto valleys and ridges (default 0.5)
@@ -167,6 +170,16 @@ cli :: proc(args: []string) -> int {
 			}
 		case "--mirror":    params.stack, params.mirror = true, true
 		case "--no-plates": params.plates = false
+		case "--straighten":
+			// Optional limit: a number (5 or 0.05 = 5%); 0 = off.
+			params.straighten = STRAIGHTEN_LIMIT
+			if i + 1 < len(args) {
+				if v, vok := strconv.parse_f32(args[i + 1]); vok {
+					i += 1
+					params.straighten = clamp(v >= 1 ? v / 100 : v, 0, 0.5)
+				}
+			}
+		case "--no-straighten": params.straighten = 0
 		case "--file-seams": params.file_uv_seams = true
 		case "--only-my-seams": params.only_my_seams = true
 		case "--hard-edges": params.hard_edges = true
@@ -240,6 +253,7 @@ cli :: proc(args: []string) -> int {
 	fmt.println(describe_result(r))
 	if fs := r.file_seams; fs.uv_edges + fs.hard_edges > 0 do fmt.printfln("seams from the file: %d UV seam edges, %d hard edges", fs.uv_edges, fs.hard_edges)
 	if r.file_seams.flat_shaded do fmt.println("hard edges ignored: the file is flat-shaded (most edges are hard)")
+	if r.straightened > 0 do fmt.printfln("straightened: %d strip(s)", r.straightened)
 	if r.forced_cuts > 0 do fmt.printfln("only my seams: %d piece(s) needed a seam to lie flat (closed, rings or handles)", r.forced_cuts)
 	if os.get_env("OZONE_WORST", context.temp_allocator) != "" do debug_worst_faces(m, r)
 	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" { debug_edges(m, r); debug_texture_edges(m, r); debug_feature_lines(m, r) }
@@ -390,6 +404,7 @@ selftest :: proc() -> int {
 	gpu_selftest(check, &failures)
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
+	straighten_selftest(check, &failures)
 	file_seams_selftest(check, &failures)
 	quads_selftest(check, &failures)
 	cross_field_selftest(check, &failures)

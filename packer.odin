@@ -874,6 +874,11 @@ prepare_charts :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params) -> Prepared
 		total_area += info.area
 		base, box, side := min_box_angle(c, info.verts)
 		info.order, info.side = box, side
+		// Straightened strips (straighten.odin) lie along U: kept horizontal.
+		if c.straight != nil && len(info.faces) > 0 && c.straight[info.faces[0]] {
+			info.angles[0], info.n_angles = 0, 1
+			continue
+		}
 		if !params.rotate {
 			info.angles[0], info.n_angles = 0, 1
 			continue

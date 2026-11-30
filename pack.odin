@@ -22,11 +22,12 @@ Uv_Charts :: struct {
 	stack_of:    []i32,  // per chart: the chart it is a stacked copy of (-1: none); nil = no stacking (stack.odin)
 	stack_overlap: bool, // stacked copies exactly on their original (else moved by U + 1 for baking)
 	forced_cuts: int,    // "Only my seams": pieces that needed a cut to lie flat at all (closed, or rings)
+	straight:    []bool, // per triangle: its chart was straightened into a strip; packed horizontal (straighten.odin); may be nil
 }
 
 uv_charts_destroy :: proc(c: ^Uv_Charts) {
 	delete(c.uvs); delete(c.src); delete(c.uv_index); delete(c.face_chart)
-	delete(c.edge_cost); delete(c.no_cut); delete(c.stack_of)
+	delete(c.edge_cost); delete(c.no_cut); delete(c.stack_of); delete(c.straight)
 	c^ = {}
 }
 
@@ -40,6 +41,7 @@ uv_charts_clone :: proc(c: Uv_Charts) -> (o: Uv_Charts) {
 	if c.edge_cost != nil { o.edge_cost = make([]f32, len(c.edge_cost)); copy(o.edge_cost, c.edge_cost) }
 	if c.no_cut != nil { o.no_cut = make([]bool, len(c.no_cut)); copy(o.no_cut, c.no_cut) }
 	if c.stack_of != nil { o.stack_of = make([]i32, len(c.stack_of)); copy(o.stack_of, c.stack_of) }
+	if c.straight != nil { o.straight = make([]bool, len(c.straight)); copy(o.straight, c.straight) }
 	return
 }
 
