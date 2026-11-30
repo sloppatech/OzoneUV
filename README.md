@@ -133,6 +133,16 @@ packer's grid, in exact integer arithmetic, so the result is the same with or
 without it. `OZONE_GPU=0` switches it off. Everything else runs on the CPU.
 See `docs/decisions.md`.
 
+## Library (DLL)
+
+`ozoneuv.dll` is the unwrapper behind a plain C interface for host plugins
+(Blender, 3ds Max, Maya, Houdini, Unity, Unreal): the host passes its mesh
+(positions, polygon sizes, corner vertex indices, optional seam flags) and
+gets one UV per corner back in its own corner order. The settings are the
+command line's options as a string. Header: `include/ozoneuv.h`; examples:
+`examples/minimal.c`, `examples/blender_ozoneuv.py`; details: `docs/dll.md`.
+`build_dll.bat` builds it into `release\`.
+
 ## Building
 
 Needs a recent Odin compiler. The C libraries (`lib\xatlas.lib`,
