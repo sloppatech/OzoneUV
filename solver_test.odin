@@ -586,7 +586,12 @@ converter_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, a
 	glb, _ := filepath.join({dir, "ozone_conv_source.testmesh"}, context.temp_allocator)
 	_ = save_gltf(glb, s, {{0, 0}}, ids, binary = true)
 	ini, _ := filepath.join({dir, "ozone_test_converters.ini"}, context.temp_allocator)
-	_ = os.write_entire_file(ini, transmute([]u8)string("# test\n.testmesh = cmd /c copy /y \"{in}\" \"{out}\"\n"))
+	when ODIN_OS == .Windows {
+		COPY_CONVERTER :: "# test\n.testmesh = cmd /c copy /y \"{in}\" \"{out}\"\n"
+	} else {
+		COPY_CONVERTER :: "# test\n.testmesh = cp \"{in}\" \"{out}\"\n"
+	}
+	_ = os.write_entire_file(ini, transmute([]u8)string(COPY_CONVERTER))
 	os.set_env("OZONE_CONVERTERS", ini)
 	defer os.unset_env("OZONE_CONVERTERS")
 	m, ok := mesh_load(glb)

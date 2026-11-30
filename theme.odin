@@ -39,7 +39,19 @@ theme_apply :: proc() {
 	for r in rune(32) ..= 126 do append(&codepoints, r)
 	append(&codepoints, '°', '×', '…', '→', '–')
 	when ODIN_OS == .Windows {
-		for name in ([]string{"C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consolab.ttf", "C:/Windows/Fonts/consola.ttf"}) {
+		font_files := []string{"C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consolab.ttf", "C:/Windows/Fonts/consola.ttf"}
+	} else when ODIN_OS == .Darwin {
+		font_files := []string{"/System/Library/Fonts/Supplemental/Andale Mono.ttf", "/System/Library/Fonts/Supplemental/Courier New Bold.ttf"}
+	} else {
+		font_files := []string{
+			"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+			"/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+			"/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+			"/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+		}
+	}
+	{
+		for name in font_files {
 			if !rl.FileExists(strings.clone_to_cstring(name, context.temp_allocator)) do continue
 			f := rl.LoadFontEx(strings.clone_to_cstring(name, context.temp_allocator), FONT_SIZE * 2, raw_data(codepoints), i32(len(codepoints)))
 			if f.glyphCount > 0 {

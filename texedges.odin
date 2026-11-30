@@ -29,7 +29,11 @@ import "core:slice"
 import "core:strings"
 import "core:c"
 
-foreign import image_lib "lib/ozone_image.lib"
+when ODIN_OS == .Windows {
+	foreign import image_lib "lib/ozone_image.lib"
+} else {
+	foreign import image_lib "lib/ozone_image.a" // built by build_deps.sh
+}
 
 @(default_calling_convention = "c")
 foreign image_lib {

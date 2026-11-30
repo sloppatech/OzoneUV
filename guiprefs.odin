@@ -2,7 +2,8 @@ package ozone
 
 // The GUI's layout between sessions: window size, the settings panel's width
 // and the split between the model and UV views, in the user's settings folder
-// (%LOCALAPPDATA%\OzoneUV\gui.ini on Windows). Plain "key value" lines.
+// (%LOCALAPPDATA%\OzoneUV\gui.ini on Windows, $XDG_CONFIG_HOME or ~/.config on
+// Linux, ~/Library/Application Support on macOS). Plain "key value" lines.
 
 import "core:fmt"
 import "core:os"

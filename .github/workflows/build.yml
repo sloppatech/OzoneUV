@@ -1,0 +1,78 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # Same Odin as the Windows development machine (dev-2026-10 = commit 84bc3fc).
+  ODIN_RELEASE: dev-2026-10
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            odin_asset: odin-windows-amd64
+            exe: out/OzoneUV.exe
+          - os: ubuntu-latest
+            odin_asset: odin-linux-amd64
+            exe: out/OzoneUV
+          - os: macos-latest
+            odin_asset: odin-macos-arm64
+            exe: out/OzoneUV
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang libx11-dev libgl-dev
+
+      - name: Install Odin
+        run: |
+          mkdir -p "$RUNNER_TEMP/odin"
+          cd "$RUNNER_TEMP/odin"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            name="${{ matrix.odin_asset }}-$ODIN_RELEASE.zip"
+            curl -sSfL -o odin.zip "https://github.com/odin-lang/Odin/releases/download/$ODIN_RELEASE/$name"
+            unzip -q odin.zip
+            bin=$(dirname "$(find . -name odin.exe | head -n 1)")
+          else
+            name="${{ matrix.odin_asset }}-$ODIN_RELEASE.tar.gz"
+            curl -sSfL -o odin.tar.gz "https://github.com/odin-lang/Odin/releases/download/$ODIN_RELEASE/$name"
+            tar xzf odin.tar.gz
+            bin=$(dirname "$(find . -name odin -type f | head -n 1)")
+          fi
+          (cd "$bin" && pwd) >> "$GITHUB_PATH"
+
+      - name: Odin version
+        run: odin version
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p out
+          odin build . -out:out/OzoneUV.exe -o:speed -resource:assets/OzoneUV.rc
+
+      - name: Build (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh ./build.sh
+
+      - name: Self-test
+        run: ./${{ matrix.exe }} --selftest
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OzoneUV-${{ runner.os }}
+          path: |
+            ${{ matrix.exe }}
+            LICENSE
+            THIRD_PARTY_NOTICES.md
+            converters.ini
