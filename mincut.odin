@@ -18,13 +18,21 @@ CUT_INF :: 1e300
 min_cut :: proc(n: int, source, sink: i32, links: []Cut_Link) -> []bool {
 	Arc :: struct { to: i32, cap: f64 }
 	arcs := make([]Arc, 2 * len(links), context.temp_allocator)
-	first := make([][dynamic]i32, n, context.temp_allocator) // arc indices per node
+	// Arc indices per node (CSR), in link order.
+	start := make([]i32, n + 1, context.temp_allocator)
+	for l in links { start[l.a + 1] += 1; start[l.b + 1] += 1 }
+	for v in 0 ..< n do start[v + 1] += start[v]
+	adj := make([]i32, 2 * len(links), context.temp_allocator)
+	fill := make([]i32, n, context.temp_allocator)
+	copy(fill, start[:n])
 	for l, i in links {
 		arcs[2 * i] = {l.b, l.ab}
 		arcs[2 * i + 1] = {l.a, l.ba}
-		append(&first[l.a], i32(2 * i))
-		append(&first[l.b], i32(2 * i + 1))
+		adj[fill[l.a]] = i32(2 * i); fill[l.a] += 1
+		adj[fill[l.b]] = i32(2 * i + 1); fill[l.b] += 1
 	}
+	first := make([][]i32, n, context.temp_allocator)
+	for v in 0 ..< n do first[v] = adj[start[v]:start[v + 1]]
 	S, T := source, sink
 	level := make([]i32, n, context.temp_allocator)
 	iter := make([]i32, n, context.temp_allocator)
