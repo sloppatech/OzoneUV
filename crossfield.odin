@@ -34,6 +34,7 @@ import "core:time"
 
 FIELD_LAMBDA :: 0.5  // alignment weight against smoothness (OZONE_FIELD_LAMBDA to try others)
 FIELD_C_MIN :: 0.01  // every face is pulled a little, so the solve never collapses to zero
+FIELD_DRIFT_COST :: 8 // a seam edge at 45 degrees to the field costs up to 1 + 8 times as much (at Cross field 1)
 
 Cross_Field :: struct {
 	dir:   [][3]f32, // per face: one of the cross's directions (unit, in the face plane); the other is normal x dir

@@ -479,3 +479,16 @@ options (Shrink and Stack).
   parts (the spyglass's flat steps) the smoothed curvature is meaningless
   and the field is arbitrary there. That will be handled by sharp edges,
   which are seams anyway.
+
+## Pattern-making seams, step 2: drift in the edge cost (2026-11-30)
+
+- **Instead of a second cutter, the field's drift goes into every edge's
+  seam cost.** It plays the role of the paper's tracing-graph weight. The
+  existing cutter then follows the field in all of its choices, and its
+  split-until-bound and merge passes play the paper's insertion and removal.
+  This was much less new machinery, and it reuses the flattening, merging,
+  stacking and packing that already work.
+- **Factor 1 + 8 × setting × sin²(2θ)**, scaled by 0.3 + 0.7 × anisotropy,
+  so the arbitrary field in isotropic areas constrains seams less.
+- **Default 0 (off)** until the artist has judged it. On waifu026 it turns
+  the legs into trouser-leg pieces.

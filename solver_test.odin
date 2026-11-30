@@ -1172,3 +1172,32 @@ cross_field_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string,
 	nf := triangle_count(m)
 	check(failures, aligned >= nf * 95 / 100, "open tube: %d of %d crosses along or around the tube (95%% needed)", aligned, nf)
 }
+// Pattern-making seams: an open tube unwrapped with the cross field is
+// opened by a seam along its length (every seam edge runs along the axis).
+cross_field_seams_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("seams along the cross field")
+	b: Builder
+	defer delete(b.index)
+	N, H :: 24, 8
+	ring :: proc(i, j: int) -> [3]f32 {
+		a := f64(i % N) / N * 2 * math.PI + 0.13 * f64(j) // a slight twist: the field must still find the axis-parallel edges
+		return {f32(math.cos(a)), f32(j) * 0.5, f32(math.sin(a))}
+	}
+	for j in 0 ..< H do for i in 0 ..< N {
+		for p in ([6][3]f32{ring(i, j), ring(i, j + 1), ring(i + 1, j + 1), ring(i, j), ring(i + 1, j + 1), ring(i + 1, j)}) do append(&b.mesh.indices, builder_add(&b, p))
+	}
+	m := b.mesh
+	defer mesh_destroy(&m)
+	compute_smooth_normals(&m)
+	p := DEFAULT_UNWRAP
+	p.resolution, p.pack_cuts, p.quality, p.follow_field = 512, .Off, 0, 1
+	r, err := unwrap(m, p)
+	defer unwrap_result_destroy(&r)
+	along, total := 0, 0
+	for s in r.seams {
+		d := m.positions[s[1]] - m.positions[s[0]]
+		total += 1
+		if abs(d.y) > 0.3 * linalg.length(d) do along += 1 // climbs from ring to ring, not around
+	}
+	check(failures, err == "" && total > 0 && along == total, "open tube with the cross field: %d chart(s), %d of %d seam edges run along the tube", r.chart_count, along, total)
+}

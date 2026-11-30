@@ -63,7 +63,7 @@ corner_topo_destroy :: proc(t: ^Corner_Topo) {
 // `vis` (per vertex, may be nil) and `hide` make seams cheaper where they are
 // hard to see: an edge's cost is scaled by (0.05 + 0.95 visibility)^(2 hide),
 // so at hide = 1 a hidden edge is up to ~8x cheaper than one in plain view.
-corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0, lines: []f32 = nil, follow_lines: f32 = 0) -> (t: Corner_Topo) {
+corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0, lines: []f32 = nil, follow_lines: f32 = 0, field: ^Cross_Field = nil, follow_field: f32 = 0) -> (t: Corner_Topo) {
 	nc := len(m.indices)
 	nf := nc / 3
 	t.opp = make([]i32, nc)
@@ -137,6 +137,22 @@ corner_topo_build :: proc(m: Mesh, vis: []f32 = nil, hide: f32 = 0, marks: ^Seam
 	// Feature lines of the geometry (featurelines.odin), in the same form.
 	if lines != nil && len(lines) == nc && follow_lines > 0 do for c in 0 ..< nc {
 		t.cost[c] *= math.pow(1 - 0.95 * clamp(lines[c], 0, 1), 2 * follow_lines)
+	}
+	// The cross field (crossfield.odin): an edge costs more the further it
+	// strays from the field's directions, most at 45 degrees (sin^2 of twice the
+	// angle), as the drift weight of Pietroni et al.'s tracing graph. Where the
+	// curvature has no clear direction the field is only smooth, so it counts
+	// less there.
+	if field != nil && len(field.dir) == nf && follow_field > 0 do for c in 0 ..< nc {
+		e := linalg.normalize0(m.positions[m.indices[next_corner(c)]] - m.positions[m.indices[c]])
+		drift :: proc(field: ^Cross_Field, f: int, e: [3]f32) -> f32 {
+			cu := abs(linalg.dot(e, field.dir[f]))
+			s := 4 * cu * cu * (1 - cu * cu) // sin^2(2 angle): 0 along or across the field, 1 at 45 degrees
+			return s * (0.3 + 0.7 * field.aniso[f])
+		}
+		s := drift(field, c / 3, e)
+		if o := t.opp[c]; o >= 0 do s = (s + drift(field, int(o) / 3, e)) / 2
+		t.cost[c] *= 1 + FIELD_DRIFT_COST * follow_field * s
 	}
 	return
 }
@@ -861,7 +877,7 @@ quality_to_max_energy :: proc(q: f32) -> f64 {
 
 // Segments and flattens the mesh. Returns the charts in model units, ready
 // for pack_uv_charts.
-ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0, lines: []f32 = nil, follow_lines: f32 = 0) -> (charts: Uv_Charts) {
+ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, marks: ^Seam_Marks = nil, guide: []f32 = nil, follow: f32 = 0, lines: []f32 = nil, follow_lines: f32 = 0, field: ^Cross_Field = nil, follow_field: f32 = 0) -> (charts: Uv_Charts) {
 	sync.atomic_store(&unwrap_progress, 0)
 	nf := triangle_count(m)
 	vis: []f32
@@ -869,7 +885,7 @@ ozone_cut :: proc(m: Mesh, quality: f32, hide: f32 = 0, up: [3]f32 = {0, 1, 0}, 
 	defer delete(vis)
 	trace := os.get_env("OZONE_TRACE", context.temp_allocator) != ""
 	cu := Cutter{
-		m = m, topo = corner_topo_build(m, vis, hide, marks, guide, follow, lines, follow_lines),
+		m = m, topo = corner_topo_build(m, vis, hide, marks, guide, follow, lines, follow_lines, field, follow_field),
 		cut = make([]bool, 3 * nf), piece_of = make([]i32, nf),
 		root_of = make([]i32, nf),
 		in_set = make([]i32, nf), local_of = make([]i32, nf), // this thread's scratch

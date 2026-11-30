@@ -23,7 +23,7 @@ SEAM          :: rl.Color{255, 150, 40, 255}  // seams and chart outlines (9.4:1
 WHITE        :: rl.Color{255, 255, 255, 255}
 
 FONT_SIZE  :: 18
-ROW_H      :: f32(28)
+ROW_H      :: f32(27)
 
 ui_font: rl.Font
 ui_font_loaded: bool

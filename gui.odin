@@ -923,6 +923,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					rl.SetWindowSize(i32(v[0]), i32(v[1]))
 				}
 				if os.get_env("OZONE_WIRE", context.temp_allocator) != "" do app.wire = true
+				if fs := os.get_env("OZONE_FIELD", context.temp_allocator); fs != "" { v, _ := strconv.parse_f32(fs); app.params.follow_field = v }
 				// OZONE_PANES="panel_width split": the panes' sizes.
 				if ps := os.get_env("OZONE_PANES", context.temp_allocator); ps != "" {
 					v: [2]f32
@@ -1322,6 +1323,9 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_field(&p, "Texture edges", tex_tip, tex)
 		panel_slider(&p, &app.params.texture_edges, 0, 1, fmt.tprintf("%.2f", app.params.texture_edges), tex_tip, tex)
 		app.params.texture_edges = math.round(app.params.texture_edges * 20) / 20
+		panel_field(&p, "Cross field", "Seams follow the cross field (View > Field): along and around the shape, like the seams of a sewing pattern - a limb becomes one piece with a lengthwise seam, cut off by a ring. 0 = off. Takes a few seconds more on large models.", ozone)
+		panel_slider(&p, &app.params.follow_field, 0, 1, fmt.tprintf("%.2f", app.params.follow_field), "0 = off, 1 = seams follow the field strongly.", ozone)
+		app.params.follow_field = math.round(app.params.follow_field * 20) / 20
 		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_field(&p, "Parts", "Cut the model into the parts an artist textures on their own first (a belt, gloves, boots), found from the texture's colour regions, feature lines and materials. Each part gets charts of its own.", ozone)
 		{

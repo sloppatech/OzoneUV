@@ -47,6 +47,7 @@ Unwrap_Params :: struct {
 	file_uv_seams: bool,     // the file's own UV seams are kept as seams (fileseams.odin)
 	hard_edges: bool,        // the file's hard edges (split normals) are seams (fileseams.odin)
 	keep_polygons: bool,     // the file's quads / polygons stay whole: no seam along their diagonals (quads.odin)
+	follow_field: f32,       // 0..1: seams follow the cross field, as in pattern making (crossfield.odin)
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -102,6 +103,7 @@ Chart_Key :: struct {
 	file_uv_seams: bool,
 	hard_edges: bool,
 	keep_polygons: bool,
+	follow_field: f32,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -193,7 +195,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 	// the polygon list; nothing in it is freed here).
 	m := m
 	if !params.keep_polygons do m.face_poly = nil
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, keep_polygons = params.keep_polygons, marks = marks != nil ? marks.version : 0}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, keep_polygons = params.keep_polygons, follow_field = params.follow_field, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).
@@ -344,7 +346,17 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 					cut_marks = &part_marks
 				} else do delete(hb)
 			}
-			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines)
+			// The cross field (crossfield.odin), for pattern-making seams.
+			field: Cross_Field
+			defer cross_field_destroy(&field)
+			if params.follow_field > 0 {
+				arena: mem.Dynamic_Arena
+				mem.dynamic_arena_init(&arena)
+				defer mem.dynamic_arena_destroy(&arena)
+				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+				field = cross_field(m)
+			}
+			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines, params.follow_field > 0 ? &field : nil, params.follow_field)
 			// Stacking (stack.odin): identical pieces get their original's charts.
 			if params.stack {
 				arena: mem.Dynamic_Arena
