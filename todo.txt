@@ -63,13 +63,11 @@ FROM THE GAME UV RULES (docs/uv-rules.md)
 - Lightmap: a "Lightmap" preset (low resolution, larger padding, no overlaps) written as a second UV set
 
 SMALLER FIXES
-- cap single badly stretched slivers (worst triangle on the lion is still 10x or more)
-- weld cracked meshes on load (duplicate vertices make a closed sphere look open)
-- save seam-brush marks with the mesh
-- textures for FBX and Collada (texture edges read glTF/GLB and OBJ only)
-- the xatlas pipeline (comparison only) mirrors 5-37% of the UV area (OZONE_MIRROR=1)
-- remember the pane sizes between sessions
-- performance: profile first (OZONE_TRACE on waifu026); then CPU: parallel factorisation of one big
-  piece, incremental Box Cutter estimates, supernodal Cholesky; then GPU (D3D11/Vulkan compute) only
-  for exact work: packing tests (integer bitmasks) and visibility rays (hit counts, quantised), so
-  results stay the same on every machine
+- performance (profiled 2026-11-30, waifu026, 647k triangles, 169 s on 12 threads):
+  - cutting and flattening 119 s: the first split of the whole mesh runs alone for 20 s (Fiedler
+    vector + min-cut on 647k faces); flattening sums to 128 s of CPU over all pieces
+  - packing 45 s: Box Cutter 23 s (here it keeps a cut that the final full packing then drops),
+    the final full packing with and without the cuts 22 s
+  - ideas: a coarser first split (on a simplified mesh), parallel factorisation of one big piece,
+    incremental Box Cutter estimates, stop Box Cutter early on large models when its gain is small;
+    GPU only for exact work (packing tests, visibility rays) so results stay the same everywhere

@@ -52,7 +52,7 @@ All settings are in the panel on the left, grouped as FILE, UNWRAP, SEAMS,
 FOLLOW and VIEW. Rest the mouse on any setting or option for a moment to see
 what it does; a greyed-out one also says what it needs. If the window is too
 short for the panel, the mouse wheel scrolls it. Drag the gaps between the panel,
-the 3D view and the UV view to resize them (double-click a gap to reset it). When a chart is selected, the
+the 3D view and the UV view to resize them (double-click a gap to reset it); the window size and the panes are remembered for the next start. When a chart is selected, the
 top of the UV view shows its texture, with **Remove texture** and **Select
 none**.
 
@@ -82,7 +82,7 @@ none**.
 | Keep quads | The file's quads and other polygons (OBJ, FBX, Collada) stay whole: no seam along their diagonals, the wireframe shows polygon edges, and OBJ / FBX are saved with the polygons. On by default; off lets seams cut through them, which sometimes packs tighter. CLI `--no-keep-polygons` |
 | Thin plates: Front, back, edge | Thin flat pieces (a pull tab, a card, a blade, a gear) get three charts: front, back and the strip around the edge, so front and back have the same outline. Default on; more seams on models with many plates. See `docs/plates.md` |
 | Flatten: xatlas / LSCM / SLIM | Who flattens the charts: xatlas, OzoneUV's own LSCM (keeps angles), or SLIM (keeps angles *and* areas, never flips; the best quality) |
-| Brush: Off / Cut (S) / Keep (P) / Erase (E) | Paint on the model. **Cut**: drag across the surface; the stroke snaps to the cheapest edge path (creases) and becomes a seam (magenta). **Keep**: paint an area where no seam may go (tinted blue). **Erase**: clear both. Brush on: left-drag paints, right-drag orbits, middle-drag pans, Ctrl + wheel or `+` `-` size (on any keyboard layout), Ctrl+Z undo, Esc off. Strokes collect until you press **Unwrap** (Space), marked `Unwrap *` while some are waiting, so you can paint several first |
+| Brush: Off / Cut (S) / Keep (P) / Erase (E) | Paint on the model. **Cut**: drag across the surface; the stroke snaps to the cheapest edge path (creases) and becomes a seam (magenta). **Keep**: paint an area where no seam may go (tinted blue). **Erase**: clear both. Brush on: left-drag paints, right-drag orbits, middle-drag pans, Ctrl + wheel or `+` `-` size (on any keyboard layout), Ctrl+Z undo, Esc off. Strokes collect until you press **Unwrap** (Space), marked `Unwrap *` while some are waiting, so you can paint several first. The marks are kept next to the model as `<model>.ozoneuv` (written when you unwrap and when you save) and come back when you open it again; the CLI uses them too |
 | Show: Checker / Texture / Stretch / Charts / Hidden / Lines / Field (C) | What the views show. Stretch: blue = squashed, white = even, red = stretched. Hidden: dark = occluded or facing down, where seams are cheap. Lines: green = valleys and ridges, cyan = colour edges of the texture. Field: the cross field that pattern-making seams will follow (work in progress; brighter = clearly directional curvature) |
 | Tiles | How often the checker or texture repeats |
 | Overlay: Wireframe (W), Seams | Lines over the views |
@@ -143,7 +143,9 @@ OzoneUV --make-test OUT.obj [cube|sphere] [N]
 - **Cuts to pack tighter** run only up to 600 charts and take a few
   seconds on small models (each candidate cut is packed to judge it).
 - **Materials:** OBJ materials are not written back. The mesh is welded by
-  position, so the original vertex order is not kept.
+  position, so the original vertex order is not kept; cracks (open borders
+  running along each other within 1e-5 of the model size, from float noise)
+  are closed on load.
 - **glTF:** Draco and meshopt compression are not supported.
 
 ## Licence
