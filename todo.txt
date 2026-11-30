@@ -1,0 +1,71 @@
+POTENTIAL RESEARCH USE:
+https://onlinelibrary.wiley.com/doi/10.1111/cgf.142615
+
+NEXT(artist's list)
+- quads: the wireframe shows polygon edges only once the mesh has UVs (before the first unwrap of a
+  file without UVs it still shows triangles)
+- chart textures: select several charts (Ctrl+click); save the per-chart textures (material per
+  chart / baked atlas) - today they are a preview only
+- Multi-UV map technique (as in Poulpe_all)
+- Overlaid symmetric halves (artist, 2026-11-30): for symmetric models (an aircraft of two halves, a
+  person in symmetric clothing) both halves get the same UV charts, laid on top of each other. Still
+  open: symmetric seams (pattern step c below). The artist should try Mirror halves on an aircraft or
+  a symmetric character.
+- reloj fossil's own UV map is a standard to be reached, creating a sensible UV map for diosa-egicia is
+  another milestone (needs a per-chart measure to compare fairly)
+- Lightmap definition?
+- unused UV entries at (0, 0) are still written to files (Lion 6834); dropping them in unwrap_cached
+  broke results (cache / packing paths share the arrays) - needs care, cosmetic only
+
+OPEN (from the research)
+1. Packer: charts that share a seam placed next to each other, in matching orientation;
+   speed of the pack cuts (each candidate is a full coarse pack; Lion +26 s)
+2. Seam placement like pattern making (the artist's main issue):
+   - Pietroni et al. 2022, "Computational Pattern Making from 3D Garment Models" (SIGGRAPH,
+     doi 10.1145/3528223.3530145, papers/3528223.3530145.pdf). The cross field and field-following
+     seam costs are in (crossfield.odin, Cross field slider). Still open:
+       c) darts (slits), symmetric seams (reuse symmetry_borders), a corner limit (6-8 near-right-angle
+          corners per piece)
+       - explicitly traced loops / border-to-border paths as split candidates (Pietroni's tracing
+         graph), if rings need it
+       - curvature at a larger scale on noisy sculpts (90% of waifu026 counts as directional);
+         meaningless curvature at sharp steps (spyglass)
+   - Bang, Korosteleva & Lee 2021, "Estimating Garment Patterns from Static Scan Data" (CGF 40,
+     doi 10.1111/cgf.14272): garment / skin border as the zero line of a signed geodesic distance,
+     moved by a colour probability (GMM in CIELAB) and smoothed by a heat-flow step (Sharp & Crane
+     2018). Better placement of part borders than our min-cut; the line runs through triangles,
+     so on our edges it stays jagged where triangles are large (splitting declined).
+   - Fang & Ding 2014 (IJCST 26(2)) and Fang, Ding & Huang 2008 (IJCST 20(1)): darts = slits
+     from a piece's border towards where it can't flatten (largest deformation energy). For UVs:
+     instead of splitting a chart in two, a short slit relieves the stretch (fewer, shorter seams);
+     the same idea as cone points in Boundary First Flattening.
+3. Straightening: tubes (limbs, pipes, fuselages) become clean rectangular strips,
+   hard-surface charts get straight edges (Boundary First Flattening)
+   Strips (2026-11-29, Monster can): walls and bevels of thin plates, rims and hole walls come out
+   as arcs or near-closed rings: a leaning wall is a slice of a cone, and a cone unrolls into an arc,
+   which SLIM keeps because it is the least-stretch layout. Arcs waste packing space and can't take
+   trim / tiling textures. Plan:
+   - find strips: long, thin charts whose outline splits into two long sides and two short ends
+     (the ends = where a ring was cut open)
+   - straighten: long sides on two straight parallel lines (by arc length), square ends, interior
+     filled smoothly; Boundary First Flattening (Sawhney & Crane 2017) prescribes the outline and
+     keeps the inside least-distorted
+   - only when cheap: added stretch about +-(strip width / (2 x arc radius)); straighten if under a
+     limit (e.g. 5%), else keep the arc or cut it into 2-3 straighter pieces
+   - pack straight strips axis-aligned (horizontal), so they stack along the square's edges and
+     work with trim sheets
+   - setting "Straighten strips" with a max-stretch limit; probably on by default for plate edges
+4. In Laterne_UV_Test instead of making rectangles for the frame it would be better to make the frame parts independant
+5. When stacking add option to not export hidden faces (e.g. W wouldn't be exported on the new UDIM)
+6. UDIM slider for layer up down and option UDIM side-by-side
+
+FROM THE GAME UV RULES (docs/uv-rules.md)
+- Lightmap: a "Lightmap" preset (low resolution, larger padding, no overlaps) written as a second UV set
+
+SMALLER FIXES
+- performance (2026-11-30, waifu026, 647k triangles, 132 s on 12 threads, after the shape cache):
+  - cutting and flattening ~120 s: the first split of the whole mesh runs alone for 20 s (Fiedler
+    vector + min-cut on 647k faces); flattening sums to 128 s of CPU over all pieces. Floating
+    point that steers the seams: CPU only (see docs/decisions.md, "GPU where it gives the same answer")
+  - ideas: a coarser first split (on a simplified mesh), parallel factorisation of one big piece,
+    incremental Box Cutter estimates, batching several charts into one GPU call
