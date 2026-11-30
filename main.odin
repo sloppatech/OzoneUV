@@ -51,7 +51,11 @@ Seams
                        (<model>.ozoneuv from the GUI); a piece that can't lie
                        flat at all gets only the one cut it needs
   --no-keep-polygons   seams may cut through quads and polygons
-  --no-plates          no separate front, back and edge charts for thin plates
+  --no-plates          no separate front, back and edge charts for thin plates,
+                       and frames not cut at their mitred joints
+  --darts              a slit towards the stretched place instead of a split,
+                       where that is enough and shorter
+  --sym-seams          mirror-symmetric pieces get mirrored seams (cuts twice)
 
 Follow
   --feature-lines F    0..1: seams onto valleys and ridges (default 0.5)
@@ -169,6 +173,8 @@ cli :: proc(args: []string) -> int {
 		case "--no-plates": params.plates = false
 		case "--file-seams": params.file_uv_seams = true
 		case "--only-my-seams": params.only_my_seams = true
+		case "--sym-seams": params.sym_seams = true
+		case "--darts": params.darts = true
 		case "--hard-edges": params.hard_edges = true
 		case "--no-keep-polygons": params.keep_polygons = false
 		case "--cross-field": v, _ := strconv.parse_f32(next(args, &i)); params.follow_field = clamp(v, 0, 1)
@@ -245,6 +251,7 @@ cli :: proc(args: []string) -> int {
 	if os.get_env("OZONE_EDGES", context.temp_allocator) != "" { debug_edges(m, r); debug_texture_edges(m, r); debug_feature_lines(m, r) }
 	if os.get_env("OZONE_MIRROR", context.temp_allocator) != "" do debug_mirrored(m, r)
 	if os.get_env("OZONE_SCALES", context.temp_allocator) != "" do debug_chart_scales(m, r)
+	if os.get_env("OZONE_CORNERS", context.temp_allocator) != "" do debug_corners(m, r)
 	{
 		// How visible the seams are: their length-weighted visibility (1 = all
 		// in plain view; lower = better hidden).
@@ -390,6 +397,9 @@ selftest :: proc() -> int {
 	gpu_selftest(check, &failures)
 	hidden_selftest(check, &failures)
 	plates_selftest(check, &failures)
+	bars_selftest(check, &failures)
+	symmetric_seams_selftest(check, &failures)
+	darts_selftest(check, &failures)
 	file_seams_selftest(check, &failures)
 	quads_selftest(check, &failures)
 	cross_field_selftest(check, &failures)

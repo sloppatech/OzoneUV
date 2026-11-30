@@ -50,6 +50,8 @@ Unwrap_Params :: struct {
 	keep_polygons: bool,     // the file's quads / polygons stay whole: no seam along their diagonals (quads.odin)
 	follow_field: f32,       // 0..1: seams follow the cross field, as in pattern making (crossfield.odin)
 	only_my_seams: bool,     // no seams but the painted ones and the file's (if taken): no automatic cuts; a piece that can't lie flat gets only the cut it needs
+	darts: bool,             // a dart (slit) instead of a split where that is enough and cheaper (cut.odin)
+	sym_seams: bool,         // mirror-symmetric pieces get mirrored seams (symseams.odin); the plane itself stays open
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -73,6 +75,7 @@ Seam_Marks :: struct {
 	cut:     []bool, // per corner: the edge from this corner is a seam (both half-edges set)
 	keep:    []bool, // per face: no seam through or around it
 	version: int,    // changes with every edit (part of the cache key)
+	join:    []bool, // per corner: never a hard edge (a bar's long sides, bars.odin); nil mostly. Not painted.
 }
 
 seam_marks_clone :: proc(s: Seam_Marks) -> (c: Seam_Marks) {
@@ -83,7 +86,7 @@ seam_marks_clone :: proc(s: Seam_Marks) -> (c: Seam_Marks) {
 }
 
 seam_marks_destroy :: proc(s: ^Seam_Marks) {
-	delete(s.cut); delete(s.keep)
+	delete(s.cut); delete(s.keep); delete(s.join)
 	s^ = {}
 }
 
@@ -107,6 +110,8 @@ Chart_Key :: struct {
 	keep_polygons: bool,
 	follow_field: f32,
 	only_my_seams: bool,
+	sym_seams: bool,
+	darts: bool,
 }
 
 // A charted atlas, kept so that packing-only changes skip the seam search.
@@ -201,7 +206,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 	// the polygon list; nothing in it is freed here).
 	m := m
 	if !params.keep_polygons do m.face_poly = nil
-	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, keep_polygons = params.keep_polygons, follow_field = params.follow_field, only_my_seams = params.only_my_seams, marks = marks != nil ? marks.version : 0}
+	key := Chart_Key{quality = params.quality, mode = params.mode, hide = params.hide, up = params.up, texture_edges = params.texture_edges, feature_lines = params.feature_lines, parts = params.parts, stack = params.stack, mirror = params.mirror, hidden = params.hidden, plates = params.plates, file_uv_seams = params.file_uv_seams, hard_edges = params.hard_edges, keep_polygons = params.keep_polygons, follow_field = params.follow_field, only_my_seams = params.only_my_seams, sym_seams = params.sym_seams, darts = params.darts, marks = marks != nil ? marks.version : 0}
 	if params.mode == .Ozone {
 		// Only the painted seams changed: unchanged charts keep their place
 		// (a texture already painted for them still fits).
@@ -334,6 +339,22 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 					cut_marks = &part_marks
 				}
 				cache.plates = n_plates
+				// Frames (bars.odin): bars apart at their mitred joints.
+				if bc, bj, n_joints := bar_joints(m); n_joints > 0 {
+					if part_marks.cut == nil {
+						part_marks = {cut = bc, keep = make([]bool, triangle_count(m)), version = key.marks}
+						if marks != nil {
+							for c in 0 ..< len(bc) do if c < len(marks.cut) && marks.cut[c] do part_marks.cut[c] = true
+							if len(marks.keep) == len(part_marks.keep) do copy(part_marks.keep, marks.keep)
+						}
+					} else {
+						for c in 0 ..< len(bc) do if bc[c] do part_marks.cut[c] = true
+						delete(bc)
+					}
+					for c in 0 ..< len(part_marks.cut) do if part_marks.cut[c] && part_marks.keep[c / 3] && !(marks != nil && c < len(marks.cut) && marks.cut[c]) do part_marks.cut[c] = false
+					part_marks.join = bj
+					cut_marks = &part_marks
+				} else do delete(bj)
 			}
 			// Hidden faces (hidden.odin): their borders are seams from the start.
 			hidden: []bool
@@ -371,7 +392,9 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				field = cross_field(m)
 				phase_mark("cross field")
 			}
-			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines, params.follow_field > 0 && auto ? &field : nil, params.follow_field, params.only_my_seams)
+			if auto && params.sym_seams && !(params.stack && params.mirror) {
+				cache.ozone, _ = symmetric_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines, params.follow_field > 0 ? &field : nil, params.follow_field, params.darts)
+			} else do cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines, params.follow_field > 0 && auto ? &field : nil, params.follow_field, params.only_my_seams, params.darts)
 			phase_mark("cutting and flattening")
 			cache.forced = cache.ozone.forced_cuts
 			// Stacking (stack.odin): identical pieces get their original's charts.
