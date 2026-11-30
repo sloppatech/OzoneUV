@@ -1,0 +1,652 @@
+package ozone
+
+// Editing charts by hand in the UV view (GUI):
+//   - selection: click selects one chart, Ctrl+click adds or removes one (in
+//     both views); a dropped texture and Del apply to every selected chart;
+//   - G move, R rotate, T scale: the selection follows the mouse, about the
+//     centre of its bounding box; left click or Enter keeps it, right click
+//     or Esc puts it back. Ctrl while rotating: steps of 15 degrees;
+//   - Q turns the selection 90 degrees (Shift+Q the other way);
+//   - L pins (or unpins) the selected charts: the next unwrap gives them
+//     their pinned UVs again, if the chart still has exactly the same faces;
+//     charts the packer put in their way are moved into free space;
+//   - "Re-pack selection": the selected charts are packed into the free
+//     space, all others stay where they are (packer.odin, pack_into_free_space).
+// Edits keep the selection inside the square (moved back in, shrunk if it no
+// longer fits), are undone with Ctrl+Z (in order with brush strokes), and
+// Save writes the edited UVs. They change the last unwrap's UVs only: the
+// next unwrap starts afresh, except for pinned charts.
+// Pins are kept with the model in <file>.ozoneuv (seammarks.odin), one line
+// per face: "pin <n> x y z u v  x y z u v  x y z u v".
+
+import "core:fmt"
+import "core:math"
+import "core:math/linalg"
+import "core:os"
+import "core:path/filepath"
+import "core:slice"
+import "core:strings"
+import rl "vendor:raylib"
+
+// Selection, clamping, packing into free space and pins, without a window.
+chart_edit_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("chart editing")
+	app: App
+	app.mesh = make_test_cube(3)
+	app.has_mesh = true
+	app.sel_face = -1
+	app.params = DEFAULT_UNWRAP
+	app.params.resolution = 512
+	defer { mesh_destroy(&app.mesh); chart_edit_destroy(&app.edit); delete(app.status) }
+	r, err := unwrap(app.mesh, app.params)
+	app.result, app.has_result = r, err == ""
+	defer unwrap_result_destroy(&app.result)
+	if !check_ok(check, failures, err == "" && r.chart_count >= 2, "cube unwrapped into %d charts", r.chart_count) do return
+	// Ctrl+click: two charts, then one removed again.
+	other := -1
+	for ch, f in app.result.face_chart do if ch != app.result.face_chart[0] { other = f; break }
+	select_face(&app, 0, false)
+	select_face(&app, other, true)
+	n2, _ := selection_size(&app)
+	select_face(&app, 0, true)
+	n1, _ := selection_size(&app)
+	check(failures, n2 == 2 && n1 == 1 && app.sel_face == other, "Ctrl+click adds a chart (%d), and removes it again (%d)", n2, n1)
+	select_face(&app, 0, false)
+	select_face(&app, other, true)
+	// Clamp: a selection moved out comes back inside.
+	verts := selection_vertices(&app)
+	for v in verts do app.result.uvs[v] += {0.7, -0.4}
+	clamp_into_square(app.result.uvs, verts)
+	inside := true
+	for v in verts do if app.result.uvs[v].x < 0 || app.result.uvs[v].x > 1 || app.result.uvs[v].y < 0 || app.result.uvs[v].y > 1 do inside = false
+	check(failures, inside, "a selection moved outside is clamped back into the square")
+	// Re-pack the selection: no overlap with the others, all inside, same size.
+	sel := chart_selection(&app)
+	area_before := selection_uv_area(&app.result, sel)
+	moved, ok := pack_into_free_space(&app.result, sel, app.params.resolution, app.params.padding, true)
+	fixed := make([]bool, len(sel), context.temp_allocator)
+	for s, i in sel do fixed[i] = !s
+	hits := charts_overlapping(app.result, fixed, app.params.resolution, app.params.padding)
+	any_hit := false
+	for h, i in hits do if h && sel[i] do any_hit = true
+	inside = true
+	for uv in app.result.uvs do if uv.x < 0 || uv.x > 1 || uv.y < 0 || uv.y > 1 do inside = false
+	area_after := selection_uv_area(&app.result, sel)
+	check(failures, ok && moved == 2 && !any_hit && inside && abs(area_after - area_before) < 1e-4 * area_before,
+		"re-pack selection: %d charts into free space, no overlap %v, inside %v, size kept (%.5f -> %.5f)", moved, !any_hit, inside, area_before, area_after)
+	// Pins: kept in the marks file, read back, and applied to a new layout.
+	ch0 := app.result.face_chart[0]
+	append(&app.edit.pins, pin_capture(&app.result, ch0))
+	dir := os.temp_directory(context.temp_allocator) or_else "."
+	obj, _ := filepath.join({dir, "ozone_pins.obj"}, context.temp_allocator)
+	side := seam_marks_path(obj)
+	defer os.remove(side)
+	empty := Seam_Marks{cut = make([]bool, len(app.mesh.indices)), keep = make([]bool, triangle_count(app.mesh))}
+	defer seam_marks_destroy(&empty)
+	saved := seam_marks_save(side, app.mesh, empty, pins_text(&app))
+	pins, found, total := chart_pins_load(side, app.mesh)
+	same := saved && len(pins) == 1 && found == total && total == len(app.edit.pins[0].faces)
+	if same do for f, i in pins[0].faces {
+		if f != app.edit.pins[0].faces[i] do same = false
+		for k in 0 ..< 3 do if linalg.length(pins[0].uvs[3 * i + k] - app.edit.pins[0].uvs[3 * i + k]) > 1e-6 do same = false
+	}
+	for &p in pins do chart_pin_destroy(&p)
+	delete(pins)
+	check(failures, same, "pins saved with the marks and read back: %d of %d faces", found, total)
+	want := slice.clone(app.edit.pins[0].uvs, context.temp_allocator)
+	r2, err2 := unwrap(app.mesh, app.params) // a new result: the chart is elsewhere again
+	unwrap_result_destroy(&app.result)
+	app.result = r2
+	note := pins_apply(&app)
+	back := err2 == ""
+	for f, i in app.edit.pins[0].faces do for k in 0 ..< 3 do if linalg.length(app.result.uvs[app.result.uv_index[3 * int(f) + k]] - want[3 * i + k]) > 1e-6 do back = false
+	n := 0
+	for c in app.result.face_chart do n = max(n, int(c) + 1)
+	pinned := make([]bool, n, context.temp_allocator)
+	pinned[app.result.face_chart[app.edit.pins[0].faces[0]]] = true
+	hits = charts_overlapping(app.result, pinned, app.params.resolution, app.params.padding)
+	any_hit = false
+	for h in hits do if h do any_hit = true
+	check(failures, back && !any_hit, "a pinned chart is back in place after a new unwrap, nothing on it%s", note)
+}
+
+@(private = "file")
+check_ok :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int, ok: bool, what: string, args: ..any) -> bool {
+	check(failures, ok, what, ..args)
+	return ok
+}
+
+@(private = "file")
+selection_uv_area :: proc(r: ^Unwrap_Result, sel: []bool) -> f32 {
+	a: f32
+	for ch, t in r.face_chart do if ch >= 0 && int(ch) < len(sel) && sel[ch] {
+		q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+		a += abs(linalg.cross(q1 - q0, q2 - q0)) / 2
+	}
+	return a
+}
+
+Chart_Pin :: struct {
+	faces: []i32,     // the chart's faces, sorted
+	uvs:   [][2]f32,  // per corner of those faces (3 per face, in order)
+}
+
+chart_pin_destroy :: proc(p: ^Chart_Pin) {
+	delete(p.faces); delete(p.uvs)
+	p^ = {}
+}
+
+Edit_Mode :: enum { None, Move, Rotate, Scale }
+Undo_Kind :: enum u8 { Brush, Edit }
+
+Chart_Edit :: struct {
+	sel_more:  [dynamic]int,       // a face of each further selected chart (Ctrl+click); App.sel_face is the last one picked
+	undo:      [dynamic][][2]f32,  // the result's UVs before each edit
+	order:     [dynamic]Undo_Kind, // what Ctrl+Z undoes next: brush strokes and UV edits, newest last
+	mode:      Edit_Mode,          // a G / R / T edit following the mouse
+	start:     [2]f32,             // mouse in UV space when it began
+	pivot:     [2]f32,
+	verts:     []u32,              // the selection's UV vertices
+	before:    [][2]f32,           // their UVs when it began
+	last_mouse: [2]f32,
+	pins:      [dynamic]Chart_Pin,
+	header:    rl.Rectangle, // where the selection's buttons are in the UV view (last frame); clicks there don't select
+}
+
+chart_edit_destroy :: proc(e: ^Chart_Edit) {
+	delete(e.sel_more)
+	for u in e.undo do delete(u)
+	delete(e.undo)
+	delete(e.order)
+	delete(e.verts); delete(e.before)
+	for &p in e.pins do chart_pin_destroy(&p)
+	delete(e.pins)
+	e^ = {}
+}
+
+// ---------------------------------------------------------------------------
+// Selection
+
+// Per chart of the shown UVs: selected. nil when nothing is. Temp-allocated.
+chart_selection :: proc(app: ^App) -> []bool {
+	r, ok := displayed(app)
+	if !ok || app.sel_face < 0 || app.sel_face >= len(r.face_chart) do return nil
+	n := 0
+	for ch in r.face_chart do n = max(n, int(ch) + 1)
+	sel := make([]bool, n, context.temp_allocator)
+	if ch := r.face_chart[app.sel_face]; ch >= 0 do sel[ch] = true
+	for f in app.edit.sel_more do if f >= 0 && f < len(r.face_chart) && r.face_chart[f] >= 0 do sel[r.face_chart[f]] = true
+	return sel
+}
+
+// How many charts are selected, and their triangles.
+selection_size :: proc(app: ^App) -> (charts, faces: int) {
+	sel := chart_selection(app)
+	if sel == nil do return
+	r, _ := displayed(app)
+	for s in sel do if s do charts += 1
+	for ch in r.face_chart do if ch >= 0 && sel[ch] do faces += 1
+	return
+}
+
+// Clears the selection.
+select_none :: proc(app: ^App) {
+	app.sel_face = -1
+	clear(&app.edit.sel_more)
+}
+
+// Click on `face` (-1: empty space). add (Ctrl): adds its chart to the
+// selection, or removes it if it is selected; else selects only it.
+select_face :: proc(app: ^App, face: int, add: bool) {
+	if !add || app.sel_face < 0 {
+		clear(&app.edit.sel_more)
+		app.sel_face = face
+		return
+	}
+	if face < 0 do return // Ctrl+click on empty space keeps the selection
+	r, _ := displayed(app)
+	ch := r.face_chart[face]
+	sel := chart_selection(app)
+	if sel != nil && ch >= 0 && int(ch) < len(sel) && sel[ch] {
+		// Remove every face that stands for this chart.
+		for i := len(app.edit.sel_more) - 1; i >= 0; i -= 1 do if r.face_chart[app.edit.sel_more[i]] == ch do ordered_remove(&app.edit.sel_more, i)
+		if r.face_chart[app.sel_face] == ch {
+			app.sel_face = len(app.edit.sel_more) > 0 ? pop(&app.edit.sel_more) : -1
+		}
+		return
+	}
+	append(&app.edit.sel_more, app.sel_face)
+	app.sel_face = face
+}
+
+// The selected charts' UV vertices (each once). Temp-allocated.
+@(private = "file")
+selection_vertices :: proc(app: ^App) -> []u32 {
+	sel := chart_selection(app)
+	r, ok := displayed(app)
+	if sel == nil || !ok do return nil
+	seen := make([]bool, len(r.uvs), context.temp_allocator)
+	out := make([dynamic]u32, context.temp_allocator)
+	for ch, f in r.face_chart do if ch >= 0 && sel[ch] do for k in 0 ..< 3 {
+		v := r.uv_index[3 * f + k]
+		if !seen[v] { seen[v] = true; append(&out, v) }
+	}
+	return out[:]
+}
+
+@(private = "file")
+bounds_of :: proc(uvs: [][2]f32, verts: []u32) -> (lo, hi: [2]f32) {
+	lo, hi = {max(f32), max(f32)}, {-max(f32), -max(f32)}
+	for v in verts { lo = linalg.min(lo, uvs[v]); hi = linalg.max(hi, uvs[v]) }
+	return
+}
+
+// Moves `verts` back into the square (and shrinks them about their centre
+// first if they no longer fit).
+clamp_into_square :: proc(uvs: [][2]f32, verts: []u32) {
+	if len(verts) == 0 do return
+	lo, hi := bounds_of(uvs, verts)
+	size := hi - lo
+	if s := max(size.x, size.y); s > 1 {
+		c := (lo + hi) / 2
+		for v in verts do uvs[v] = c + (uvs[v] - c) / s
+		lo, hi = bounds_of(uvs, verts)
+	}
+	shift: [2]f32
+	for k in 0 ..< 2 {
+		if lo[k] < 0 do shift[k] = -lo[k]
+		else if hi[k] > 1 do shift[k] = 1 - hi[k]
+	}
+	if shift != {} do for v in verts do uvs[v] += shift
+	// Rounding can leave a hair outside.
+	for v in verts do uvs[v] = {clamp(uvs[v].x, 0, 1), clamp(uvs[v].y, 0, 1)}
+}
+
+// ---------------------------------------------------------------------------
+// Undo (shared order with the brush)
+
+// Remembers the result's UVs before an edit.
+edit_push_undo :: proc(app: ^App) {
+	append(&app.edit.undo, slice.clone(app.result.uvs))
+	append(&app.edit.order, Undo_Kind.Edit)
+	if len(app.edit.undo) > 40 {
+		delete(app.edit.undo[0])
+		ordered_remove(&app.edit.undo, 0)
+		for k, i in app.edit.order do if k == .Edit { ordered_remove(&app.edit.order, i); break }
+	}
+}
+
+// A brush stroke begins (for the order of Ctrl+Z).
+edit_note_brush :: proc(app: ^App) {
+	append(&app.edit.order, Undo_Kind.Brush)
+	if len(app.edit.order) > 200 do ordered_remove(&app.edit.order, 0)
+}
+
+// Ctrl+Z: the newest brush stroke or UV edit.
+undo_last :: proc(app: ^App) {
+	kind := len(app.edit.order) > 0 ? pop(&app.edit.order) : Undo_Kind.Brush
+	if kind == .Edit && len(app.edit.undo) > 0 && app.has_result {
+		prev := pop(&app.edit.undo)
+		defer delete(prev)
+		if len(prev) == len(app.result.uvs) {
+			copy(app.result.uvs, prev)
+			refresh_pins_of_selection(app, true)
+			build_gpu(app)
+			set_status(app, "UV edit undone")
+		}
+		return
+	}
+	if brush_undo(&app.brush, &app.marks) { rebuild_mark_lines(app); build_gpu(app) }
+}
+
+// A new unwrap replaced the result: its edits can't be undone any more; pins
+// are applied. Returns a note for the status line ("" if none).
+chart_edit_new_result :: proc(app: ^App) -> string {
+	e := &app.edit
+	e.mode = .None
+	for u in e.undo do delete(u)
+	clear(&e.undo)
+	for i := len(e.order) - 1; i >= 0; i -= 1 do if e.order[i] == .Edit do ordered_remove(&e.order, i)
+	return pins_apply(app)
+}
+
+// ---------------------------------------------------------------------------
+// G / R / T: the selection follows the mouse
+
+edit_begin :: proc(app: ^App, mode: Edit_Mode, mouse_uv: [2]f32) {
+	verts := selection_vertices(app)
+	if len(verts) == 0 || !app.has_result do return
+	e := &app.edit
+	delete(e.verts); delete(e.before)
+	e.verts = slice.clone(verts)
+	e.before = make([][2]f32, len(verts))
+	for v, i in verts do e.before[i] = app.result.uvs[v]
+	lo, hi := bounds_of(app.result.uvs, verts)
+	e.pivot = (lo + hi) / 2
+	e.start = mouse_uv
+	e.last_mouse = mouse_uv
+	e.mode = mode
+	edit_push_undo(app)
+	set_status(app, "%s: move the mouse  -  left click or Enter: keep   right click or Esc: cancel%s", EDIT_NAMES[mode], mode == .Rotate ? "   Ctrl: 15° steps" : "")
+}
+
+EDIT_NAMES := [Edit_Mode]string{.None = "", .Move = "Move (G)", .Rotate = "Rotate (R)", .Scale = "Scale (T)"}
+
+@(private = "file")
+edit_update :: proc(app: ^App, mouse_uv: [2]f32, snap: bool) {
+	e := &app.edit
+	uvs := app.result.uvs
+	switch e.mode {
+	case .None: return
+	case .Move:
+		d := mouse_uv - e.start
+		for v, i in e.verts do uvs[v] = e.before[i] + d
+	case .Rotate:
+		a0 := e.start - e.pivot
+		a1 := mouse_uv - e.pivot
+		ang := math.atan2(a1.y, a1.x) - math.atan2(a0.y, a0.x)
+		if snap do ang = math.round(ang / math.to_radians(f32(15))) * math.to_radians(f32(15))
+		co, si := math.cos(ang), math.sin(ang)
+		for v, i in e.verts {
+			p := e.before[i] - e.pivot
+			uvs[v] = e.pivot + {p.x * co - p.y * si, p.x * si + p.y * co}
+		}
+	case .Scale:
+		d0 := linalg.length(e.start - e.pivot)
+		s := d0 > 1e-6 ? max(linalg.length(mouse_uv - e.pivot) / d0, 0.01) : 1
+		for v, i in e.verts do uvs[v] = e.pivot + (e.before[i] - e.pivot) * s
+	}
+	clamp_into_square(uvs, e.verts)
+	build_gpu(app)
+}
+
+@(private = "file")
+edit_end :: proc(app: ^App, keep: bool) {
+	e := &app.edit
+	mode := e.mode
+	e.mode = .None
+	if !keep {
+		for v, i in e.verts do app.result.uvs[v] = e.before[i]
+		// The undo entry of this edit goes too.
+		if len(e.undo) > 0 { delete(pop(&e.undo)) }
+		for i := len(e.order) - 1; i >= 0; i -= 1 do if e.order[i] == .Edit { ordered_remove(&e.order, i); break }
+		build_gpu(app)
+		set_status(app, "%s cancelled", EDIT_NAMES[mode])
+		return
+	}
+	refresh_pins_of_selection(app, false)
+	measure_after_edit(app)
+	n, _ := selection_size(app)
+	set_status(app, "%s: %d chart%s  -  Ctrl+Z undoes it; L pins, so the next unwrap keeps them there", EDIT_NAMES[mode], n, n == 1 ? "" : "s")
+}
+
+// Turns the selection by a quarter (dir +1: counter-clockwise).
+edit_rotate90 :: proc(app: ^App, dir: f32) {
+	verts := selection_vertices(app)
+	if len(verts) == 0 || !app.has_result do return
+	edit_push_undo(app)
+	uvs := app.result.uvs
+	lo, hi := bounds_of(uvs, verts)
+	c := (lo + hi) / 2
+	for v in verts {
+		p := uvs[v] - c
+		uvs[v] = c + (dir > 0 ? [2]f32{-p.y, p.x} : [2]f32{p.y, -p.x})
+	}
+	clamp_into_square(uvs, verts)
+	refresh_pins_of_selection(app, false)
+	measure_after_edit(app)
+	build_gpu(app)
+	n, _ := selection_size(app)
+	set_status(app, "Turned %d chart%s by 90°  -  Ctrl+Z undoes it", n, n == 1 ? "" : "s")
+}
+
+// The selected charts into free space; the others stay.
+repack_selection :: proc(app: ^App) {
+	sel := chart_selection(app)
+	if sel == nil || !app.has_result do return
+	edit_push_undo(app)
+	moved, ok := pack_into_free_space(&app.result, sel, app.params.resolution, app.params.padding, app.params.rotate)
+	if !ok {
+		delete(pop(&app.edit.undo))
+		for i := len(app.edit.order) - 1; i >= 0; i -= 1 do if app.edit.order[i] == .Edit { ordered_remove(&app.edit.order, i); break }
+		set_status(app, "Re-pack: the selection doesn't fit into the free space (scale it down with T, or unwrap again)")
+		return
+	}
+	refresh_pins_of_selection(app, false)
+	measure_after_edit(app)
+	build_gpu(app)
+	set_status(app, "Re-packed %d chart%s into the free space; the others stayed  -  Ctrl+Z undoes it", moved, moved == 1 ? "" : "s")
+}
+
+// Utilization and stretch figures after an edit (the layout changed).
+@(private = "file")
+measure_after_edit :: proc(app: ^App) {
+	stacked := app.result.stacked
+	measure(app.mesh, &app.result)
+	app.result.stacked = stacked
+}
+
+// Per frame, before the views handle the mouse: keys of the chart editing
+// and the edit following the mouse. Returns true while an edit is running
+// (the mouse and Space, Enter, Esc belong to it then).
+chart_edit_frame :: proc(app: ^App, area_uv: rl.Rectangle, mouse: [2]f32, in_uv, ctrl, typing: bool) -> bool {
+	e := &app.edit
+	if e.mode != .None {
+		if !app.has_result { e.mode = .None; return false }
+		m := screen_to_uv(app, area_uv, mouse)
+		if m != e.last_mouse || rl.IsKeyPressed(.LEFT_CONTROL) || rl.IsKeyReleased(.LEFT_CONTROL) {
+			edit_update(app, m, ctrl)
+			e.last_mouse = m
+		}
+		if rl.IsMouseButtonPressed(.LEFT) || rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || rl.IsKeyPressed(.SPACE) do edit_end(app, true)
+		else if rl.IsMouseButtonPressed(.RIGHT) || rl.IsKeyPressed(.ESCAPE) do edit_end(app, false)
+		return true
+	}
+	if ctrl || typing || !app.has_result do return false
+	shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
+	have_sel := app.sel_face >= 0
+	if have_sel && in_uv {
+		m := screen_to_uv(app, area_uv, mouse)
+		if rl.IsKeyPressed(.G) do edit_begin(app, .Move, m)
+		else if rl.IsKeyPressed(.R) do edit_begin(app, .Rotate, m)
+		else if rl.IsKeyPressed(.T) do edit_begin(app, .Scale, m)
+	}
+	if have_sel && rl.IsKeyPressed(.Q) do edit_rotate90(app, shift ? -1 : 1)
+	if have_sel && rl.IsKeyPressed(.L) do pin_toggle(app)
+	return e.mode != .None
+}
+
+// ---------------------------------------------------------------------------
+// Pins
+
+// The pin holding chart `ch` of the result (all its faces), -1: none.
+@(private = "file")
+pin_of_chart :: proc(app: ^App, r: ^Unwrap_Result, ch: i32) -> int {
+	for p, i in app.edit.pins do if len(p.faces) > 0 && int(p.faces[0]) < len(r.face_chart) && r.face_chart[p.faces[0]] == ch do return i
+	return -1
+}
+
+// Pins the selected charts where they are, or unpins them if all of them are pinned.
+pin_toggle :: proc(app: ^App) {
+	sel := chart_selection(app)
+	if sel == nil || !app.has_result do return
+	r := &app.result
+	all_pinned := true
+	for s, ch in sel do if s && pin_of_chart(app, r, i32(ch)) < 0 do all_pinned = false
+	n := 0
+	for s, ch in sel do if s {
+		i := pin_of_chart(app, r, i32(ch))
+		if all_pinned {
+			chart_pin_destroy(&app.edit.pins[i])
+			ordered_remove(&app.edit.pins, i)
+			n += 1
+		} else if i < 0 {
+			append(&app.edit.pins, pin_capture(r, i32(ch)))
+			n += 1
+		}
+	}
+	save_marks_and_pins(app, app.mesh_path)
+	set_status(app, all_pinned ? "Unpinned %d chart%s" : "Pinned %d chart%s: the next unwrap keeps them here (while their faces stay the same)", n, n == 1 ? "" : "s")
+}
+
+@(private = "file")
+pin_capture :: proc(r: ^Unwrap_Result, ch: i32) -> Chart_Pin {
+	faces := make([dynamic]i32)
+	for c, f in r.face_chart do if c == ch do append(&faces, i32(f))
+	p := Chart_Pin{faces = faces[:], uvs = make([][2]f32, 3 * len(faces))}
+	for f, i in p.faces do for k in 0 ..< 3 do p.uvs[3 * i + k] = r.uvs[r.uv_index[3 * int(f) + k]]
+	return p
+}
+
+// After an edit, the pins of edited (selected) charts follow them.
+@(private = "file")
+refresh_pins_of_selection :: proc(app: ^App, all: bool) {
+	if len(app.edit.pins) == 0 || !app.has_result do return
+	r := &app.result
+	sel := chart_selection(app)
+	changed := false
+	for &p in app.edit.pins {
+		if len(p.faces) == 0 || int(p.faces[0]) >= len(r.face_chart) do continue
+		ch := r.face_chart[p.faces[0]]
+		if !all && (sel == nil || ch < 0 || int(ch) >= len(sel) || !sel[ch]) do continue
+		if !pin_matches(r, p) do continue
+		for f, i in p.faces do for k in 0 ..< 3 do p.uvs[3 * i + k] = r.uvs[r.uv_index[3 * int(f) + k]]
+		changed = true
+	}
+	if changed do save_marks_and_pins(app, app.mesh_path)
+}
+
+// The chart of the pin's first face has exactly the pin's faces.
+@(private = "file")
+pin_matches :: proc(r: ^Unwrap_Result, p: Chart_Pin) -> bool {
+	nf := len(r.face_chart)
+	for f in p.faces do if int(f) >= nf do return false
+	ch := r.face_chart[p.faces[0]]
+	count := 0
+	for c in r.face_chart do if c == ch do count += 1
+	if count != len(p.faces) do return false
+	for f in p.faces do if r.face_chart[f] != ch do return false
+	return true
+}
+
+// Gives pinned charts their pinned UVs in a new result, then moves charts
+// that now lie on them into free space. Returns a note for the status line.
+pins_apply :: proc(app: ^App) -> string {
+	if len(app.edit.pins) == 0 || !app.has_result do return ""
+	r := &app.result
+	n := 0
+	for ch in r.face_chart do n = max(n, int(ch) + 1)
+	pinned := make([]bool, n, context.temp_allocator)
+	kept, lost := 0, 0
+	for p in app.edit.pins {
+		if len(p.faces) == 0 || !pin_matches(r, p) { lost += 1; continue }
+		for f, i in p.faces do for k in 0 ..< 3 do r.uvs[r.uv_index[3 * int(f) + k]] = p.uvs[3 * i + k]
+		pinned[r.face_chart[p.faces[0]]] = true
+		kept += 1
+	}
+	if kept == 0 do return fmt.tprintf("  (%d pinned chart%s changed: pins not used)", lost, lost == 1 ? "" : "s")
+	in_way := charts_overlapping(r^, pinned, app.params.resolution, app.params.padding)
+	moving := 0
+	for x in in_way do if x do moving += 1
+	note := fmt.tprintf("  (%d pinned chart%s kept", kept, kept == 1 ? "" : "s")
+	if moving > 0 {
+		if moved, ok := pack_into_free_space(r, in_way, app.params.resolution, app.params.padding, app.params.rotate); ok {
+			note = fmt.tprintf("%s, %d moved out of their way", note, moved)
+		} else {
+			note = fmt.tprintf("%s; %d charts lie on them and don't fit elsewhere", note, moving)
+		}
+	}
+	if lost > 0 do note = fmt.tprintf("%s; %d changed, not used", note, lost)
+	measure_after_edit(app)
+	return strings.concatenate({note, ")"}, context.temp_allocator)
+}
+
+// "pin" lines for the .ozoneuv file ("" without pins).
+pins_text :: proc(app: ^App, allocator := context.temp_allocator) -> string {
+	if len(app.edit.pins) == 0 do return ""
+	m := &app.mesh
+	sb := strings.builder_make(allocator)
+	for p, n in app.edit.pins do for f, i in p.faces {
+		if int(f) >= triangle_count(m^) do continue
+		fmt.sbprintf(&sb, "pin %d", n)
+		for k in 0 ..< 3 {
+			q := m.positions[m.indices[3 * int(f) + k]]
+			uv := p.uvs[3 * i + k]
+			fmt.sbprintf(&sb, "  %.9g %.9g %.9g %.9g %.9g", q.x, q.y, q.z, uv.x, uv.y)
+		}
+		strings.write_byte(&sb, '\n')
+	}
+	return strings.to_string(sb)
+}
+
+// Writes the painted marks and the pins next to `mesh_path`.
+save_marks_and_pins :: proc(app: ^App, mesh_path: string) -> bool {
+	if !app.has_mesh do return false
+	return seam_marks_save(seam_marks_path(mesh_path), app.mesh, app.marks, pins_text(app))
+}
+
+// The pins of a model just loaded (from its .ozoneuv). Returns a note for the status line.
+pins_load :: proc(app: ^App, path: string) -> string {
+	for &p in app.edit.pins do chart_pin_destroy(&p)
+	clear(&app.edit.pins)
+	pins, found, total := chart_pins_load(seam_marks_path(path), app.mesh)
+	for p in pins do append(&app.edit.pins, p)
+	delete(pins)
+	if total == 0 do return ""
+	return found == total ? fmt.tprintf(", %d pinned chart%s", len(app.edit.pins), len(app.edit.pins) == 1 ? "" : "s") : fmt.tprintf(", %d pinned chart%s (%d of %d faces found: the mesh changed)", len(app.edit.pins), len(app.edit.pins) == 1 ? "" : "s", found, total)
+}
+
+// Pinned charts get a small cross at their centre in the UV view; `px`: one
+// screen pixel in UV units.
+chart_edit_draw_uv :: proc(app: ^App, px: f32) {
+	for p in app.edit.pins {
+		if len(p.uvs) == 0 do continue
+		lo, hi := [2]f32{max(f32), max(f32)}, [2]f32{-max(f32), -max(f32)}
+		for uv in p.uvs { lo = linalg.min(lo, uv); hi = linalg.max(hi, uv) }
+		c := (lo + hi) / 2
+		s := 6 * px
+		rl.DrawLine3D({c.x - s, c.y, 0.7}, {c.x + s, c.y, 0.7}, theme.selection)
+		rl.DrawLine3D({c.x, c.y - s, 0.7}, {c.x, c.y + s, 0.7}, theme.selection)
+		rl.DrawLine3D({c.x - s, c.y - s, 0.7}, {c.x + s, c.y + s, 0.7}, theme.selection)
+		rl.DrawLine3D({c.x - s, c.y + s, 0.7}, {c.x + s, c.y - s, 0.7}, theme.selection)
+	}
+}
+
+// The selection's line at the top of the UV view: what it carries, and its
+// buttons. `sp` starts on the line below the title.
+chart_edit_header :: proc(app: ^App, area_uv: rl.Rectangle) {
+	app.edit.header = {}
+	sel := chart_selection(app)
+	if sel == nil do return
+	r, _ := displayed(app)
+	charts, faces := selection_size(app)
+	own := ""
+	mixed := false
+	for ch, f in r.face_chart do if ch >= 0 && sel[ch] {
+		name := ""
+		if f < len(app.face_tex) do if x := app.face_tex[f]; x >= 0 do name = app.part_tex[x].name
+		if own == "" && !mixed do own = name
+		else if name != own do mixed = true
+	}
+	tex := mixed ? "several textures" : own != "" ? own : "the model's texture"
+	pinned := 0
+	if app.has_result do for s, ch in sel do if s && pin_of_chart(app, &app.result, i32(ch)) >= 0 do pinned += 1
+	pin_note := pinned == 0 ? "" : pinned == charts ? "  pinned" : fmt.tprintf("  %d pinned", pinned)
+	title := charts == 1 ? fmt.tprintf("chart %d  (%d triangles)  %s%s", r.face_chart[app.sel_face], faces, tex, pin_note) : fmt.tprintf("%d charts  (%d triangles)  %s%s", charts, faces, tex, pin_note)
+	draw_text(title, area_uv.x + 10, area_uv.y + 28, SMALL_SIZE, ACCENT)
+	sp := panel_begin(area_uv.x + 10, area_uv.y + 48, area_uv.width - 20, 0)
+	sp.used = true
+	sp.x = sp.x0
+	any_tex := mixed || own != ""
+	if panel_button(&sp, "Remove texture", "Show the model's texture on the selected charts again (Del).", any_tex) do clear_chart_texture(app)
+	if panel_button(&sp, "Select none", "Clear the selection (Esc, or click empty space). A texture dropped anywhere but onto a chart then goes on the whole model.") {
+		select_none(app)
+		build_gpu(app)
+	}
+	ui_why = "unwrap first: edits change OzoneUV's result"
+	if panel_button(&sp, "90°", "Turn the selection a quarter counter-clockwise (Q; Shift+Q clockwise).", app.has_result) do edit_rotate90(app, 1)
+	if panel_button(&sp, pinned == charts && charts > 0 ? "Unpin" : "Pin", "Pin the selected charts (L): the next unwrap puts them back exactly here if their faces are unchanged, and moves other charts out of their way. Kept in <model>.ozoneuv.", app.has_result) do pin_toggle(app)
+	if panel_button(&sp, "Re-pack selection", "Pack only the selected charts into the free space, at their current size; all other charts stay where they are.", app.has_result) do repack_selection(app)
+	ui_why = ""
+	app.edit.header = {sp.x0, area_uv.y + 48, sp.w, sp.y + ROW_H - (area_uv.y + 48)}
+}

@@ -83,6 +83,7 @@ App :: struct {
 	part_tex:      [dynamic]Part_Texture, // textures put on single charts
 	face_tex:      []i32, // per triangle: index into part_tex, -1 = the model's texture
 	sel_face:      int,   // a face of the selected chart, -1 = none (a face, so it survives re-unwraps)
+	edit:          Chart_Edit, // more selected charts, UV edits, pins (chartedit.odin)
 	sel_outline:   [dynamic][2][2]f32, // the selected chart's border in UV space
 	sel_lines:     [dynamic][2][3]f32, // and on the model, display space
 	poly_wire3d:   [dynamic][2][3]f32, // wireframe of the file's polygons (no diagonals), display space; empty: triangles
@@ -186,10 +187,10 @@ make_checker :: proc() -> rl.Texture2D {
 	defer delete(px)
 	for y in 0 ..< SIZE do for x in 0 ..< SIZE {
 		i, j := x * CELLS / SIZE, (SIZE - 1 - y) * CELLS / SIZE // j counts up with v
-		v := 0.45 + 0.5 * f32(j) / (CELLS - 1)
+		v := theme.checker_dark + (theme.checker_bright - theme.checker_dark) * f32(j) / (CELLS - 1)
 		if (i + j) % 2 == 1 do v *= 0.72
-		col := hsv_to_rgb(f32(i) / CELLS, 0.45, v)
-		if x % (SIZE / CELLS) == 0 || y % (SIZE / CELLS) == 0 do col = {20, 20, 20, 255}
+		col := hsv_to_rgb(f32(i) / CELLS, theme.checker_saturation, v)
+		if x % (SIZE / CELLS) == 0 || y % (SIZE / CELLS) == 0 do col = transmute([4]u8)theme.checker_line
 		copy(px[4 * (y * SIZE + x):][:4], col[:])
 	}
 	tex := rl.LoadTextureFromImage(rl.Image{raw_data(px), SIZE, SIZE, 1, .UNCOMPRESSED_R8G8B8A8})
@@ -263,7 +264,7 @@ build_gpu :: proc(app: ^App) {
 		app.face_tex = make([]i32, nf)
 		for &x in app.face_tex do x = -1
 	}
-	sel := selected_chart(app)
+	sel := chart_selection(app) // per chart (chartedit.odin), nil: none
 	for tex in -1 ..< i32(len(app.part_tex)) {
 		count := 0
 		for x in app.face_tex do if x == tex do count += 1
@@ -296,6 +297,9 @@ build_gpu :: proc(app: ^App) {
 		}
 	}
 
+	// The file's polygon edges, for the wireframe (each edge once in 3D; in UV
+	// space only once there are UVs, so a file without UVs shows them too).
+	build_poly_wire(app, r, has_uv)
 	if !has_uv do return
 	for s in r.seams {
 		a := display_pos(app, m.positions[s[0]])
@@ -310,23 +314,9 @@ build_gpu :: proc(app: ^App) {
 		count[e] += 1
 	}
 	for e, k in count do if k == 1 do append(&app.outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
-	// The file's polygon edges, for the wireframe (each edge once in 3D).
-	if app.params.keep_polygons do if inner := polygon_inner_edges(m^, context.temp_allocator); inner != nil {
-		seen := make(map[[2]u32]bool, len(m.indices) / 2, context.temp_allocator)
-		for c in 0 ..< len(m.indices) do if !inner[c] {
-			c2 := c - c % 3 + (c + 1) % 3
-			va, vb := m.indices[c], m.indices[c2]
-			key := [2]u32{min(va, vb), max(va, vb)}
-			if !(key in seen) {
-				seen[key] = true
-				append(&app.poly_wire3d, [2][3]f32{display_pos(app, m.positions[va]), display_pos(app, m.positions[vb])})
-			}
-			append(&app.poly_wire_uv, [2][2]f32{r.uvs[r.uv_index[c]], r.uvs[r.uv_index[c2]]})
-		}
-	}
-	// The selected chart's border, drawn brighter.
-	if sel >= 0 {
-		for t in 0 ..< nf do if r.face_chart[t] == sel do for k in 0 ..< 3 {
+	// The selected charts' borders, drawn brighter.
+	if sel != nil {
+		for t in 0 ..< nf do if ch := r.face_chart[t]; ch >= 0 && sel[ch] do for k in 0 ..< 3 {
 			e := [2]u32{r.uv_index[3 * t + k], r.uv_index[3 * t + (k + 1) % 3]}
 			if e[0] > e[1] do e[0], e[1] = e[1], e[0]
 			if count[e] == 1 {
@@ -338,9 +328,30 @@ build_gpu :: proc(app: ^App) {
 	}
 }
 
+// The wireframe of the file's polygons (no diagonals): in 3D always, in UV
+// space when there are UVs. Empty without polygons (the triangles are drawn).
+@(private = "file")
+build_poly_wire :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool) {
+	m := &app.mesh
+	if !app.params.keep_polygons do return
+	inner := polygon_inner_edges(m^, context.temp_allocator)
+	if inner == nil do return
+	seen := make(map[[2]u32]bool, len(m.indices) / 2, context.temp_allocator)
+	for c in 0 ..< len(m.indices) do if !inner[c] {
+		c2 := c - c % 3 + (c + 1) % 3
+		va, vb := m.indices[c], m.indices[c2]
+		key := [2]u32{min(va, vb), max(va, vb)}
+		if !(key in seen) {
+			seen[key] = true
+			append(&app.poly_wire3d, [2][3]f32{display_pos(app, m.positions[va]), display_pos(app, m.positions[vb])})
+		}
+		if has_uv do append(&app.poly_wire_uv, [2][2]f32{r.uvs[r.uv_index[c]], r.uvs[r.uv_index[c2]]})
+	}
+}
+
 // Corner ci of the model into slot gi of a part's two meshes.
 @(private = "file")
-build_corner :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, g3_, guv_: ^rl.Mesh, ci, gi: int, sel: i32) {
+build_corner :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, g3_, guv_: ^rl.Mesh, ci, gi: int, sel: []bool) {
 	m := &app.mesh
 	g3, guv := g3_, guv_
 	{
@@ -352,8 +363,8 @@ build_corner :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, g3_, guv_: ^rl.
 		col := [4]u8{255, 255, 255, 255}
 		switch app.view {
 		case .Checker, .Texture:
-		case .Stretch: col = has_uv ? heat_color(r.face_heat[t]) : {128, 128, 128, 255}
-		case .Charts: col = has_uv ? chart_color(r.face_chart[t]) : {128, 128, 128, 255}
+		case .Stretch: col = has_uv ? theme_heat_color(r.face_heat[t]) : {128, 128, 128, 255}
+		case .Charts: col = has_uv ? theme_chart_color(r.face_chart[t]) : {128, 128, 128, 255}
 		case .Hidden:
 			g := u8(40 + 215 * clamp(app.vis[m.indices[ci]], 0, 1))
 			col = {g, g, g, 255}
@@ -376,7 +387,7 @@ build_corner :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, g3_, guv_: ^rl.
 		}
 		// The selected chart is tinted warm, except where a texture is shown (the
 		// tint would change its colours; the outline marks it there).
-		if sel >= 0 && has_uv && r.face_chart[t] == sel && app.view != .Checker && app.view != .Texture {
+		if sel != nil && has_uv && r.face_chart[t] >= 0 && sel[r.face_chart[t]] && app.view != .Checker && app.view != .Texture {
 			col = {u8(f32(col.r) * 0.6 + 102), u8(f32(col.g) * 0.6 + 80), u8(f32(col.b) * 0.6 + 20), 255}
 		}
 		for k in 0 ..< 3 {
@@ -419,18 +430,19 @@ load_texture :: proc(app: ^App, path: string) {
 	rl.GenTextureMipmaps(&tex)
 	rl.SetTextureFilter(tex, .TRILINEAR)
 	rl.SetTextureWrap(tex, .REPEAT)
-	// A chart is selected: the texture goes on that chart only.
-	if sel := selected_chart(app); sel >= 0 && len(app.face_tex) == triangle_count(app.mesh) {
+	// Charts are selected: the texture goes on those charts only.
+	if sel := chart_selection(app); sel != nil && len(app.face_tex) == triangle_count(app.mesh) {
 		r, _ := displayed(app)
 		append(&app.part_tex, Part_Texture{tex, strings.clone(filepath.base(path))})
 		idx := i32(len(app.part_tex) - 1)
 		faces := 0
-		for ch, f in r.face_chart do if ch == sel { app.face_tex[f] = idx; faces += 1 }
+		for ch, f in r.face_chart do if ch >= 0 && sel[ch] { app.face_tex[f] = idx; faces += 1 }
 		free_unused_part_textures(app)
 		app.view = .Texture
 		build_gpu(app)
-		set_status(app, "Texture %s (%dx%d) on chart %d (%d triangles)  -  Del removes it; drop onto empty space for the whole model",
-			filepath.base(path), tex.width, tex.height, sel, faces)
+		charts, _ := selection_size(app)
+		set_status(app, "Texture %s (%dx%d) on %d chart%s (%d triangles)  -  Del removes it; drop onto empty space for the whole model; Save bakes it into <name>_uv_texture.png",
+			filepath.base(path), tex.width, tex.height, charts, charts == 1 ? "" : "s", faces)
 		return
 	}
 	if app.has_user_tex do rl.UnloadTexture(app.user_tex)
@@ -465,33 +477,35 @@ free_unused_part_textures :: proc(app: ^App) {
 	for &x in app.face_tex do if x >= 0 do x = remap[x]
 }
 
-// Removes the selected chart's own texture: it shows the model's again.
+// Removes the selected charts' own textures: they show the model's again.
 clear_chart_texture :: proc(app: ^App) {
-	sel := selected_chart(app)
-	if sel < 0 || len(app.face_tex) != triangle_count(app.mesh) do return
+	sel := chart_selection(app)
+	if sel == nil || len(app.face_tex) != triangle_count(app.mesh) do return
 	r, _ := displayed(app)
 	any := false
-	for ch, f in r.face_chart do if ch == sel && app.face_tex[f] >= 0 { app.face_tex[f] = -1; any = true }
+	for ch, f in r.face_chart do if ch >= 0 && sel[ch] && app.face_tex[f] >= 0 { app.face_tex[f] = -1; any = true }
 	if !any do return
 	free_unused_part_textures(app)
 	build_gpu(app)
-	set_status(app, "The selected chart shows the model's texture again")
+	set_status(app, "The selected charts show the model's texture again")
 }
 
-// Selects the chart under the mouse in the UV view, or none.
-pick_chart_uv :: proc(app: ^App, area: rl.Rectangle, mouse: [2]f32) {
+// Selects the chart under the mouse in the UV view, or none. add (Ctrl):
+// adds it to the selection, or removes it.
+pick_chart_uv :: proc(app: ^App, area: rl.Rectangle, mouse: [2]f32, add := false) {
 	r, ok := displayed(app)
-	app.sel_face = -1
+	face := -1
 	if ok {
 		p := screen_to_uv(app, area, mouse)
 		for t in 0 ..< len(r.face_chart) {
 			a, b, c := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
 			cross2 :: proc(o, x, y: [2]f32) -> f32 { return (x.x - o.x) * (y.y - o.y) - (x.y - o.y) * (y.x - o.x) }
 			d1, d2, d3 := cross2(a, b, p), cross2(b, c, p), cross2(c, a, p)
-			if (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0) { app.sel_face = t; break }
+			if (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0) { face = t; break }
 		}
 	}
-	if app.sel_face >= 0 do frame_chart(app) // the 3D view jumps to it
+	select_face(app, face, add)
+	if app.sel_face >= 0 && !add do frame_chart(app) // the 3D view jumps to it
 	after_pick(app)
 }
 
@@ -526,13 +540,14 @@ frame_chart :: proc(app: ^App) {
 	}
 }
 // Selects the chart of the face under the mouse in the 3D view, or none.
-pick_chart_3d :: proc(app: ^App, area: rl.Rectangle, mouse: [2]f32) {
-	app.sel_face = -1
+pick_chart_3d :: proc(app: ^App, area: rl.Rectangle, mouse: [2]f32, add := false) {
+	face := -1
 	if _, ok := displayed(app); ok && app.has_mesh {
 		brush_prepare(&app.brush, app.mesh)
 		origin, dir := view_ray(app, {area.x, area.y, area.width, area.height}, mouse)
-		if face, _, _, hit := brush_pick(&app.brush, app.mesh, origin, dir); hit do app.sel_face = face
+		if f, _, _, hit := brush_pick(&app.brush, app.mesh, origin, dir); hit do face = f
 	}
+	select_face(app, face, add)
 	after_pick(app)
 }
 
@@ -541,15 +556,18 @@ after_pick :: proc(app: ^App) {
 	build_gpu(app)
 	sel := selected_chart(app)
 	if sel < 0 { set_status(app, "No chart selected  -  a dropped texture goes on the whole model"); return }
+	charts, faces := selection_size(app)
+	if charts > 1 {
+		set_status(app, "%d charts selected (%d triangles)  -  Ctrl+click adds or removes one; a dropped texture and Del apply to all; G R T Q edit them in the UV view", charts, faces)
+		return
+	}
 	r, _ := displayed(app)
-	faces := 0
 	own := ""
 	for ch, f in r.face_chart do if ch == sel {
-		faces += 1
 		if x := app.face_tex[f]; x >= 0 do own = app.part_tex[x].name
 	}
 	if own != "" do set_status(app, "Chart %d selected (%d triangles, texture %s)  -  drop a texture to replace it, Del removes it", sel, faces, own)
-	else do set_status(app, "Chart %d selected (%d triangles)  -  drop a texture to put it on this chart only", sel, faces)
+	else do set_status(app, "Chart %d selected (%d triangles)  -  drop a texture to put it on this chart only; Ctrl+click selects more", sel, faces)
 }
 
 load_mesh :: proc(app: ^App, path: string) {
@@ -577,6 +595,7 @@ load_mesh :: proc(app: ^App, path: string) {
 	delete(app.face_tex)
 	app.face_tex = nil
 	app.sel_face = -1
+	chart_edit_destroy(&app.edit) // selection, UV edits and pins (chartedit.odin)
 	if app.has_result do unwrap_result_destroy(&app.result)
 	if app.has_original do unwrap_result_destroy(&app.original)
 	app.has_result = false
@@ -596,8 +615,9 @@ load_mesh :: proc(app: ^App, path: string) {
 		seam_marks_destroy(&app.marks)
 		app.marks = saved
 		rebuild_mark_lines(app)
-		painted = found == total ? fmt.tprintf(", %d painted marks loaded", found) : fmt.tprintf(", %d of %d painted marks loaded (the mesh changed)", found, total)
+		painted = total == 0 ? "" : found == total ? fmt.tprintf(", %d painted marks loaded", found) : fmt.tprintf(", %d of %d painted marks loaded (the mesh changed)", found, total)
 	}
+	painted = fmt.tprintf("%s%s", painted, pins_load(app, path)) // pinned charts, same file
 	build_gpu(app)
 	own := app.has_original ? fmt.tprintf("its own UVs: %s", describe_uvs(app.original)) : "no UVs yet"
 	set_status(app, "%s  %d vertices, %d triangles, %s%s  -  press Unwrap (or Space)",
@@ -632,7 +652,7 @@ start_job :: proc(app: ^App) {
 	job.marks = seam_marks_clone(app.marks)
 	// Painted marks are kept with the model (seammarks.odin); only when they
 	// changed, so a model nobody painted gets no extra file.
-	if app.marks.version != app.last_marks do _ = seam_marks_save(seam_marks_path(app.mesh_path), app.mesh, app.marks)
+	if app.marks.version != app.last_marks do _ = save_marks_and_pins(app, app.mesh_path) // with the pins (chartedit.odin)
 	app.last_marks = app.marks.version
 	job.params = app.params
 	app.last_params = app.params
@@ -664,10 +684,12 @@ poll_job :: proc(app: ^App) {
 	if app.has_result do unwrap_result_destroy(&app.result)
 	app.result = job.result
 	app.has_result = true
+	pinned := chart_edit_new_result(app) // pinned charts back in place (chartedit.odin)
 	build_gpu(app)
 	before := app.has_original ? fmt.tprintf("   (file's own UVs: %s)", describe_uvs(app.original)) : ""
 	again := app.result.repacked ? "  (packed again, seams kept)" : ""
 	if app.result.kept_charts > 0 do again = fmt.tprintf("  (%d of %d charts kept their place)", app.result.kept_charts, app.result.chart_count)
+	again = fmt.tprintf("%s%s", again, pinned)
 	if app.result.pack_cuts > 0 do again = fmt.tprintf("%s  (%d cuts to pack tighter)", again, app.result.pack_cuts)
 	if app.result.stacked > 0 do again = fmt.tprintf("%s  (%d charts stacked)", again, app.result.stacked)
 	if app.result.hidden > 0 do again = fmt.tprintf("%s  (%d hidden charts)", again, app.result.hidden)
@@ -693,16 +715,19 @@ default_out_path :: proc(mesh_path: string) -> string {
 save_output :: proc(app: ^App, path: string) {
 	if !app.has_result do return
 	layout := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), "_layout.png"}, context.temp_allocator)
-	ok := save_mesh(path, app.mesh, app.result.uvs, app.result.uv_index)
+	// Textures dropped on charts: baked into <name>_uv_texture.png, which the model's material uses (texbake.odin).
+	tex_path, baked, ok_tex := save_chart_texture(app, path)
+	ok := save_mesh(path, app.mesh, app.result.uvs, app.result.uv_index, baked && ok_tex ? filepath.base(tex_path) : "")
 	// The painted marks go with the saved model too (opening it later brings them back).
-	if ok && app.marks.version > 0 do _ = seam_marks_save(seam_marks_path(path), app.mesh, app.marks)
+	if ok && (app.marks.version > 0 || len(app.edit.pins) > 0) do _ = save_marks_and_pins(app, path)
+	tex_note := baked ? (ok_tex ? fmt.tprintf(", %s", filepath.base(tex_path)) : fmt.tprintf("  (FAILED to write %s)", filepath.base(tex_path))) : ""
 	if !app.save_png {
-		if ok do set_status(app, "Saved %s", filepath.base(path))
+		if ok do set_status(app, "Saved %s%s", filepath.base(path), tex_note)
 		else do set_status(app, "FAILED to save %s", path)
 		return
 	}
 	ok_png := ok && save_layout_png(app.mesh, app.result, min(app.params.resolution, 4096), layout)
-	if ok && ok_png do set_status(app, "Saved %s and %s", filepath.base(path), filepath.base(layout))
+	if ok && ok_png do set_status(app, "Saved %s and %s%s", filepath.base(path), filepath.base(layout), tex_note)
 	else do set_status(app, "FAILED to save %s", ok ? layout : path)
 }
 
@@ -758,7 +783,7 @@ draw_mesh_with :: proc(app: ^App, mesh: rl.Mesh, part: i32, light: [3]f32, flat:
 		rlgl.DrawRenderBatchActive()
 		rlgl.EnableWireMode()
 		app.material.maps[0].texture = white_texture()
-		app.material.maps[0].color = {0, 0, 0, 255}
+		app.material.maps[0].color = theme.wire
 		one: f32 = 1
 		rl.SetShaderValue(app.shader, app.loc_flat, &one, .FLOAT)
 		rl.DrawMesh(mesh, app.material, rl.Matrix(1))
@@ -795,7 +820,7 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 	if app.wire && poly_wire do for s in app.poly_wire3d {
 		a := s[0] + (eye - s[0]) * 0.002
 		b := s[1] + (eye - s[1]) * 0.002
-		rl.DrawLine3D(a, b, {0, 0, 0, 255})
+		rl.DrawLine3D(a, b, theme.wire)
 	}
 	if app.show_seams {
 		// Pulled slightly towards the eye so they win against the surface.
@@ -809,16 +834,16 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 	for s in app.field_lines {
 		a := s[0] + (eye - s[0]) * 0.003
 		b := s[1] + (eye - s[1]) * 0.003
-		rl.DrawLine3D(a, b, {255, 235, 160, 255})
+		rl.DrawLine3D(a, b, theme.field_lines)
 	}
 	// The selected chart's border (yellow).
 	for s in app.sel_lines {
 		a := s[0] + (eye - s[0]) * 0.005
 		b := s[1] + (eye - s[1]) * 0.005
-		rl.DrawLine3D(a, b, rl.Color{255, 220, 120, 255})
+		rl.DrawLine3D(a, b, theme.selection)
 	}
 	// Painted seams (magenta) and the brush cursor.
-	PAINTED :: rl.Color{255, 60, 200, 255}
+	PAINTED := theme.painted
 	for s in app.mark_lines {
 		a := s[0] + (eye - s[0]) * 0.006
 		b := s[1] + (eye - s[1]) * 0.006
@@ -834,7 +859,7 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 		axis := linalg.cross([3]f32{0, 0, 1}, n)
 		angle := math.to_degrees(math.acos(clamp(n.z, -1, 1)))
 		if linalg.length(axis) < 1e-6 do axis = {1, 0, 0}
-		colour := app.brush.mode == .Cut ? PAINTED : app.brush.mode == .Keep ? rl.Color{90, 160, 255, 255} : rl.Color{255, 255, 255, 255}
+		colour := app.brush.mode == .Cut ? PAINTED : app.brush.mode == .Keep ? theme.keep_brush : theme.text_bright
 		rl.DrawCircle3D(p, radius, linalg.normalize(axis), angle, colour)
 	}
 	end_view()
@@ -868,8 +893,8 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 	rlgl.DisableBackfaceCulling() // mirrored charts face the other way
 
 	// The 0..1 square: black, with a faint grid.
-	rl.DrawTriangle3D({0, 0, -1}, {1, 0, -1}, {1, 1, -1}, BLACK)
-	rl.DrawTriangle3D({0, 0, -1}, {1, 1, -1}, {0, 1, -1}, BLACK)
+	rl.DrawTriangle3D({0, 0, -1}, {1, 0, -1}, {1, 1, -1}, theme.uv_square)
+	rl.DrawTriangle3D({0, 0, -1}, {1, 1, -1}, {0, 1, -1}, theme.uv_square)
 	for i in 1 ..< 8 {
 		f := f32(i) / 8
 		rl.DrawLine3D({f, 0, -0.5}, {f, 1, -0.5}, ACCENT_DARK)
@@ -880,9 +905,10 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 	if has_uv {
 		poly_wire := len(app.poly_wire_uv) > 0
 		for g in app.gpu do draw_mesh_with(app, g.guv, g.tex, {0, 0, 1}, 1, app.wire && !poly_wire)
-		if app.wire && poly_wire do for e in app.poly_wire_uv do rl.DrawLine3D({e[0].x, e[0].y, 0.3}, {e[1].x, e[1].y, 0.3}, {0, 0, 0, 255})
+		if app.wire && poly_wire do for e in app.poly_wire_uv do rl.DrawLine3D({e[0].x, e[0].y, 0.3}, {e[1].x, e[1].y, 0.3}, theme.wire)
 		for e in app.outline do rl.DrawLine3D({e[0].x, e[0].y, 0.5}, {e[1].x, e[1].y, 0.5}, SEAM)
-		for e in app.sel_outline do rl.DrawLine3D({e[0].x, e[0].y, 0.6}, {e[1].x, e[1].y, 0.6}, rl.Color{255, 220, 120, 255})
+		for e in app.sel_outline do rl.DrawLine3D({e[0].x, e[0].y, 0.6}, {e[1].x, e[1].y, 0.6}, theme.selection)
+		chart_edit_draw_uv(app, 2 * half.x / area.width) // pinned charts (chartedit.odin)
 	}
 	sq := [5][3]f32{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {0, 0, 1}}
 	for i in 0 ..< 4 do rl.DrawLine3D(sq[i], sq[i + 1], ACCENT_MID)
@@ -900,7 +926,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	rl.SetTargetFPS(60)
 	rl.SetWindowMinSize(1100, 640)
 	rl.SetExitKey(.KEY_NULL)
-	theme_apply()
+	theme_problems := strings.clone(gui_theme_start(autotest_out != "")) // themefile.odin
+	defer delete(theme_problems)
 	defer theme_unload()
 
 	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true}
@@ -922,6 +949,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	app.material = rl.LoadMaterialDefault()
 	app.material.shader = app.shader
 	set_status(&app, "Drop a mesh (.obj, .gltf, .glb) into the window - or a texture to preview on it")
+	if theme_problems != "" do set_status(&app, "Theme: %s", theme_problems)
 	defer atlas_cache_destroy(&app.cache)
 	defer if app.job != nil do thread.join(app.job.thread) // runs first: the job may still be using the cache
 	if initial_file != "" do load_paths(&app, {initial_file})
@@ -942,7 +970,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			if prefs.split > 0 && prefs.split < 1 do pane_split = prefs.split
 		}
 	}
-	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split})
+	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split, theme = f32(theme_choice) + 1})
 	frame, phase := 0, 0
 
 	for !rl.WindowShouldClose() {
@@ -998,6 +1026,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					app.view = .Charts; app.wire = os.get_env("OZONE_WIRE", context.temp_allocator) != ""; build_gpu(&app)
 					shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); quit = true
 				}
+				// OZONE_NOUNWRAP=1: the model as loaded (no unwrap).
+				if os.get_env("OZONE_NOUNWRAP", context.temp_allocator) != "" { shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); quit = true }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "lines" { app.view = .Lines; app.show_seams = false; build_gpu(&app) }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "charts" { app.view = .Charts; build_gpu(&app) }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "field" { app.view = .Field; app.show_seams = false; build_gpu(&app) }
@@ -1036,6 +1066,30 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					}
 					pick_drop_target(&app, pos)
 					load_texture(&app, sel_tex)
+				}
+				// OZONE_SAVE=<model path>: Save there (with any chart textures baked).
+				if sp := os.get_env("OZONE_SAVE", context.temp_allocator); sp != "" { save_output(&app, sp); fmt.printfln("autotest: %s", app.status) }
+				// OZONE_EDITTEST=1: two charts selected (Ctrl+click), turned, re-packed, pinned (chartedit.odin).
+				if os.get_env("OZONE_EDITTEST", context.temp_allocator) != "" {
+					r := &app.result
+					// The two charts with the fewest triangles.
+					count := make([]int, r.chart_count + 1, context.temp_allocator)
+					for ch in r.face_chart do if ch >= 0 do count[ch] += 1
+					a, b := -1, -1
+					for ch in 0 ..< len(count) do if count[ch] > 0 {
+						if a < 0 || count[ch] < count[a] { b = a; a = ch } else if b < 0 || count[ch] < count[b] do b = ch
+					}
+					fa, fb := -1, -1
+					for ch, f in r.face_chart { if int(ch) == a && fa < 0 do fa = f; if int(ch) == b && fb < 0 do fb = f }
+					select_face(&app, fa, false)
+					select_face(&app, fb, true)
+					edit_rotate90(&app, 1)
+					repack_selection(&app)
+					fmt.printfln("autotest: %s", app.status)
+					pin_toggle(&app)
+					fmt.printfln("autotest: %s", app.status)
+					app.view = .Charts
+					build_gpu(&app)
 				}
 				shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); phase = 2
 			case phase == 2 && os.get_env("OZONE_PAINT", context.temp_allocator) == "wait":
@@ -1096,7 +1150,15 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 
 		ctrl := rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
-		if rl.IsKeyPressed(.SPACE) || rl.IsKeyPressed(.ENTER) do start_job(&app)
+		// Chart editing in the UV view (chartedit.odin): G R T Q L; while a G / R / T
+		// edit follows the mouse, the mouse, Space, Enter and Esc belong to it.
+		editing := false
+		{
+			_, auv := view_areas()
+			m := rl.GetMousePosition()
+			editing = chart_edit_frame(&app, auv, m, rl.CheckCollisionPointRec(m, auv), ctrl, false)
+		}
+		if !editing && (rl.IsKeyPressed(.SPACE) || rl.IsKeyPressed(.ENTER)) do start_job(&app)
 		if ctrl && rl.IsKeyPressed(.S) && app.has_result do save_output(&app, default_out_path(app.mesh_path))
 		if !ctrl && rl.IsKeyPressed(.C) { app.view = View((i32(app.view) + 1) % len(View)); build_gpu(&app) }
 		if !ctrl && rl.IsKeyPressed(.W) do app.wire = !app.wire
@@ -1105,10 +1167,10 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if !ctrl && rl.IsKeyPressed(.S) do app.brush.mode = .Cut
 		if !ctrl && rl.IsKeyPressed(.P) do app.brush.mode = .Keep
 		if !ctrl && rl.IsKeyPressed(.E) do app.brush.mode = .Erase
-		if rl.IsKeyPressed(.ESCAPE) {
+		if !editing && rl.IsKeyPressed(.ESCAPE) {
 			// Esc: brush off first, then the selection.
 			if app.brush.mode != .Off do app.brush.mode = .Off
-			else if app.sel_face >= 0 { app.sel_face = -1; build_gpu(&app); set_status(&app, "No chart selected") }
+			else if app.sel_face >= 0 { select_none(&app); build_gpu(&app); set_status(&app, "No chart selected") }
 		}
 		if rl.IsKeyPressed(.DELETE) || rl.IsKeyPressed(.BACKSPACE) do clear_chart_texture(&app)
 		// Brush size: the characters typed, not key positions, so it works on any keyboard
@@ -1119,7 +1181,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			case '+', ']': app.brush.radius = min(app.brush.radius * 1.25, 0.3)
 			}
 		}
-		if ctrl && rl.IsKeyPressed(.Z) && brush_undo(&app.brush, &app.marks) { rebuild_mark_lines(&app); build_gpu(&app) }
+		if ctrl && rl.IsKeyPressed(.Z) && !editing do undo_last(&app) // brush strokes and UV edits, newest first
 
 		// Re-run automatically once a control is released.
 		// Brush strokes don't count: they wait for Unwrap (Space), so several can be painted first.
@@ -1144,7 +1206,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if app.drag == .None && (on_left || on_middle) && rl.IsMouseButtonPressed(.LEFT) {
 			now := rl.GetTime()
 			if now - app.gap_click < 0.35 {
-				if on_left do pane_panel_w = PANEL_W
+				if on_left do pane_panel_w = theme.panel_width
 				else do pane_split = SPLIT
 			} else {
 				app.drag = on_left ? .Gap_Left : .Gap_Middle
@@ -1152,12 +1214,14 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.gap_click = now
 		}
 		rl.SetMouseCursor(on_left || on_middle || app.drag == .Gap_Left || app.drag == .Gap_Middle ? .RESIZE_EW : .DEFAULT)
-		if app.drag == .None {
+		on_buttons := rl.CheckCollisionPointRec(mouse, app.edit.header) // the selection's buttons in the UV view
+		if app.drag == .None && !editing && !on_buttons {
 			if brushing {
 				// Brush on: left paints, right orbits, middle pans.
 				if in3 && rl.IsMouseButtonPressed(.LEFT) {
 					brush_prepare(&app.brush, app.mesh)
 					brush_push_undo(&app.brush, app.marks)
+					edit_note_brush(&app)
 					app.brush.last_vertex = -1
 					app.drag = .Paint
 				}
@@ -1176,8 +1240,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if rl.IsMouseButtonPressed(.LEFT) || rl.IsMouseButtonPressed(.RIGHT) || rl.IsMouseButtonPressed(.MIDDLE) do app.press_pos = mouse
 		// A left click that didn't move selects the chart under the mouse (or none).
 		if rl.IsMouseButtonReleased(.LEFT) && linalg.length(mouse - app.press_pos) < 4 {
-			if app.drag == .UV_Pan do pick_chart_uv(&app, area_uv, mouse)
-			else if app.drag == .Orbit && !brushing do pick_chart_3d(&app, area3, mouse)
+			if app.drag == .UV_Pan do pick_chart_uv(&app, area_uv, mouse, ctrl)
+			else if app.drag == .Orbit && !brushing do pick_chart_3d(&app, area3, mouse, ctrl)
 		}
 		if !rl.IsMouseButtonDown(.LEFT) && !rl.IsMouseButtonDown(.RIGHT) && !rl.IsMouseButtonDown(.MIDDLE) do app.drag = .None
 		// Brush cursor and painting.
@@ -1480,6 +1544,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.brush.mode = Brush_Mode(bm)
 		}
 
+		panel_theme_choice(&app, &p) // themefile.odin
 		app.panel_h = panel_end(&p) - (area_p.y - app.panel_scroll)
 		ui_why = ""
 		rl.GuiUnlock()
@@ -1497,7 +1562,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		draw_view_uv(&app, area_uv)
 		rl.DrawRectangleLinesEx(area3, 1, ACCENT_DARK)
 		rl.DrawRectangleLinesEx(area_uv, 1, ACCENT_DARK)
-		draw_text(app.has_mesh ? fmt.tprintf("MODEL   %s", filepath.base(app.mesh_path)) : "MODEL", area3.x + 10, area3.y + 8, 15, ACCENT_MID)
+		draw_text(app.has_mesh ? fmt.tprintf("MODEL   %s", filepath.base(app.mesh_path)) : "MODEL", area3.x + 10, area3.y + 8, SMALL_SIZE, ACCENT_MID)
 		// What the colours mean, in the views that need it.
 		legend := ""
 		#partial switch app.view {
@@ -1507,29 +1572,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		case .Field: legend = "crosses: the field seams will follow   brighter = clearly directional curvature"
 		case .Texture: if !app.has_user_tex && len(app.part_tex) == 0 do legend = "drop a texture into the window (onto a chart: that chart only)"
 		}
-		if legend != "" && app.has_mesh do draw_text(legend, area3.x + 10, area3.y + 28, 15, ACCENT_DIM)
-		if app.has_mesh && app.marks.version != app.last_marks && app.job == nil do draw_text("painted seams waiting: press Unwrap (Space) to apply them", area3.x + 10, area3.y + (legend != "" ? 48 : 28), 15, rl.Color{255, 60, 200, 255})
+		if legend != "" && app.has_mesh do draw_text(legend, area3.x + 10, area3.y + 28, SMALL_SIZE, ACCENT_DIM)
+		if app.has_mesh && app.marks.version != app.last_marks && app.job == nil do draw_text("painted seams waiting: press Unwrap (Space) to apply them", area3.x + 10, area3.y + (legend != "" ? 48 : 28), SMALL_SIZE, theme.painted)
 		uv_title := app.has_result ? "UV" : app.has_original ? "UV  (the file's own)" : "UV"
-		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, 15, ACCENT_MID)
-		// The selected chart: what it carries, and its buttons, at the top of the UV view.
-		if sel := selected_chart(&app); sel >= 0 {
-			r, _ := displayed(&app)
-			faces := 0
-			own := ""
-			for ch, f in r.face_chart do if ch == sel {
-				faces += 1
-				if x := app.face_tex[f]; x >= 0 do own = app.part_tex[x].name
-			}
-			draw_text(fmt.tprintf("chart %d  (%d triangles)  %s", sel, faces, own != "" ? own : "the model's texture"), area_uv.x + 10, area_uv.y + 28, 15, ACCENT)
-			sp := panel_begin(area_uv.x + 10, area_uv.y + 48, area_uv.width - 20, 0)
-			sp.used = true
-			sp.x = sp.x0
-			if panel_button(&sp, "Remove texture", "Show the model's texture on this chart again (Del).", own != "") do clear_chart_texture(&app)
-			if panel_button(&sp, "Select none", "Clear the selection (Esc, or click empty space). A texture dropped anywhere but onto a chart then goes on the whole model.") {
-				app.sel_face = -1
-				build_gpu(&app)
-			}
-		}
+		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, SMALL_SIZE, ACCENT_MID)
+		// The selected charts: what they carry, and their buttons, at the top of the UV view.
+		chart_edit_header(&app, area_uv) // chartedit.odin
 		if !app.has_mesh {
 			ls := min(f32(220), area3.width * 0.4)
 			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {area3.x + area3.width / 2 - ls / 2, area3.y + area3.height / 2 - ls - 30, ls, ls}, {}, 0, rl.WHITE)
@@ -1538,10 +1586,11 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			hint := brushing ? "drag: paint   right-drag: orbit   Ctrl+wheel or + -: size   Ctrl+Z: undo   Esc: off" : "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset"
 			// Each hint stays inside its own view.
 			rl.BeginScissorMode(i32(area3.x), i32(area3.y), i32(area3.width), i32(area3.height))
-			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, 15, ACCENT_DIM)
+			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, SMALL_SIZE, ACCENT_DIM)
 			rl.EndScissorMode()
 			rl.BeginScissorMode(i32(area_uv.x), i32(area_uv.y), i32(area_uv.width), i32(area_uv.height))
-			draw_text("click: select   drag: pan   wheel: zoom", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, ACCENT_DIM)
+			uv_hint := app.sel_face >= 0 && app.has_result ? "Ctrl+click: add   G move   R rotate   T scale   Q 90°   L pin   Ctrl+Z undo" : "click: select   Ctrl+click: add   drag: pan   wheel: zoom"
+			draw_text(uv_hint, area_uv.x + 10, area_uv.y + area_uv.height - 24, SMALL_SIZE, ACCENT_DIM)
 			rl.EndScissorMode()
 		}
 		if app.job != nil {

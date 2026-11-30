@@ -79,13 +79,22 @@ brush.
 | C | Next view |
 | W | Wireframe |
 | F | Reset the 3D view |
-| 3D view | Click: select a chart. Drag: orbit. Right-drag: pan. Wheel: zoom |
-| UV view | Click: select a chart (the 3D view jumps to it). Drag: pan. Wheel: zoom |
-| Brush | S: Cut (paint a seam), P: Keep (no seams here), E: Erase, Esc: off. Ctrl + wheel or `+` `-`: size. Ctrl+Z: undo. Strokes apply on the next Unwrap |
-| Textures | Drop an image on the model to preview it; dropped on a chart, it goes on that chart only. Del removes a chart's texture |
+| 3D view | Click: select a chart. Ctrl+click: add or remove a chart. Drag: orbit. Right-drag: pan. Wheel: zoom |
+| UV view | Click: select a chart (the 3D view jumps to it). Ctrl+click: add or remove a chart. Drag: pan. Wheel: zoom |
+| G / R / T | With charts selected, mouse over the UV view: move / rotate / scale them with the mouse. Left click or Enter keeps it, right click or Esc cancels. Ctrl while rotating: 15° steps |
+| Q / Shift+Q | Turn the selected charts 90° counter-clockwise / clockwise |
+| L | Pin or unpin the selected charts: the next unwrap puts them back in place (if their faces are unchanged) and moves other charts out of their way |
+| Re-pack selection | Button above the UV view: pack only the selected charts into free space; the others stay |
+| Ctrl+Z | Undo the last brush stroke or chart edit |
+| Brush | S: Cut (paint a seam), P: Keep (no seams here), E: Erase, Esc: off. Ctrl + wheel or `+` `-`: size. Strokes apply on the next Unwrap |
+| Textures | Drop an image on the model to preview it; dropped on a chart, it goes on the selected charts only. Del removes the selected charts' textures. Save bakes chart textures into `<name>_uv_texture.png` |
 
-Painted seams are kept next to the model as `<model>.ozoneuv` and come back
-when it is opened again. Window and pane sizes are remembered.
+Chart edits change the last unwrap's UVs, stay inside the square, and are
+what Save writes; the next unwrap starts afresh except for pinned charts.
+Painted seams and pins are kept next to the model as `<model>.ozoneuv` and
+come back when it is opened again. Window and pane sizes and the theme are
+remembered. Colours and sizes come from a theme (VIEW > Theme: Dark, Light,
+or your own `theme.ini`); see `docs/gui.md`.
 
 ## The status line
 
@@ -129,8 +138,10 @@ Same settings as the GUI. Common options:
   (see `converters.ini`).
 - **Write:** GLB, glTF, FBX (binary 7.4), OBJ: one combined mesh with
   positions, normals and the new UVs.
-- Not supported: Draco and meshopt compression in glTF; writing back
-  materials, separate objects or extra UV sets.
+- Not supported: Draco and meshopt compression in glTF; writing back the
+  file's materials, separate objects or extra UV sets. The one material
+  written is the baked chart texture (OBJ via `.mtl`, glTF via an image URI;
+  FBX gets none, the PNG is written next to it).
 
 ## GPU
 
