@@ -50,6 +50,11 @@ Unwrap_Params :: struct {
 	keep_polygons: bool,     // the file's quads / polygons stay whole: no seam along their diagonals (quads.odin)
 	follow_field: f32,       // 0..1: seams follow the cross field, as in pattern making (crossfield.odin)
 	only_my_seams: bool,     // no seams but the painted ones and the file's (if taken): no automatic cuts; a piece that can't lie flat gets only the cut it needs
+	// Texel density and tiles (pack.odin, docs/density.md).
+	density:    f32,              // texels per model unit at `resolution`; 0 = the largest that fits one square
+	material_weight: [MAX_MATERIAL_WEIGHTS]f32, // per material: texel area factor (0 = 1, normal)
+	material_squares: Material_Squares, // each material packed on its own: own 0-1 square, or UDIM tiles side by side
+	stack_tile: Stack_Tile,       // with stack_offset: where copies go (U + 1, V + 1, V - 1)
 }
 
 Up_Axis :: enum i32 { Y, Z }
@@ -156,6 +161,9 @@ Unwrap_Result :: struct {
 	hidden:       int,  // hidden charts stacked onto a visible match or shrunk (hidden.odin)
 	plates:       int,  // thin plates given front, back and edge charts (plates.odin)
 	forced_cuts:  int,  // "Only my seams": charts that needed a cut nobody painted, to lie flat at all (closed, rings, handles)
+	tiles:        int,  // texture squares used (UDIM tiles, or one square per material); 1 normally
+	tiles_u, tiles_v: int, // UDIM tile columns and rows used
+	texel_density: f32, // texels per model unit at the packing size (unweighted charts; the largest group's with one square per material)
 	file_seams:   File_Seams, // seams taken from the file (fileseams.odin)
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts

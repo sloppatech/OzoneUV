@@ -275,6 +275,7 @@ obj_material :: proc(names: ^map[string]i32, m: ^Mesh, name: string) -> i32 {
 	id := i32(len(names))
 	names[strings.clone(name)] = id
 	append(&m.images, Material_Image{})
+	append(&m.material_names, strings.clone(name))
 	return id
 }
 
