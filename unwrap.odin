@@ -464,13 +464,48 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 	r.face_chart = make([]i32, triangle_count(m))
 	for t in 0 ..< len(r.face_chart) do r.face_chart[t] = out.vertexArray[out.indexArray[3 * t]].chartIndex
 
+	unmirror_charts(m, &r)
 	measure(m, &r)
 	if params.flatten != .Xatlas {
 		failed, lerr := reflatten_with_lscm(m, &r, params)
 		if lerr != "" do return r, lerr
 		r.lscm_failed = failed
+		unmirror_charts(m, &r)
 	}
 	return r, ""
+}
+
+// Charts that came out mirrored (most of their UV area turned the other way
+// than the surface: a texture would read backwards on them) are flipped back
+// across their own vertical centre line, so they stay where they were packed.
+// xatlas's pipeline mirrored 5-37% of the UV area. Every chart has its own
+// atlas vertices, so flipping one moves no other.
+unmirror_charts :: proc(m: Mesh, r: ^Unwrap_Result) {
+	n := r.chart_count
+	if n == 0 do return
+	signed := make([]f64, n, context.temp_allocator)
+	lo := make([]f32, n, context.temp_allocator)
+	hi := make([]f32, n, context.temp_allocator)
+	for i in 0 ..< n { lo[i] = max(f32); hi[i] = -max(f32) }
+	for t in 0 ..< triangle_count(m) {
+		ch := r.face_chart[t]
+		if ch < 0 || int(ch) >= n do continue
+		q0, q1, q2 := r.uvs[r.uv_index[3 * t]], r.uvs[r.uv_index[3 * t + 1]], r.uvs[r.uv_index[3 * t + 2]]
+		signed[ch] += f64(linalg.cross(q1 - q0, q2 - q0))
+		lo[ch] = min(lo[ch], q0.x, q1.x, q2.x)
+		hi[ch] = max(hi[ch], q0.x, q1.x, q2.x)
+	}
+	done := make([]bool, len(r.uvs), context.temp_allocator)
+	for t in 0 ..< triangle_count(m) {
+		ch := r.face_chart[t]
+		if ch < 0 || int(ch) >= n || signed[ch] >= 0 do continue
+		for k in 0 ..< 3 {
+			v := r.uv_index[3 * t + k]
+			if done[v] do continue
+			done[v] = true
+			r.uvs[v].x = lo[ch] + hi[ch] - r.uvs[v].x
+		}
+	}
 }
 
 // The file's own UVs as a result, so they can be shown and measured the same
