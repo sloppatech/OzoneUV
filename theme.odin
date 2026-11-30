@@ -7,51 +7,82 @@ package ozone
 // readable (5:1) instead of fading to grey. Seams keep a warm orange, which
 // stands out against the blue interface.
 
+import "core:math"
 import "core:strings"
 import rl "vendor:raylib"
 
-// Palette (contrast on BLACK in brackets).
-ACCENT        :: rl.Color{100, 185, 255, 255} // main text, active fill (9.7:1)
-ACCENT_BRIGHT :: rl.Color{185, 225, 255, 255} // hover text (14.9:1)
-ACCENT_MID    :: rl.Color{70, 140, 220, 255}  // borders, values (5.9:1)
-ACCENT_DIM    :: rl.Color{95, 130, 180, 255}  // disabled text, faint outlines (5.2:1)
-ACCENT_DARK   :: rl.Color{28, 52, 88, 255}    // disabled borders, faint lines
-PANEL         :: rl.Color{7, 12, 22, 255}     // control and pane background
-PANEL_HOVER   :: rl.Color{18, 34, 60, 255}
-BLACK         :: rl.Color{2, 4, 10, 255}      // window background (near-black navy)
-SEAM          :: rl.Color{255, 150, 40, 255}  // seams and chart outlines (9.4:1)
+// Palette: the current theme's colours (themefile.odin; the built-in Dark
+// values, contrast on BLACK, in brackets). Set by theme_set.
+ACCENT        := THEME_DARK.text        // main text, active fill (9.7:1)
+ACCENT_BRIGHT := THEME_DARK.text_bright // hover text (14.9:1)
+ACCENT_MID    := THEME_DARK.border      // borders, values (5.9:1)
+ACCENT_DIM    := THEME_DARK.text_dim    // disabled text, faint outlines (5.2:1)
+ACCENT_DARK   := THEME_DARK.line_dim    // disabled borders, faint lines
+PANEL         := THEME_DARK.panel       // control and pane background
+PANEL_HOVER   := THEME_DARK.panel_hover
+BLACK         := THEME_DARK.background  // window background (near-black navy)
+SEAM          := THEME_DARK.seam        // seams and chart outlines (9.4:1)
 WHITE        :: rl.Color{255, 255, 255, 255}
 
-FONT_SIZE  :: 18
-ROW_H      :: f32(27)
+FONT_SIZE  := THEME_DARK.font_size
+ROW_H      := THEME_DARK.row_height
+SMALL_SIZE := THEME_DARK.small_size // view titles, hints, notes
+
+// The whole current theme (the colours above are copies of its fields).
+theme := THEME_DARK
+theme_choice: Theme_Choice
 
 ui_font: rl.Font
 ui_font_loaded: bool
+@(private = "file") font_loaded_size: f32
+@(private = "file") font_loaded_name: string
 
 @(private = "file")
 col :: proc(c: rl.Color) -> i32 { return i32(rl.ColorToInt(c)) }
 
+// Makes `t` the current theme (copies its colours and sizes, reloads the
+// font if its file or size changed, sets raygui's style).
+theme_set :: proc(t: Theme) {
+	font := strings.clone(t.font)
+	delete(theme.font)
+	theme = t
+	theme.font = font
+	ACCENT, ACCENT_BRIGHT, ACCENT_MID, ACCENT_DIM, ACCENT_DARK = t.text, t.text_bright, t.border, t.text_dim, t.line_dim
+	PANEL, PANEL_HOVER, BLACK, SEAM = t.panel, t.panel_hover, t.background, t.seam
+	FONT_SIZE, ROW_H, SMALL_SIZE = t.font_size, t.row_height, t.small_size
+	ROW_STEP = ROW_H + 2
+	theme_apply()
+}
+
 theme_apply :: proc() {
-	// A crisp monospace system font if there is one; the built-in pixel font
-	// otherwise. ASCII plus the few symbols the status line uses.
-	codepoints: [dynamic]rune
-	defer delete(codepoints)
-	for r in rune(32) ..= 126 do append(&codepoints, r)
-	append(&codepoints, '°', '×', '…', '→', '–')
-	when ODIN_OS == .Windows {
-		for name in ([]string{"C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consolab.ttf", "C:/Windows/Fonts/consola.ttf"}) {
+	// A crisp monospace system font if there is one (or the theme's); the
+	// built-in pixel font otherwise. ASCII plus the few symbols the status line uses.
+	if !ui_font_loaded || font_loaded_size != FONT_SIZE || font_loaded_name != theme.font {
+		if ui_font_loaded do rl.UnloadFont(ui_font)
+		ui_font_loaded = false
+		delete(font_loaded_name)
+		font_loaded_name = strings.clone(theme.font)
+		font_loaded_size = FONT_SIZE
+		codepoints: [dynamic]rune
+		defer delete(codepoints)
+		for r in rune(32) ..= 126 do append(&codepoints, r)
+		append(&codepoints, '°', '×', '…', '→', '–') // ° × … → –
+		names := make([dynamic]string, context.temp_allocator)
+		if theme.font != "" do append(&names, theme.font)
+		when ODIN_OS == .Windows do append(&names, "C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consolab.ttf", "C:/Windows/Fonts/consola.ttf")
+		for name in names {
 			if !rl.FileExists(strings.clone_to_cstring(name, context.temp_allocator)) do continue
-			f := rl.LoadFontEx(strings.clone_to_cstring(name, context.temp_allocator), FONT_SIZE * 2, raw_data(codepoints), i32(len(codepoints)))
+			f := rl.LoadFontEx(strings.clone_to_cstring(name, context.temp_allocator), i32(FONT_SIZE * 2), raw_data(codepoints), i32(len(codepoints)))
 			if f.glyphCount > 0 {
 				ui_font = f
 				ui_font_loaded = true
 				rl.SetTextureFilter(ui_font.texture, .BILINEAR)
-				rl.GuiSetFont(ui_font)
 				break
 			}
 		}
+		if !ui_font_loaded do ui_font = rl.GetFontDefault()
+		rl.GuiSetFont(ui_font)
 	}
-	if !ui_font_loaded do ui_font = rl.GetFontDefault()
 
 	S :: proc(p: rl.GuiControlProperty, v: i32) { rl.GuiSetStyle(.DEFAULT, i32(p), v) }
 	D :: proc(p: rl.GuiDefaultProperty, v: i32) { rl.GuiSetStyle(.DEFAULT, i32(p), v) }
@@ -63,12 +94,12 @@ theme_apply :: proc() {
 	S(.TEXT_COLOR_FOCUSED, col(ACCENT_BRIGHT))
 	S(.BORDER_COLOR_PRESSED, col(ACCENT))
 	S(.BASE_COLOR_PRESSED, col(ACCENT))
-	S(.TEXT_COLOR_PRESSED, col(BLACK))
+	S(.TEXT_COLOR_PRESSED, col(theme.text_on_text))
 	S(.BORDER_COLOR_DISABLED, col(ACCENT_DARK))
 	S(.BASE_COLOR_DISABLED, col(BLACK))
 	S(.TEXT_COLOR_DISABLED, col(ACCENT_DIM))
 	S(.BORDER_WIDTH, 1)
-	D(.TEXT_SIZE, FONT_SIZE)
+	D(.TEXT_SIZE, i32(FONT_SIZE))
 	D(.TEXT_SPACING, 0)
 	D(.LINE_COLOR, col(ACCENT_MID))
 	D(.BACKGROUND_COLOR, col(BLACK))
@@ -111,10 +142,11 @@ Panel :: struct {
 	used:  bool, // something is on the current line
 }
 
-ROW_STEP :: ROW_H + 2
+ROW_STEP := THEME_DARK.row_height + 2
 GAP :: f32(10) // between controls on a line
 
-panel_begin :: proc(x, y, w: f32, label_w: f32 = 124) -> Panel {
+panel_begin :: proc(x, y, w: f32, label_w: f32 = -1) -> Panel {
+	label_w := label_w < 0 ? math.round(124 * FONT_SIZE / 18) : label_w // default: the label column grows with the font
 	return {x0 = x, w = w, col = x + label_w, x = x, y = y}
 }
 
@@ -128,10 +160,10 @@ panel_newline :: proc(p: ^Panel) {
 panel_section :: proc(p: ^Panel, title: string) {
 	panel_newline(p)
 	if p.y > 0 do p.y += 2
-	draw_text(title, p.x0, p.y + 1, 15, ACCENT_MID)
-	tw := text_width(title, 15)
-	rl.DrawRectangleRec({p.x0 + tw + 10, p.y + 9, p.w - tw - 10, 1}, ACCENT_DARK)
-	p.y += 20
+	draw_text(title, p.x0, p.y + 1, SMALL_SIZE, ACCENT_MID)
+	tw := text_width(title, SMALL_SIZE)
+	rl.DrawRectangleRec({p.x0 + tw + 10, p.y + math.round(SMALL_SIZE * 0.6), p.w - tw - 10, 1}, ACCENT_DARK)
+	p.y += SMALL_SIZE + 5
 }
 
 // A setting's name in the label column; the controls for it follow.
@@ -227,10 +259,10 @@ panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, ti
 // A line of text (smaller, wraps at the panel width).
 panel_note :: proc(p: ^Panel, text: string, color := ACCENT_DIM) {
 	panel_newline(p)
-	lines := wrap_text(text, p.w, 15)
+	lines := wrap_text(text, p.w, SMALL_SIZE)
 	for l in lines {
-		draw_text(l, p.x0, p.y, 15, color)
-		p.y += 18
+		draw_text(l, p.x0, p.y, SMALL_SIZE, color)
+		p.y += SMALL_SIZE + 3
 	}
 	p.y += 2
 }

@@ -186,10 +186,10 @@ make_checker :: proc() -> rl.Texture2D {
 	defer delete(px)
 	for y in 0 ..< SIZE do for x in 0 ..< SIZE {
 		i, j := x * CELLS / SIZE, (SIZE - 1 - y) * CELLS / SIZE // j counts up with v
-		v := 0.45 + 0.5 * f32(j) / (CELLS - 1)
+		v := theme.checker_dark + (theme.checker_bright - theme.checker_dark) * f32(j) / (CELLS - 1)
 		if (i + j) % 2 == 1 do v *= 0.72
-		col := hsv_to_rgb(f32(i) / CELLS, 0.45, v)
-		if x % (SIZE / CELLS) == 0 || y % (SIZE / CELLS) == 0 do col = {20, 20, 20, 255}
+		col := hsv_to_rgb(f32(i) / CELLS, theme.checker_saturation, v)
+		if x % (SIZE / CELLS) == 0 || y % (SIZE / CELLS) == 0 do col = transmute([4]u8)theme.checker_line
 		copy(px[4 * (y * SIZE + x):][:4], col[:])
 	}
 	tex := rl.LoadTextureFromImage(rl.Image{raw_data(px), SIZE, SIZE, 1, .UNCOMPRESSED_R8G8B8A8})
@@ -362,8 +362,8 @@ build_corner :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, g3_, guv_: ^rl.
 		col := [4]u8{255, 255, 255, 255}
 		switch app.view {
 		case .Checker, .Texture:
-		case .Stretch: col = has_uv ? heat_color(r.face_heat[t]) : {128, 128, 128, 255}
-		case .Charts: col = has_uv ? chart_color(r.face_chart[t]) : {128, 128, 128, 255}
+		case .Stretch: col = has_uv ? theme_heat_color(r.face_heat[t]) : {128, 128, 128, 255}
+		case .Charts: col = has_uv ? theme_chart_color(r.face_chart[t]) : {128, 128, 128, 255}
 		case .Hidden:
 			g := u8(40 + 215 * clamp(app.vis[m.indices[ci]], 0, 1))
 			col = {g, g, g, 255}
@@ -768,7 +768,7 @@ draw_mesh_with :: proc(app: ^App, mesh: rl.Mesh, part: i32, light: [3]f32, flat:
 		rlgl.DrawRenderBatchActive()
 		rlgl.EnableWireMode()
 		app.material.maps[0].texture = white_texture()
-		app.material.maps[0].color = {0, 0, 0, 255}
+		app.material.maps[0].color = theme.wire
 		one: f32 = 1
 		rl.SetShaderValue(app.shader, app.loc_flat, &one, .FLOAT)
 		rl.DrawMesh(mesh, app.material, rl.Matrix(1))
@@ -805,7 +805,7 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 	if app.wire && poly_wire do for s in app.poly_wire3d {
 		a := s[0] + (eye - s[0]) * 0.002
 		b := s[1] + (eye - s[1]) * 0.002
-		rl.DrawLine3D(a, b, {0, 0, 0, 255})
+		rl.DrawLine3D(a, b, theme.wire)
 	}
 	if app.show_seams {
 		// Pulled slightly towards the eye so they win against the surface.
@@ -819,16 +819,16 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 	for s in app.field_lines {
 		a := s[0] + (eye - s[0]) * 0.003
 		b := s[1] + (eye - s[1]) * 0.003
-		rl.DrawLine3D(a, b, {255, 235, 160, 255})
+		rl.DrawLine3D(a, b, theme.field_lines)
 	}
 	// The selected chart's border (yellow).
 	for s in app.sel_lines {
 		a := s[0] + (eye - s[0]) * 0.005
 		b := s[1] + (eye - s[1]) * 0.005
-		rl.DrawLine3D(a, b, rl.Color{255, 220, 120, 255})
+		rl.DrawLine3D(a, b, theme.selection)
 	}
 	// Painted seams (magenta) and the brush cursor.
-	PAINTED :: rl.Color{255, 60, 200, 255}
+	PAINTED := theme.painted
 	for s in app.mark_lines {
 		a := s[0] + (eye - s[0]) * 0.006
 		b := s[1] + (eye - s[1]) * 0.006
@@ -844,7 +844,7 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 		axis := linalg.cross([3]f32{0, 0, 1}, n)
 		angle := math.to_degrees(math.acos(clamp(n.z, -1, 1)))
 		if linalg.length(axis) < 1e-6 do axis = {1, 0, 0}
-		colour := app.brush.mode == .Cut ? PAINTED : app.brush.mode == .Keep ? rl.Color{90, 160, 255, 255} : rl.Color{255, 255, 255, 255}
+		colour := app.brush.mode == .Cut ? PAINTED : app.brush.mode == .Keep ? theme.keep_brush : theme.text_bright
 		rl.DrawCircle3D(p, radius, linalg.normalize(axis), angle, colour)
 	}
 	end_view()
@@ -878,8 +878,8 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 	rlgl.DisableBackfaceCulling() // mirrored charts face the other way
 
 	// The 0..1 square: black, with a faint grid.
-	rl.DrawTriangle3D({0, 0, -1}, {1, 0, -1}, {1, 1, -1}, BLACK)
-	rl.DrawTriangle3D({0, 0, -1}, {1, 1, -1}, {0, 1, -1}, BLACK)
+	rl.DrawTriangle3D({0, 0, -1}, {1, 0, -1}, {1, 1, -1}, theme.uv_square)
+	rl.DrawTriangle3D({0, 0, -1}, {1, 1, -1}, {0, 1, -1}, theme.uv_square)
 	for i in 1 ..< 8 {
 		f := f32(i) / 8
 		rl.DrawLine3D({f, 0, -0.5}, {f, 1, -0.5}, ACCENT_DARK)
@@ -890,9 +890,9 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 	if has_uv {
 		poly_wire := len(app.poly_wire_uv) > 0
 		for g in app.gpu do draw_mesh_with(app, g.guv, g.tex, {0, 0, 1}, 1, app.wire && !poly_wire)
-		if app.wire && poly_wire do for e in app.poly_wire_uv do rl.DrawLine3D({e[0].x, e[0].y, 0.3}, {e[1].x, e[1].y, 0.3}, {0, 0, 0, 255})
+		if app.wire && poly_wire do for e in app.poly_wire_uv do rl.DrawLine3D({e[0].x, e[0].y, 0.3}, {e[1].x, e[1].y, 0.3}, theme.wire)
 		for e in app.outline do rl.DrawLine3D({e[0].x, e[0].y, 0.5}, {e[1].x, e[1].y, 0.5}, SEAM)
-		for e in app.sel_outline do rl.DrawLine3D({e[0].x, e[0].y, 0.6}, {e[1].x, e[1].y, 0.6}, rl.Color{255, 220, 120, 255})
+		for e in app.sel_outline do rl.DrawLine3D({e[0].x, e[0].y, 0.6}, {e[1].x, e[1].y, 0.6}, theme.selection)
 	}
 	sq := [5][3]f32{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {0, 0, 1}}
 	for i in 0 ..< 4 do rl.DrawLine3D(sq[i], sq[i + 1], ACCENT_MID)
@@ -910,7 +910,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	rl.SetTargetFPS(60)
 	rl.SetWindowMinSize(1100, 640)
 	rl.SetExitKey(.KEY_NULL)
-	theme_apply()
+	theme_problems := strings.clone(gui_theme_start(autotest_out != "")) // themefile.odin
+	defer delete(theme_problems)
 	defer theme_unload()
 
 	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true}
@@ -932,6 +933,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	app.material = rl.LoadMaterialDefault()
 	app.material.shader = app.shader
 	set_status(&app, "Drop a mesh (.obj, .gltf, .glb) into the window - or a texture to preview on it")
+	if theme_problems != "" do set_status(&app, "Theme: %s", theme_problems)
 	defer atlas_cache_destroy(&app.cache)
 	defer if app.job != nil do thread.join(app.job.thread) // runs first: the job may still be using the cache
 	if initial_file != "" do load_paths(&app, {initial_file})
@@ -952,7 +954,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			if prefs.split > 0 && prefs.split < 1 do pane_split = prefs.split
 		}
 	}
-	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split})
+	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split, theme = f32(theme_choice) + 1})
 	frame, phase := 0, 0
 
 	for !rl.WindowShouldClose() {
@@ -1156,7 +1158,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if app.drag == .None && (on_left || on_middle) && rl.IsMouseButtonPressed(.LEFT) {
 			now := rl.GetTime()
 			if now - app.gap_click < 0.35 {
-				if on_left do pane_panel_w = PANEL_W
+				if on_left do pane_panel_w = theme.panel_width
 				else do pane_split = SPLIT
 			} else {
 				app.drag = on_left ? .Gap_Left : .Gap_Middle
@@ -1452,6 +1454,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.brush.mode = Brush_Mode(bm)
 		}
 
+		panel_theme_choice(&app, &p) // themefile.odin
 		app.panel_h = panel_end(&p) - (area_p.y - app.panel_scroll)
 		ui_why = ""
 		rl.GuiUnlock()
@@ -1469,7 +1472,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		draw_view_uv(&app, area_uv)
 		rl.DrawRectangleLinesEx(area3, 1, ACCENT_DARK)
 		rl.DrawRectangleLinesEx(area_uv, 1, ACCENT_DARK)
-		draw_text(app.has_mesh ? fmt.tprintf("MODEL   %s", filepath.base(app.mesh_path)) : "MODEL", area3.x + 10, area3.y + 8, 15, ACCENT_MID)
+		draw_text(app.has_mesh ? fmt.tprintf("MODEL   %s", filepath.base(app.mesh_path)) : "MODEL", area3.x + 10, area3.y + 8, SMALL_SIZE, ACCENT_MID)
 		// What the colours mean, in the views that need it.
 		legend := ""
 		#partial switch app.view {
@@ -1479,10 +1482,10 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		case .Field: legend = "crosses: the field seams will follow   brighter = clearly directional curvature"
 		case .Texture: if !app.has_user_tex && len(app.part_tex) == 0 do legend = "drop a texture into the window (onto a chart: that chart only)"
 		}
-		if legend != "" && app.has_mesh do draw_text(legend, area3.x + 10, area3.y + 28, 15, ACCENT_DIM)
-		if app.has_mesh && app.marks.version != app.last_marks && app.job == nil do draw_text("painted seams waiting: press Unwrap (Space) to apply them", area3.x + 10, area3.y + (legend != "" ? 48 : 28), 15, rl.Color{255, 60, 200, 255})
+		if legend != "" && app.has_mesh do draw_text(legend, area3.x + 10, area3.y + 28, SMALL_SIZE, ACCENT_DIM)
+		if app.has_mesh && app.marks.version != app.last_marks && app.job == nil do draw_text("painted seams waiting: press Unwrap (Space) to apply them", area3.x + 10, area3.y + (legend != "" ? 48 : 28), SMALL_SIZE, theme.painted)
 		uv_title := app.has_result ? "UV" : app.has_original ? "UV  (the file's own)" : "UV"
-		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, 15, ACCENT_MID)
+		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, SMALL_SIZE, ACCENT_MID)
 		// The selected chart: what it carries, and its buttons, at the top of the UV view.
 		if sel := selected_chart(&app); sel >= 0 {
 			r, _ := displayed(&app)
@@ -1492,7 +1495,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				faces += 1
 				if x := app.face_tex[f]; x >= 0 do own = app.part_tex[x].name
 			}
-			draw_text(fmt.tprintf("chart %d  (%d triangles)  %s", sel, faces, own != "" ? own : "the model's texture"), area_uv.x + 10, area_uv.y + 28, 15, ACCENT)
+			draw_text(fmt.tprintf("chart %d  (%d triangles)  %s", sel, faces, own != "" ? own : "the model's texture"), area_uv.x + 10, area_uv.y + 28, SMALL_SIZE, ACCENT)
 			sp := panel_begin(area_uv.x + 10, area_uv.y + 48, area_uv.width - 20, 0)
 			sp.used = true
 			sp.x = sp.x0
@@ -1510,10 +1513,10 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			hint := brushing ? "drag: paint   right-drag: orbit   Ctrl+wheel or + -: size   Ctrl+Z: undo   Esc: off" : "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset"
 			// Each hint stays inside its own view.
 			rl.BeginScissorMode(i32(area3.x), i32(area3.y), i32(area3.width), i32(area3.height))
-			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, 15, ACCENT_DIM)
+			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, SMALL_SIZE, ACCENT_DIM)
 			rl.EndScissorMode()
 			rl.BeginScissorMode(i32(area_uv.x), i32(area_uv.y), i32(area_uv.width), i32(area_uv.height))
-			draw_text("click: select   drag: pan   wheel: zoom", area_uv.x + 10, area_uv.y + area_uv.height - 24, 15, ACCENT_DIM)
+			draw_text("click: select   drag: pan   wheel: zoom", area_uv.x + 10, area_uv.y + area_uv.height - 24, SMALL_SIZE, ACCENT_DIM)
 			rl.EndScissorMode()
 		}
 		if app.job != nil {
