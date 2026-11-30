@@ -24,9 +24,17 @@ Mesh :: struct {
 	face_material: [dynamic]i32,            // per triangle: index into images (-1: none); empty if unknown
 	images:        [dynamic]Material_Image, // per material: its base colour texture (empty if it has none)
 	face_poly:     [dynamic]i32, // per triangle: the file's polygon it came from (consecutive); empty if all were triangles (quads.odin)
+	// For the export only (exportmeta.odin): the file's objects and materials.
+	objects:       [dynamic]Mesh_Object,   // empty if unknown
+	face_object:   [dynamic]i32,           // per triangle: index into objects; empty if unknown
+	materials:     [dynamic]Mesh_Material, // every material of the file (unlike images, kept without textures)
+	face_mat:      [dynamic]i32,           // per triangle: index into materials (-1: none); empty if unknown
+	mtllibs:       [dynamic]string,        // OBJ: the mtllib files, as resolved paths
+	embedded:      [dynamic][]u8,          // textures embedded in the source (Mesh_Material.embedded), each once
 }
 
 mesh_destroy :: proc(m: ^Mesh) {
+	mesh_export_info_destroy(m)
 	delete(m.positions)
 	delete(m.indices)
 	delete(m.normals)
@@ -143,6 +151,12 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 	poly_count: i32 // the polygon being added (Mesh.face_poly)
 	defer delete(tri_mat)
 	current_mat: i32 = -1
+	// Objects ("o") and groups ("g") for the export: one Mesh_Object per pair.
+	obj_ids := make(map[[2]string]i32)
+	defer { for k in obj_ids { delete(k[0]); delete(k[1]) }; delete(obj_ids) }
+	cur_o, cur_g := "", ""
+	defer { delete(cur_o); delete(cur_g) }
+	cur_obj: i32 = -1
 
 	text := string(data)
 	line_no := 0
@@ -174,6 +188,11 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 			current_mat = obj_material(&mat_names, &b.mesh, name)
 		case "mtllib":
 			append(&mtl_files, strings.clone(strings.trim_space(line[len("mtllib"):])))
+		case "o", "g":
+			name := strings.trim_space(line[1:])
+			if fields[0] == "o" { delete(cur_o); cur_o = strings.clone(name) }
+			else { delete(cur_g); cur_g = strings.clone(name) }
+			cur_obj = -1 // looked up at the next face
 		case "vn":
 			if len(fields) < 4 do continue
 			n: [3]f32
@@ -206,8 +225,18 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 				}
 				append(&face, c)
 			}
+			if cur_obj < 0 {
+				key := [2]string{cur_o, cur_g}
+				found: bool
+				if cur_obj, found = obj_ids[key]; !found {
+					cur_obj = i32(len(b.mesh.objects))
+					obj_ids[{strings.clone(cur_o), strings.clone(cur_g)}] = cur_obj
+					append(&b.mesh.objects, Mesh_Object{name = strings.clone(cur_o), group = strings.clone(cur_g), world = linalg.MATRIX4F32_IDENTITY})
+				}
+			}
 			// Fan triangulation (fine for the convex polygons OBJ files hold).
 			for k in 1 ..< len(face) - 1 {
+				append(&b.mesh.face_object, cur_obj)
 				append(&tri_mat, current_mat)
 				append(&b.mesh.face_poly, poly_count)
 				for c in ([3]Corner{face[0], face[k], face[k + 1]}) {
@@ -229,7 +258,15 @@ load_obj :: proc(path: string) -> (m: Mesh, ok: bool) {
 	if all_have_normal do for n in corner_n do append(&b.mesh.normals, linalg.normalize0(n))
 	if len(mat_names) > 0 {
 		for t in tri_mat do append(&b.mesh.face_material, t)
+		// For the export: the material names (in id order) and every triangle's.
+		resize(&b.mesh.materials, len(mat_names))
+		for name, id in mat_names do b.mesh.materials[id] = Mesh_Material{name = strings.clone(name), color = 1}
+		for t in tri_mat do append(&b.mesh.face_mat, t)
 		load_mtl_textures(path, mtl_files[:], mat_names, &b.mesh)
+	}
+	for f in mtl_files {
+		p, _ := filepath.join({filepath.dir(path), f}, context.temp_allocator)
+		append(&b.mesh.mtllibs, strings.clone(p))
 	}
 	return b.mesh, true
 }
@@ -251,6 +288,9 @@ load_mtl_textures :: proc(obj_path: string, files: []string, names: map[string]i
 			switch {
 			case strings.has_prefix(line, "newmtl"):
 				current = names[strings.trim_space(line[len("newmtl"):])] or_else -1
+			case strings.has_prefix(line, "Kd ") && current >= 0:
+				f := strings.fields(line, context.temp_allocator)
+				if len(f) >= 4 do for k in 0 ..< 3 do m.materials[current].color[k], _ = strconv.parse_f32(f[1 + k])
 			case strings.has_prefix(line, "map_Kd") && current >= 0 && m.images[current].w == 0:
 				rest := strings.trim_space(line[len("map_Kd"):])
 				fields := strings.fields(rest, context.temp_allocator)
@@ -263,52 +303,15 @@ load_mtl_textures :: proc(obj_path: string, files: []string, names: map[string]i
 				if img.w == 0 {
 					p2, _ := filepath.join({dir, filepath.base(name)}, context.temp_allocator)
 					img = image_from_file(p2)
+					if img.w > 0 do p = p2
 				}
 				m.images[current] = img
+				delete(m.materials[current].texture)
+				m.materials[current].texture = strings.clone(p)
 			}
 		}
 	}
 }
-
-// Writes the mesh with a new set of UVs. `uv_index` gives, per corner, which
-// entry of `uvs` it uses (so corners on both sides of a seam can differ).
-save_obj :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool {
-	sb := strings.builder_make()
-	defer strings.builder_destroy(&sb)
-	fmt.sbprintln(&sb, "# Written by OzoneUV (UV unwrapper)")
-	for p in m.positions do fmt.sbprintf(&sb, "v %.6f %.6f %.6f\n", p.x, p.y, p.z)
-	for t in uvs do fmt.sbprintf(&sb, "vt %.6f %.6f\n", t.x, t.y)
-	// Normals deduplicated, so hard edges survive without a normal per corner.
-	normal_ids := make(map[[3]f32]int)
-	defer delete(normal_ids)
-	nidx := make([]int, len(m.normals))
-	defer delete(nidx)
-	for n, i in m.normals {
-		id, found := normal_ids[n]
-		if !found {
-			id = len(normal_ids)
-			normal_ids[n] = id
-			fmt.sbprintf(&sb, "vn %.5f %.5f %.5f\n", n.x, n.y, n.z)
-		}
-		nidx[i] = id
-	}
-	// The file's polygons again (quads.odin); a polygon that can't be written
-	// whole (a seam inside it) as its triangles.
-	write_face :: proc(sb: ^strings.Builder, m: Mesh, uv_index: []u32, nidx: []int, corners: []int) {
-		fmt.sbprint(sb, "f")
-		for c in corners do fmt.sbprintf(sb, " %d/%d/%d", m.indices[c] + 1, uv_index[c] + 1, nidx[c] + 1)
-		fmt.sbprintln(sb)
-	}
-	for r in polygon_ranges(m) {
-		if corners, ok := polygon_outline(m, r, uv_index); ok {
-			write_face(&sb, m, uv_index, nidx, corners)
-		} else {
-			for t in r.x ..< r.y do write_face(&sb, m, uv_index, nidx, {3 * t, 3 * t + 1, 3 * t + 2})
-		}
-	}
-	return os.write_entire_file(path, sb.buf[:]) == nil
-}
-
 
 // ---------------------------------------------------------------------------
 // Normals

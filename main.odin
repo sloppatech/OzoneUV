@@ -30,6 +30,7 @@ OzoneUV IN OUT [options]        unwrap IN and write OUT
     IN:  .obj .gltf .glb .fbx .dae (others through converters.ini, e.g. .blend)
     OUT: .glb .gltf .fbx .obj (by extension)
 OzoneUV --selftest              run the built-in tests
+OzoneUV --describe FILE         list a model's objects and materials
 OzoneUV --make-test OUT.obj [cube|sphere] [N]   write a test mesh
 
 Packing
@@ -40,6 +41,14 @@ Packing
   --pack-cuts C        off | few (default) | more: cut charts that hold the
                        packing back; seams grow by at most 30% / 50%
   --layout PNG         also write the UV layout as an image
+
+Export
+  --lightmap [RES]     also write a second UV set for lightmaps (UV1 /
+                       TEXCOORD_1 / FBX UV layer 1; OBJ: <OUT>_lightmap.obj):
+                       no overlaps, packed for RES texels (default 128)
+  --lightmap-padding P texels between lightmap charts (default 2, at least 2)
+  --drop-stacked-copies  leave the faces of stacked copies out of the file
+                       (e.g. for a bake mesh)
 
 Seams
   --quality Q          0 = fewest seams .. 1 = least stretch (default 0.4)
@@ -81,6 +90,9 @@ cli :: proc(args: []string) -> int {
 		return 0
 	case "--selftest":
 		return selftest()
+	case "--describe":
+		if len(args) < 2 { fmt.eprint(USAGE); return 2 }
+		return describe_model(args[1])
 	case "--bench-solver":
 		bench_solver()
 		return 0
@@ -102,6 +114,8 @@ cli :: proc(args: []string) -> int {
 	in_path, out_path := args[0], args[1]
 	params := DEFAULT_UNWRAP
 	layout := ""
+	lightmap_res, lightmap_pad := 0, LIGHTMAP_PADDING // 0: no lightmap UVs
+	drop_copies := false
 	for i := 2; i < len(args); i += 1 {
 		next :: proc(args: []string, i: ^int) -> string {
 			i^ += 1
@@ -196,6 +210,13 @@ cli :: proc(args: []string) -> int {
 				return 2
 			}
 		case "--layout":    layout = next(args, &i)
+		case "--lightmap":
+			lightmap_res = LIGHTMAP_RES
+			if i + 1 < len(args) {
+				if v, ok := strconv.parse_int(args[i + 1]); ok { lightmap_res = v; i += 1 }
+			}
+		case "--lightmap-padding": lightmap_pad, _ = strconv.parse_int(next(args, &i))
+		case "--drop-stacked-copies": drop_copies = true
 		case:
 			fmt.eprintf("unknown option %s\n%s", args[i], USAGE)
 			return 2
@@ -268,8 +289,31 @@ cli :: proc(args: []string) -> int {
 	if r.slim_iterations > 0 do fmt.printfln("SLIM: %d iterations over all charts, %d started from Tutte", r.slim_iterations, r.slim_tutte)
 	if r.lscm_failed > 0 do fmt.printfln("LSCM could not flatten %d chart(s); they keep xatlas's shape", r.lscm_failed)
 
-	if !save_mesh(out_path, m, r.uvs, r.uv_index) { fmt.eprintln("cannot write", out_path); return 1 }
+	opt: Export_Options
+	if drop_copies {
+		opt.drop_faces = r.face_stacked
+		dropped := 0
+		for d in r.face_stacked do if d do dropped += 1
+		fmt.printfln("stacked copies left out: %d triangles", dropped)
+	}
+	lm: Unwrap_Result
+	defer unwrap_result_destroy(&lm)
+	if lightmap_res > 0 {
+		lp := lightmap_params(params, lightmap_res, lightmap_pad)
+		lerr: string
+		lm, lerr = unwrap(m, lp, painted)
+		if lerr != "" { fmt.eprintln("lightmap:", lerr); return 1 }
+		opt.lightmap_uvs, opt.lightmap_index = lm.uvs, lm.uv_index
+		fmt.printfln("lightmap UVs: %d charts for %d texels, padding %d, %.0f%% used", lm.chart_count, lp.resolution, lp.padding, lm.utilization * 100)
+		if lm.utilization < 0.2 do fmt.printfln("lightmap: %d charts are too many for %d texels (padding takes most of the space); try a larger --lightmap size", lm.chart_count, lp.resolution)
+		if lp.resolution <= 1024 {
+			s, t := lightmap_overlaps(m, lm, lp.resolution)
+			fmt.printfln("lightmap check: %d overlapping samples, %d texels shared by two charts", s, t)
+		}
+	}
+	if !save_mesh(out_path, m, r.uvs, r.uv_index, opt) { fmt.eprintln("cannot write", out_path); return 1 }
 	fmt.println("wrote", out_path)
+	if lightmap_res > 0 && strings.to_lower(filepath.ext(out_path), context.temp_allocator) == ".obj" do fmt.println("wrote", lightmap_obj_path(out_path))
 	if layout != "" {
 		if !save_layout_png(m, r, min(params.resolution, 4096), layout) { fmt.eprintln("cannot write", layout); return 1 }
 		fmt.println("wrote", layout)
@@ -395,6 +439,7 @@ selftest :: proc() -> int {
 	cross_field_selftest(check, &failures)
 	cross_field_seams_selftest(check, &failures)
 	export_selftest(check, &failures)
+	export_meta_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)
 

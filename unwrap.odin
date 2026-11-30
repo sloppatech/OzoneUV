@@ -160,11 +160,12 @@ Unwrap_Result :: struct {
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts
 	slim_tutte:      int, // charts where SLIM had to start from Tutte (LSCM had flips)
+	face_stacked:    []bool, // per triangle: part of a stacked copy (nil: nothing stacked); the export can leave these out
 }
 
 unwrap_result_destroy :: proc(r: ^Unwrap_Result) {
 	delete(r.uvs); delete(r.uv_index); delete(r.xref)
-	delete(r.face_chart); delete(r.face_heat); delete(r.seams)
+	delete(r.face_chart); delete(r.face_heat); delete(r.seams); delete(r.face_stacked)
 	r^ = {}
 }
 
