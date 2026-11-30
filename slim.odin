@@ -277,7 +277,11 @@ prepare_init :: proc(c: Slim_Chart, uv: [][2]f64) -> bool {
 
 // Flattens one chart with SLIM. `init` may hold a starting map (e.g. from
 // LSCM, same vertex order as `verts`); if it has flips, Tutte is used.
-slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_iterations := 30, tolerance := 1e-3) -> (uvs: [][2]f32, stats: Slim_Stats, ok: bool) {
+// `fixed` (per vertex and coordinate, u0 v0 u1 v1 ..., may be nil): those
+// coordinates keep their value in `init` (up to the uniform scale to the
+// chart's area), so a vertex may slide along a line; `init` must then be
+// free of flips (no Tutte fallback). Used by straighten.odin.
+slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_iterations := 30, tolerance := 1e-3, fixed: []bool = nil) -> (uvs: [][2]f32, stats: Slim_Stats, ok: bool) {
 	c := build_chart(m, verts, faces)
 	n := c.n
 	if n < 3 || c.total <= 0 do return
@@ -289,6 +293,7 @@ slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_it
 		started = prepare_init(c, uv)
 		stats.init = .Lscm
 	}
+	if !started && fixed != nil do return
 	if !started {
 		t, tok := tutte(c, m, verts)
 		if !tok do return
@@ -328,6 +333,8 @@ slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_it
 	trial := make([][2]f64, n, context.temp_allocator)
 	// A tiny pull towards the current map fixes the free translation.
 	PROX :: 1e-8
+	// Fixed vertices: held by a stiff spring in the solve, then not moved at all.
+	FIXED_WEIGHT :: 1e6
 
 	for it in 0 ..< max_iterations {
 		for &r in rhs do r = 0
@@ -369,14 +376,16 @@ slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_it
 			}
 		}
 		for d in 0 ..< 2 * n {
-			trip[k].value = PROX
-			rhs[d] += PROX * uv[d / 2][d % 2]
+			w := fixed != nil && fixed[d] ? FIXED_WEIGHT : PROX
+			trip[k].value = w
+			rhs[d] += w * uv[d / 2][d % 2]
 			k += 1
 		}
 		sparse_refill(&sa, trip)
 		if !cholesky_factor(&ch, sa.matrix_) do break
 		cholesky_solve(&ch, rhs, x)
 		for i in 0 ..< n do dir[i] = {x[2 * i], x[2 * i + 1]} - uv[i]
+		if fixed != nil do for i in 0 ..< n do for k in 0 ..< 2 do if fixed[2 * i + k] do dir[i][k] = 0
 
 		// Line search: stop short of the first flip, then halve until better.
 		step := min(1.0, 0.9 * max_step(c, uv, dir))
