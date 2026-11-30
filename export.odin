@@ -13,13 +13,16 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 
-save_mesh :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool {
+// `texture` (optional): an image file next to the model (a name, no folder)
+// that a material of the saved model uses as its base colour: OBJ (an .mtl
+// with map_Kd) and glTF (an image by URI). FBX gets no material.
+save_mesh :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32, texture := "") -> bool {
 	switch strings.to_lower(filepath.ext(path), context.temp_allocator) {
-	case ".gltf": return save_gltf(path, m, uvs, uv_index, binary = false)
-	case ".glb":  return save_gltf(path, m, uvs, uv_index, binary = true)
+	case ".gltf": return save_gltf(path, m, uvs, uv_index, binary = false, texture = texture)
+	case ".glb":  return save_gltf(path, m, uvs, uv_index, binary = true, texture = texture)
 	case ".fbx":  return save_fbx(path, m, uvs, uv_index)
 	}
-	return save_obj(path, m, uvs, uv_index)
+	return save_obj(path, m, uvs, uv_index, texture)
 }
 
 // ---------------------------------------------------------------------------
@@ -45,7 +48,7 @@ split_corners :: proc(m: Mesh, uv_index: []u32) -> (verts: [dynamic][3]u32, inde
 	return
 }
 
-save_gltf :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32, binary: bool) -> bool {
+save_gltf :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32, binary: bool, texture := "") -> bool {
 	verts, index := split_corners(m, uv_index)
 	n := len(verts)
 	// Buffer: positions | normals | texcoords | indices.
@@ -83,6 +86,14 @@ save_gltf :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32, binary:
 		filepath.stem(path), n, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, n, n, len(index),
 		pos_off, 12 * n, nrm_off, 12 * n, uv_off, 8 * n, idx_off, 4 * len(index), len(bin),
 		binary ? "" : fmt.tprintf(`,"uri":"data:application/octet-stream;base64,%s"`, base64.encode(bin[:], allocator = context.temp_allocator)))
+	if texture != "" {
+		// One material with the texture as its base colour.
+		json, _ = strings.replace(json, `"indices":3}`, `"indices":3,"material":0}`, 1, context.temp_allocator)
+		json, _ = strings.replace(json, `"accessors":[`, fmt.tprintf(`"materials":[{{"name":"ozoneuv_texture","pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}},"metallicFactor":0}}}}],
+"textures":[{{"source":0}}],
+"images":[{{"uri":"%s"}}],
+"accessors":[`, texture), 1, context.temp_allocator)
+	}
 	if !binary do return os.write_entire_file(path, transmute([]u8)json) == nil
 	// GLB: header, JSON chunk (padded with spaces), BIN chunk (padded with zeros).
 	out := make([dynamic]u8, context.temp_allocator)

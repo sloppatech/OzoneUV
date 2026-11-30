@@ -272,10 +272,18 @@ load_mtl_textures :: proc(obj_path: string, files: []string, names: map[string]i
 
 // Writes the mesh with a new set of UVs. `uv_index` gives, per corner, which
 // entry of `uvs` it uses (so corners on both sides of a seam can differ).
-save_obj :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32) -> bool {
+// `texture` (optional): an image next to the model, used by a material in
+// <name>.mtl (map_Kd).
+save_obj :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32, texture := "") -> bool {
 	sb := strings.builder_make()
 	defer strings.builder_destroy(&sb)
 	fmt.sbprintln(&sb, "# Written by OzoneUV (UV unwrapper)")
+	if texture != "" {
+		mtl := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), ".mtl"}, context.temp_allocator)
+		text := fmt.tprintf("# Written by OzoneUV (UV unwrapper)\nnewmtl ozoneuv_texture\nKd 1 1 1\nmap_Kd %s\n", texture)
+		if os.write_entire_file(mtl, transmute([]u8)text) != nil do return false
+		fmt.sbprintf(&sb, "mtllib %s\nusemtl ozoneuv_texture\n", filepath.base(mtl))
+	}
 	for p in m.positions do fmt.sbprintf(&sb, "v %.6f %.6f %.6f\n", p.x, p.y, p.z)
 	for t in uvs do fmt.sbprintf(&sb, "vt %.6f %.6f\n", t.x, t.y)
 	// Normals deduplicated, so hard edges survive without a normal per corner.
