@@ -518,6 +518,7 @@ flatten_piece :: proc(p: Piece_Mesh, iterations: int) -> (uvs: [][2]f32, energy:
 	defer delete(suv)
 	uvs = make([][2]f32, len(p.mesh.positions))
 	for v, i in verts do uvs[v] = suv[i]
+	_ = polish_flat(p.mesh, uvs) // single triangles left badly distorted (polish.odin)
 	return uvs, st.energy_end, true
 }
 
