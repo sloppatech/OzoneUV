@@ -35,8 +35,9 @@ OPEN (from the research)
        5. darts: partially glue neighbouring pieces back while under the distortion bound
        6. symmetry: layout on one half, mirrored; seam on the plane removed if possible
      Plan for OzoneUV (a new "Cut by" option next to the current cutter):
-       a) cross field from our curvature tensors (featurelines.odin) + a smooth field solve on our
-          sparse solver; show it in the Lines view
+       a) DONE (2026-11-30): crossfield.odin, Knoppel 2013 field aligned to our curvature tensors,
+          CG solve (waifu026 2.6 s), Field view. Open: curvature at a larger scale on noisy sculpts
+          (90% of waifu026 counts as directional), meaningless curvature at sharp steps (spyglass)
        b) tracing graph + loops / border paths + insertion with SLIM as the distortion test + removal
        c) darts (slits), symmetry (reuse symmetry_borders), corner limit
      Mostly replaces the heat-method idea ("Geodesics in Heat"): field-aligned graph paths are

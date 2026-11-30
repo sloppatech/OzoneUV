@@ -460,3 +460,22 @@ options (Shrink and Stack).
   choices: the Laterne packs better (42% → 67%, but 5.8 s instead of 1.2 s),
   the Kompass worse (78% → 61%), because its best cuts ran along quad
   diagonals. Triangle meshes come out byte-identical (Lion).
+
+## Pattern-making seams, step 1: the cross field (2026-11-30)
+
+- **The user chose the garment pattern-making approach** (Pietroni et al.
+  2022) for seam placement. Step 1 is its cross field.
+- **Knöppel et al. 2013 instead of Diamanti 2014:** the same goal (the
+  smoothest cross field with soft alignment), but one sparse linear solve
+  instead of a nonlinear optimisation, and it runs on our own solver.
+- **Curvature from the feature-line code** (Rusinkiewicz tensors, denoised
+  and smoothed), moved into the shared `curvature_setup`. The feature lines
+  are unchanged; the Lion's output is byte-identical.
+- **Conjugate gradients instead of Cholesky:** the system is well
+  conditioned, since every face is pulled towards a target. On waifu026
+  (1.3 M unknowns) the solve takes 110 iterations and 2.6 s instead of 78 s.
+- **Field view** in the GUI, so the field can be judged before seams depend
+  on it. Seen so far: the thigh's crosses follow the leg. On faceted CAD
+  parts (the spyglass's flat steps) the smoothed curvature is meaningless
+  and the field is arbitrary there. That will be handled by sharp edges,
+  which are seams anyway.

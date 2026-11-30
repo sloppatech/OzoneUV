@@ -22,8 +22,8 @@ import "core:time"
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 
-View :: enum i32 { Checker, Texture, Stretch, Charts, Hidden, Lines }
-VIEW_NAMES := []string{"Checker", "Texture", "Stretch", "Charts", "Hidden", "Lines"}
+View :: enum i32 { Checker, Texture, Stretch, Charts, Hidden, Lines, Field }
+VIEW_NAMES := []string{"Checker", "Texture", "Stretch", "Charts", "Hidden", "Lines", "Field"}
 
 RESOLUTIONS := []int{512, 1024, 2048, 4096}
 RESOLUTION_NAMES := []string{"512", "1K", "2K", "4K"}
@@ -55,6 +55,8 @@ App :: struct {
 	lines:         []f32,   // per corner: feature-line strength (Lines view)
 	tex_lines:     []f32,   // per corner: texture colour-edge strength (Lines view; nil if no texture)
 	have_lines:    bool,
+	field:         Cross_Field, // the cross field (Field view), computed on first use
+	field_lines:   [dynamic][2][3]f32, // its crosses, display space
 	cache:         Atlas_Cache, // charts of the current mesh, so packing-only changes are quick
 	params:        Unwrap_Params,
 	last_params:   Unwrap_Params,
@@ -242,6 +244,7 @@ build_gpu :: proc(app: ^App) {
 		if os.get_env("OZONE_LINES", context.temp_allocator) != "features" do app.tex_lines = texture_edge_strength(m^)
 		app.have_lines = true
 	}
+	if app.view == .Field && app.field.dir == nil do app.field = cross_field(m^)
 
 	make_mesh :: proc(n: int) -> rl.Mesh {
 		return {
@@ -272,6 +275,23 @@ build_gpu :: proc(app: ^App) {
 		append(&app.gpu, Gpu_Part{g3, guv, tex})
 	}
 	app.gpu_ready = true
+
+	// Field view: a cross on (up to ~20000) faces.
+	clear(&app.field_lines)
+	if app.view == .Field && app.field.dir != nil {
+		step := max(1, nf / 20000)
+		for f := 0; f < nf; f += step {
+			p0, p1, p2 := m.positions[m.indices[3 * f]], m.positions[m.indices[3 * f + 1]], m.positions[m.indices[3 * f + 2]]
+			cr := linalg.cross(p1 - p0, p2 - p0)
+			n := linalg.normalize0(cr)
+			h := 0.35 * math.sqrt(linalg.length(cr) / 2)
+			c := (p0 + p1 + p2) / 3
+			u := app.field.dir[f] * h
+			v := linalg.cross(n, app.field.dir[f]) * h
+			append(&app.field_lines, [2][3]f32{display_pos(app, c - u), display_pos(app, c + u)})
+			append(&app.field_lines, [2][3]f32{display_pos(app, c - v), display_pos(app, c + v)})
+		}
+	}
 
 	if !has_uv do return
 	for s in r.seams {
@@ -342,6 +362,10 @@ build_corner :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, g3_, guv_: ^rl.
 				if app.tex_lines != nil do te = max(te, app.tex_lines[3 * t + k])
 			}
 			col = {u8(70 + 40 * fl), u8(70 + 160 * fl + 150 * te), u8(70 + 20 * fl + 185 * te), 255}
+		case .Field:
+			// Brighter where the curvature is clearly directional (the field follows it there).
+			a := app.field.aniso != nil ? app.field.aniso[t] : 0
+			col = {u8(60 + 60 * a), u8(60 + 120 * a), u8(80 + 150 * a), 255}
 		}
 		// Kept (painted "no seam") areas are tinted blue.
 		if len(app.marks.keep) == triangle_count(m^) && app.marks.keep[t] {
@@ -536,6 +560,7 @@ load_mesh :: proc(app: ^App, path: string) {
 	delete(app.vis)
 	app.vis = nil
 	delete(app.lines); delete(app.tex_lines)
+	cross_field_destroy(&app.field)
 	app.lines, app.tex_lines, app.have_lines = nil, nil, false
 	// Painted marks belong to the mesh.
 	brush_destroy(&app.brush)
@@ -696,7 +721,7 @@ current_texture :: proc(app: ^App, part: i32) -> rl.Texture2D {
 	case .Texture:
 		if part >= 0 && int(part) < len(app.part_tex) do return app.part_tex[part].tex
 		return app.has_user_tex ? app.user_tex : app.checker
-	case .Stretch, .Charts, .Hidden, .Lines: return white_texture()
+	case .Stretch, .Charts, .Hidden, .Lines, .Field: return white_texture()
 	}
 	return app.checker
 }
@@ -762,6 +787,12 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 			b := s[1] + (eye - s[1]) * 0.004
 			rl.DrawLine3D(a, b, SEAM)
 		}
+	}
+	// The cross field (Field view).
+	for s in app.field_lines {
+		a := s[0] + (eye - s[0]) * 0.003
+		b := s[1] + (eye - s[1]) * 0.003
+		rl.DrawLine3D(a, b, {255, 235, 160, 255})
 	}
 	// The selected chart's border (yellow).
 	for s in app.sel_lines {
@@ -910,6 +941,11 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					for s, i in strings.fields(cam, context.temp_allocator) do if i < 6 { x, _ := strconv.parse_f32(s); v[i] = x }
 					app.yaw, app.pitch, app.dist, app.target = v[0], v[1], v[2], {v[3], v[4], v[5]}
 				}
+				// OZONE_FIELDONLY=1: only the cross field on the model (no unwrap).
+				if os.get_env("OZONE_FIELDONLY", context.temp_allocator) != "" && app.has_mesh {
+					app.view = .Field; app.show_seams = false; build_gpu(&app)
+					shot = strings.clone_to_cstring(autotest_out, context.temp_allocator); quit = true
+				}
 				// OZONE_PARTSVIEW=main|all: only the parts, coloured on the model (no unwrap).
 				if pv := os.get_env("OZONE_PARTSVIEW", context.temp_allocator); pv != "" && app.has_original {
 					lines := feature_line_strength(app.mesh)
@@ -923,6 +959,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				}
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "lines" { app.view = .Lines; app.show_seams = false; build_gpu(&app) }
 				if os.get_env("OZONE_VIEW", context.temp_allocator) == "charts" { app.view = .Charts; build_gpu(&app) }
+				if os.get_env("OZONE_VIEW", context.temp_allocator) == "field" { app.view = .Field; app.show_seams = false; build_gpu(&app) }
 				switch os.get_env("OZONE_PARTS", context.temp_allocator) { case "main": app.params.parts = .Main; case "all": app.params.parts = .All }
 				if os.get_env("OZONE_STACK", context.temp_allocator) != "" do app.params.stack = true
 				if os.get_env("OZONE_STACK", context.temp_allocator) == "mirror" do app.params.mirror = true
@@ -1324,6 +1361,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				"Every chart in its own colour.",
 				"How visible each place is: dark = occluded or facing down, where seams are cheap.",
 				"Green: valleys and ridges of the surface (feature lines). Cyan: colour edges of the model's texture.",
+				"The cross field that pattern-making seams will follow: along and around the shape where it clearly bends one way (brighter), smooth elsewhere, square to open borders.",
 			}) { app.view = View(v); build_gpu(&app) }
 		}
 		ui_why = "only for the Checker and Texture views"
@@ -1370,6 +1408,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		case .Stretch: legend = "blue = squashed   white = even   red = stretched"
 		case .Hidden: legend = "dark = hidden (occluded or facing down): seams are cheap there"
 		case .Lines: legend = "green = valleys and ridges   cyan = colour edges of the texture"
+		case .Field: legend = "crosses: the field seams will follow   brighter = clearly directional curvature"
 		case .Texture: if !app.has_user_tex && len(app.part_tex) == 0 do legend = "drop a texture into the window (onto a chart: that chart only)"
 		}
 		if legend != "" && app.has_mesh do draw_text(legend, area3.x + 10, area3.y + 28, 15, ACCENT_DIM)

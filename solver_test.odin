@@ -1148,3 +1148,27 @@ quads_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args:
 		os.remove(out)
 	}
 }
+// Cross field: on an open tube (32 x 12 quads, as triangles), the field
+// follows the tube: nearly every cross points along it or around it.
+cross_field_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("cross field")
+	b: Builder
+	defer delete(b.index)
+	N, H :: 32, 12
+	ring :: proc(i, j: int) -> [3]f32 {
+		a := f64(i % N) / N * 2 * math.PI
+		return {f32(math.cos(a)), f32(j) * 0.4, f32(math.sin(a))}
+	}
+	for j in 0 ..< H do for i in 0 ..< N {
+		for p in ([6][3]f32{ring(i, j), ring(i, j + 1), ring(i + 1, j + 1), ring(i, j), ring(i + 1, j + 1), ring(i + 1, j)}) do append(&b.mesh.indices, builder_add(&b, p))
+	}
+	m := b.mesh
+	defer mesh_destroy(&m)
+	compute_smooth_normals(&m)
+	field := cross_field(m)
+	defer cross_field_destroy(&field)
+	aligned := 0
+	for d in field.dir do if abs(d.y) > 0.985 || abs(d.y) < 0.174 do aligned += 1 // within 10° of the axis or of the ring
+	nf := triangle_count(m)
+	check(failures, aligned >= nf * 95 / 100, "open tube: %d of %d crosses along or around the tube (95%% needed)", aligned, nf)
+}

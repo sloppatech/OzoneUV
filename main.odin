@@ -381,6 +381,7 @@ selftest :: proc() -> int {
 	plates_selftest(check, &failures)
 	file_seams_selftest(check, &failures)
 	quads_selftest(check, &failures)
+	cross_field_selftest(check, &failures)
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)

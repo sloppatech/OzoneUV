@@ -40,7 +40,6 @@ import "core:os"
 import "core:math/linalg"
 import "core:slice"
 
-@(private = "file")
 Sym3 :: matrix[3, 3]f64
 
 // Denoising radius, as a share of the model size.
@@ -52,109 +51,10 @@ feature_line_strength :: proc(m: Mesh) -> []f32 {
 	nf := triangle_count(m)
 	if nv == 0 || nf == 0 do return nil
 
-	// Neighbours (1-ring) of every vertex.
-	ring_count := make([]int, nv + 1, context.temp_allocator)
-	for c in 0 ..< len(m.indices) do ring_count[m.indices[c] + 1] += 2
-	for i in 1 ..= nv do ring_count[i] += ring_count[i - 1]
-	ring := make([]u32, ring_count[nv], context.temp_allocator)
-	fill := make([]int, nv, context.temp_allocator)
-	for t in 0 ..< nf do for k in 0 ..< 3 {
-		a, b, c := m.indices[3 * t + k], m.indices[3 * t + (k + 1) % 3], m.indices[3 * t + (k + 2) % 3]
-		ring[ring_count[a] + fill[a]] = b; fill[a] += 1
-		ring[ring_count[a] + fill[a]] = c; fill[a] += 1
-	}
+	cs := curvature_setup(m)
+	ring, ring_count, P, vn, area, tens := cs.ring, cs.ring_count, cs.P, cs.vn, cs.area, cs.tens
 	nbrs :: #force_inline proc(ring: []u32, rc: []int, v: int) -> []u32 { return ring[rc[v]:rc[v + 1]] }
-
-
-	// Denoising first (G. Taubin, "A Signal Processing Approach to Fair
-	// Surface Design", SIGGRAPH 1995): λ|μ smoothing of the positions with
-	// the uniform 1-ring Laplacian removes noise at the scale of single
-	// triangles (sculpts, voxel-made meshes) without shrinking the model,
-	// while broad features survive. Iterations: diffusion spreads about
-	// sqrt(n) edge lengths, aiming at 0.5% of the model size (at most 60).
-	P := make([][3]f64, nv, context.temp_allocator)
-	for v in 0 ..< nv do P[v] = linalg.array_cast(m.positions[v], f64)
-	{
-		edge_sum: f64
-		for c in 0 ..< len(m.indices) do edge_sum += linalg.length(P[m.indices[c]] - P[m.indices[c - c % 3 + (c + 1) % 3]])
-		mean_edge := edge_sum / f64(len(m.indices))
-		blo, bhi := mesh_bounds(m)
-		radius := FL_SMOOTH * f64(linalg.length(bhi - blo))
-		iters := mean_edge > 0 ? clamp(int(math.ceil((radius / mean_edge) * (radius / mean_edge))), 0, 300) : 0
-		if os.get_env("OZONE_FLDEBUG", context.temp_allocator) != "" do fmt.printfln("feature lines: mean edge %.4g, smoothing radius %.4g, %d Taubin iterations", mean_edge, radius, iters)
-		Q := make([][3]f64, nv, context.temp_allocator)
-		for it in 0 ..< 2 * iters {
-			f := it % 2 == 0 ? 0.5 : -0.53 // Taubin's λ, μ
-			for v in 0 ..< nv {
-				nb := nbrs(ring, ring_count, v)
-				if len(nb) == 0 { Q[v] = P[v]; continue }
-				s: [3]f64
-				for q in nb do s += P[q]
-				Q[v] = P[v] + (s / f64(len(nb)) - P[v]) * f
-			}
-			P, Q = Q, P
-		}
-	}
-	// Smooth vertex normals (area-weighted), whatever the file's hard edges.
-	vn := make([][3]f64, nv, context.temp_allocator)
-	area := make([]f64, nv, context.temp_allocator)
-	for t in 0 ..< nf {
-		a, b, c := P[m.indices[3 * t]], P[m.indices[3 * t + 1]], P[m.indices[3 * t + 2]]
-		n := linalg.cross(b - a, c - a)
-		for k in 0 ..< 3 { vn[m.indices[3 * t + k]] += n; area[m.indices[3 * t + k]] += linalg.length(n) / 6 }
-	}
-	for &n in vn do n = linalg.normalize0(n)
-
-	// 1. Face tensors (Rusinkiewicz): the second fundamental form II in the
-	//    face's frame (u, w), from II [e·u, e·w] = [Δn·u, Δn·w] for the three
-	//    edges (least squares), written as a 3D tensor and added to the
-	//    face's vertices with a third of the face area each.
-	tens := make([]Sym3, nv, context.temp_allocator)
-	for t in 0 ..< nf {
-		vi := [3]u32{m.indices[3 * t], m.indices[3 * t + 1], m.indices[3 * t + 2]}
-		p := [3][3]f64{P[vi[0]], P[vi[1]], P[vi[2]]}
-		fn := linalg.cross(p[1] - p[0], p[2] - p[0])
-		fa := linalg.length(fn) / 2
-		if fa <= 0 do continue
-		fn /= 2 * fa
-		u := linalg.normalize0(p[1] - p[0])
-		w := linalg.cross(fn, u)
-		// Normal equations for (L, M, N): II = [[L, M], [M, N]].
-		ata: matrix[3, 3]f64
-		atb: [3]f64
-		for k in 0 ..< 3 {
-			i, j := (k + 1) % 3, (k + 2) % 3
-			e := p[j] - p[i]
-			dn := vn[vi[j]] - vn[vi[i]]
-			eu, ew := linalg.dot(e, u), linalg.dot(e, w)
-			nu, nw := linalg.dot(dn, u), linalg.dot(dn, w)
-			// Rows: [eu, ew, 0]·x = nu and [0, eu, ew]·x = nw.
-			r1 := [3]f64{eu, ew, 0}
-			r2 := [3]f64{0, eu, ew}
-			for a in 0 ..< 3 do for b in 0 ..< 3 do ata[a, b] += r1[a] * r1[b] + r2[a] * r2[b]
-			atb += r1 * nu + r2 * nw
-		}
-		if abs(linalg.determinant(ata)) < 1e-30 do continue
-		x := linalg.inverse(ata) * atb
-		L, M, N := x[0], x[1], x[2]
-		T: Sym3
-		for a in 0 ..< 3 do for b in 0 ..< 3 do T[a, b] = L * u[a] * u[b] + M * (u[a] * w[b] + w[a] * u[b]) + N * w[a] * w[b]
-		for k in 0 ..< 3 do tens[vi[k]] += scaled(T, fa / 3)
-	}
-	for v in 0 ..< nv do if area[v] > 0 do tens[v] = scaled(tens[v], 1 / area[v])
-
-	// Smoothing (Hildebrandt et al.'s filtering): three rounds of averaging
-	// each vertex tensor with its 1-ring.
-	tmp := make([]Sym3, nv, context.temp_allocator)
-	for _ in 0 ..< 3 {
-		for v in 0 ..< nv {
-			s := scaled(tens[v], 2)
-			wsum := 2.0
-			for q in nbrs(ring, ring_count, v) { s += tens[q]; wsum += 1 }
-			tmp[v] = scaled(s, 1 / wsum)
-		}
-		copy(tens, tmp)
-	}
+	_, _ = area, P
 
 	// Principal curvature with the largest |k|, and its direction, in each
 	// vertex's tangent plane.
@@ -293,8 +193,129 @@ feature_line_strength :: proc(m: Mesh) -> []f32 {
 	return strength
 }
 
-@(private = "file")
 scaled :: #force_inline proc(m: Sym3, s: f64) -> (r: Sym3) {
 	for i in 0 ..< 3 do for j in 0 ..< 3 do r[i, j] = m[i, j] * s
 	return
+}
+
+// What both the feature lines and the cross field (crossfield.odin) need:
+// the 1-ring of every vertex, the denoised positions, smooth vertex normals,
+// each vertex's share of area, and the smoothed curvature tensor per vertex.
+// All temp-allocated.
+Curvature_Setup :: struct {
+	ring:       []u32, // neighbours, CSR
+	ring_count: []int,
+	P:          [][3]f64, // denoised positions
+	vn:         [][3]f64, // smooth vertex normals
+	area:       []f64,
+	tens:       []Sym3,   // curvature tensor per vertex (3D, in the tangent plane)
+}
+
+curvature_setup :: proc(m: Mesh) -> (cs: Curvature_Setup) {
+	nv := len(m.positions)
+	nf := triangle_count(m)
+	// Neighbours (1-ring) of every vertex.
+	ring_count := make([]int, nv + 1, context.temp_allocator)
+	for c in 0 ..< len(m.indices) do ring_count[m.indices[c] + 1] += 2
+	for i in 1 ..= nv do ring_count[i] += ring_count[i - 1]
+	ring := make([]u32, ring_count[nv], context.temp_allocator)
+	fill := make([]int, nv, context.temp_allocator)
+	for t in 0 ..< nf do for k in 0 ..< 3 {
+		a, b, c := m.indices[3 * t + k], m.indices[3 * t + (k + 1) % 3], m.indices[3 * t + (k + 2) % 3]
+		ring[ring_count[a] + fill[a]] = b; fill[a] += 1
+		ring[ring_count[a] + fill[a]] = c; fill[a] += 1
+	}
+	nbrs :: #force_inline proc(ring: []u32, rc: []int, v: int) -> []u32 { return ring[rc[v]:rc[v + 1]] }
+
+
+	// Denoising first (G. Taubin, "A Signal Processing Approach to Fair
+	// Surface Design", SIGGRAPH 1995): λ|μ smoothing of the positions with
+	// the uniform 1-ring Laplacian removes noise at the scale of single
+	// triangles (sculpts, voxel-made meshes) without shrinking the model,
+	// while broad features survive. Iterations: diffusion spreads about
+	// sqrt(n) edge lengths, aiming at 0.5% of the model size (at most 60).
+	P := make([][3]f64, nv, context.temp_allocator)
+	for v in 0 ..< nv do P[v] = linalg.array_cast(m.positions[v], f64)
+	{
+		edge_sum: f64
+		for c in 0 ..< len(m.indices) do edge_sum += linalg.length(P[m.indices[c]] - P[m.indices[c - c % 3 + (c + 1) % 3]])
+		mean_edge := edge_sum / f64(len(m.indices))
+		blo, bhi := mesh_bounds(m)
+		radius := FL_SMOOTH * f64(linalg.length(bhi - blo))
+		iters := mean_edge > 0 ? clamp(int(math.ceil((radius / mean_edge) * (radius / mean_edge))), 0, 300) : 0
+		if os.get_env("OZONE_FLDEBUG", context.temp_allocator) != "" do fmt.printfln("feature lines: mean edge %.4g, smoothing radius %.4g, %d Taubin iterations", mean_edge, radius, iters)
+		Q := make([][3]f64, nv, context.temp_allocator)
+		for it in 0 ..< 2 * iters {
+			f := it % 2 == 0 ? 0.5 : -0.53 // Taubin's λ, μ
+			for v in 0 ..< nv {
+				nb := nbrs(ring, ring_count, v)
+				if len(nb) == 0 { Q[v] = P[v]; continue }
+				s: [3]f64
+				for q in nb do s += P[q]
+				Q[v] = P[v] + (s / f64(len(nb)) - P[v]) * f
+			}
+			P, Q = Q, P
+		}
+	}
+	// Smooth vertex normals (area-weighted), whatever the file's hard edges.
+	vn := make([][3]f64, nv, context.temp_allocator)
+	area := make([]f64, nv, context.temp_allocator)
+	for t in 0 ..< nf {
+		a, b, c := P[m.indices[3 * t]], P[m.indices[3 * t + 1]], P[m.indices[3 * t + 2]]
+		n := linalg.cross(b - a, c - a)
+		for k in 0 ..< 3 { vn[m.indices[3 * t + k]] += n; area[m.indices[3 * t + k]] += linalg.length(n) / 6 }
+	}
+	for &n in vn do n = linalg.normalize0(n)
+
+	// 1. Face tensors (Rusinkiewicz): the second fundamental form II in the
+	//    face's frame (u, w), from II [e·u, e·w] = [Δn·u, Δn·w] for the three
+	//    edges (least squares), written as a 3D tensor and added to the
+	//    face's vertices with a third of the face area each.
+	tens := make([]Sym3, nv, context.temp_allocator)
+	for t in 0 ..< nf {
+		vi := [3]u32{m.indices[3 * t], m.indices[3 * t + 1], m.indices[3 * t + 2]}
+		p := [3][3]f64{P[vi[0]], P[vi[1]], P[vi[2]]}
+		fn := linalg.cross(p[1] - p[0], p[2] - p[0])
+		fa := linalg.length(fn) / 2
+		if fa <= 0 do continue
+		fn /= 2 * fa
+		u := linalg.normalize0(p[1] - p[0])
+		w := linalg.cross(fn, u)
+		// Normal equations for (L, M, N): II = [[L, M], [M, N]].
+		ata: matrix[3, 3]f64
+		atb: [3]f64
+		for k in 0 ..< 3 {
+			i, j := (k + 1) % 3, (k + 2) % 3
+			e := p[j] - p[i]
+			dn := vn[vi[j]] - vn[vi[i]]
+			eu, ew := linalg.dot(e, u), linalg.dot(e, w)
+			nu, nw := linalg.dot(dn, u), linalg.dot(dn, w)
+			// Rows: [eu, ew, 0]·x = nu and [0, eu, ew]·x = nw.
+			r1 := [3]f64{eu, ew, 0}
+			r2 := [3]f64{0, eu, ew}
+			for a in 0 ..< 3 do for b in 0 ..< 3 do ata[a, b] += r1[a] * r1[b] + r2[a] * r2[b]
+			atb += r1 * nu + r2 * nw
+		}
+		if abs(linalg.determinant(ata)) < 1e-30 do continue
+		x := linalg.inverse(ata) * atb
+		L, M, N := x[0], x[1], x[2]
+		T: Sym3
+		for a in 0 ..< 3 do for b in 0 ..< 3 do T[a, b] = L * u[a] * u[b] + M * (u[a] * w[b] + w[a] * u[b]) + N * w[a] * w[b]
+		for k in 0 ..< 3 do tens[vi[k]] += scaled(T, fa / 3)
+	}
+	for v in 0 ..< nv do if area[v] > 0 do tens[v] = scaled(tens[v], 1 / area[v])
+
+	// Smoothing (Hildebrandt et al.'s filtering): three rounds of averaging
+	// each vertex tensor with its 1-ring.
+	tmp := make([]Sym3, nv, context.temp_allocator)
+	for _ in 0 ..< 3 {
+		for v in 0 ..< nv {
+			s := scaled(tens[v], 2)
+			wsum := 2.0
+			for q in nbrs(ring, ring_count, v) { s += tens[q]; wsum += 1 }
+			tmp[v] = scaled(s, 1 / wsum)
+		}
+		copy(tens, tmp)
+	}
+	return {ring, ring_count, P, vn, area, tens}
 }
