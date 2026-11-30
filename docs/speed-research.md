@@ -153,6 +153,73 @@ methods that segment in O(F log F) matter most:
    fallback.
 3. Only if needed after A: C (multi-core growing).
 
+## 5. Our own cutter on big meshes (2026-12-01)
+
+waifu026 (647k triangles, one closed shell) took 132 s on 12 threads, about
+120 s of it in cutting and flattening. Profile (OZONE_TRACE plus timers):
+
+- The first split of the whole mesh ran alone for 20 s; 14.7 s of it was the
+  sparse factorisation for the Fiedler vector (324k unknowns, 24.5M entries
+  in L, scalar up-looking LDLᵀ), 3.8 s the scoring of the level sets.
+- The next big splits (460k, 337k, 300k, 291k, 250k, 199k faces) each
+  waited for the one before: about 60 s of splits in a row.
+- Flattening summed to about 150 s of CPU; SLIM spent most of it in the
+  factorisation, every iteration.
+
+What changed, and what it does to the result:
+
+| Change | Result |
+|---|---|
+| Supernodal multifrontal LDLᵀ (`supernodal.odin`) for systems of 4000 unknowns or more: postordered elimination tree, fundamental supernodes merged while they add few explicit zeros, dense fronts eliminated in panels of 64 pivots, four columns per pass, AVX where the processor has it (no FMA) | Same factorisation in different rounding. Smaller systems keep the up-looking code, bit for bit |
+| Threads in the factor and the solve: independent subtrees side by side, columns of big fronts shared out; the cutter's busy workers are counted, so the solver only takes idle cores | Every entry is computed by the same operations in the same order for any thread count: same bits with 1 or 12 threads (selftest) |
+| Split scoring: each field swept once with running sums of the seam and the area; thresholds that could be the best (within a bound on the rounding) are scored again exactly, in the old order. Fields scored on threads | Same split as before (checked against the old loop on Lion, Kompass, teapot, dog, ju52: no difference) |
+| Fiedler vector on its own thread while the extremity fields are found | Same |
+| Nested dissection: its two biggest levels on threads (shared per-vertex arrays, own queue and scratch, atomic region stamps) | Same ordering |
+| Min-cut: adjacency in flat arrays, arcs in the same order | Same |
+| Merging small pieces: a group refused in one round is not tried again in the next (same pieces, same answer) | Same |
+| Box Cutter: four candidate packs at once instead of two, judged in the same order | Same |
+
+`--bench-solver`, one thread, mesh Laplacian (this machine, other jobs
+running):
+
+| Vertices | Factor before | Factor after | 12 threads | Solve before | Solve after |
+|---|---|---|---|---|---|
+| 38.4k | 171 ms | 59 ms | 30 ms | 7.1 ms | 3.7 ms |
+| 101k | 724 ms | 227 ms | 82 ms | 21 ms | 13 ms |
+| 240k | 3.1 s | 0.77 s | 0.22 s | 53 ms | 35 ms (16 ms on 12) |
+
+The up-looking code reaches about 1 Gflop/s; the dense fronts 4–5 Gflop/s
+on one core.
+
+Whole unwraps, default settings, 12 threads, same machine and load, before
+→ after:
+
+| Model | Total | Cutting and flattening | Box Cutter | Quality (charts, seams, stretch, over 10%, worst, packed) |
+|---|---|---|---|---|
+| waifu026 | 130.6 s → 44.1 s | 116.5 s → 29.9 s | 5.2 s → 4.9 s | 76, 24.7, 1.011, 31%, worst 7.61 → 7.57, 70% |
+| Lion | 19.4 s → 9.6 s | 15.8 s → 6.2 s | 1.9 s → 1.8 s | 49, 451, 1.014, 36%, worst 6.25 → 6.27, 73% |
+| dog | 64.6 s → 15.0 s (loaded runs) | 55.5 s → 9.8 s | 4.5 s → 2.5 s | 276, 46.9, 1.010, 24%, worst 5.13 → 5.12, 76% |
+| Kompass, teapot, ju52 | same | same | same | identical output files (no system reaches 4000 unknowns) |
+
+Only "worst" (the single most stretched triangle) moves, by rounding, in
+either direction. Outputs are identical across runs and thread counts
+(waifu026 with 12 cutter threads vs 4 cutter threads and 1 solver thread:
+same file).
+
+Where waifu026's 30 s of cutting now go: the first split about 4 s; the chain
+of big splits until about 19 s; then a piece of about 21k faces that loses a
+few hundred faces per split, one flattening (about 1 s) after another, until
+about 30 s; the merges about 3 s. The Box Cutter on Lion costs 1.8 s
+(14 candidate packs); the +26 s noted earlier no longer shows with the shape
+cache.
+
+Not done:
+- the chain of small shavings off one 21k piece (an effect of the split
+  choice, not of speed);
+- a better fill-reducing ordering (fewer flops for every factor);
+- the cross field's conjugate gradients (2.8 s on waifu026, one thread);
+- incremental Box Cutter estimates.
+
 ## Sources
 
 - xatlas source: `third_party/xatlas/source/xatlas/xatlas.cpp`, `segment::ClusteredCharts` (lines ≈5330–5900); measurements above were taken with a scratch build of it
