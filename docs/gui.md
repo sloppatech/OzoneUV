@@ -64,3 +64,79 @@ changes the screen.
 
 Autotest: `OZONE_THEME=light` or `OZONE_THEME=file` picks the theme (default
 Dark; the stored choice is not read in autotests).
+
+## Wireframe
+
+With Keep quads on and a file with polygons, the wireframe shows polygon
+edges (no diagonals) in the 3D view from the moment the file is loaded, and
+in the UV view once there are UVs.
+
+## Selection
+
+Click selects one chart, Ctrl+click adds a chart to the selection or removes
+it, in both views. Selected charts are outlined (theme key `selection`) and
+tinted in the views that show no texture. A texture dropped onto a chart goes
+on every selected chart; Del and Remove texture clear them all. The selection
+is kept by faces, so it survives a new unwrap. Ctrl+click on empty space
+keeps the selection; a plain click there clears it.
+
+## Editing charts (chartedit.odin)
+
+Works on the last unwrap's result (not on the file's own UVs).
+
+- G / R / T, mouse over the UV view: move / rotate / scale the selection
+  about the centre of its bounding box, following the mouse. Left click,
+  Enter or Space keeps it; right click or Esc restores it. Ctrl while
+  rotating: 15° steps.
+- Q: 90° counter-clockwise; Shift+Q: clockwise (also the 90° button).
+- Every edit keeps the selection inside the square: it is moved back in,
+  and shrunk about its centre first if it is larger than the square.
+- Re-pack selection: the selected charts are placed, at their current size,
+  into the space the other charts leave free (lowest, then leftmost place,
+  quarter turns with Rotate on, Padding kept). Fails without changes when a
+  chart does not fit. `pack_into_free_space` in packer.odin: the fixed
+  charts are rasterised into the packer's grid at the texels their
+  fractional position touches.
+- Ctrl+Z undoes edits and brush strokes in the order they were made (up to
+  40 edits). A new unwrap drops the edit history.
+- Save writes the edited UVs; the layout PNG shows them.
+- Utilization and stretch figures are measured again after each edit.
+
+## Pins
+
+L (or Pin) pins the selected charts where they are; L on pinned charts unpins
+them. After each unwrap, a pinned chart whose faces form exactly one chart
+again gets its pinned UVs back; charts the packer placed on it (texels
+within the padding) are moved into free space as by Re-pack selection. A pin
+whose chart changed is not used (the status line counts them). Editing a
+pinned chart moves its pin with it.
+
+Pins are written to `<model>.ozoneuv` next to the model (and next to a saved
+model), after the seam marks, one line per face:
+`pin <n>  x y z u v  x y z u v  x y z u v`. Faces are found again by their
+corners' positions, as for painted marks. The command line ignores pins.
+
+Not handled: a pinned original with stacked copies lying on it (Stack:
+Copies without Offset) has its copies moved away as charts in its way.
+
+## Chart textures on Save
+
+When textures were dropped on charts, Save also writes
+`<name>_uv_texture.png` (the model's file name without extension plus
+`_texture.png`) at the packing size (at most 4096). Each texel of a chart
+takes what the preview shows there: the chart's texture sampled at the
+chart's UVs times Tiles, repeating, bilinear. Charts without a texture of
+their own take the texture dropped on the whole model, if any; texels
+outside charts are transparent. Charts are grown by Padding texels (at
+least 1) into the empty space around them. OBJ gets `<name>_uv.mtl` with
+`map_Kd`, glTF/GLB a material whose base colour is the PNG (by URI); FBX
+gets no material.
+
+## Autotest switches (`--autotest OUT.png [MODEL] [TEXTURE]`)
+
+- `OZONE_NOUNWRAP=1`: screenshot of the model as loaded, no unwrap.
+- `OZONE_EDITTEST=1`: after the unwrap, selects the two smallest charts with
+  Ctrl+click, turns them 90°, re-packs them, pins them (writes the model's
+  `.ozoneuv`: use a copy of the model).
+- `OZONE_SAVE=<path>`: saves there after the unwrap (after `OZONE_SELECT`'s
+  texture drop, so the bake can be checked).
