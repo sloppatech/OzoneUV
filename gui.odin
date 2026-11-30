@@ -1294,6 +1294,33 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			panel_slider(&p, &pad, 0, 16, fmt.tprintf("%d px", app.params.padding), "Empty texels between charts.")
 			app.params.padding = int(math.round(pad))
 		}
+		ui_why = "needs OzoneUV seams and packer"
+		own_packer := ozone && app.params.packer == .Ozone
+		panel_field(&p, "Density", "Fixed texel density: texels per model unit at this size, instead of the largest that fits. Props unwrapped separately then match; charts that don't fit spill into UDIM tiles to the right (1002, 1003...). Turning it on takes the current result's density.", own_packer)
+		{
+			fixed := app.params.density > 0
+			was := fixed
+			panel_check(&p, "Fixed", &fixed, "Off (default): charts are as large as fits one square. On: this many texels per model unit (per metre in a metre-scale file).", own_packer)
+			if fixed && !was do app.params.density = round_density(app.has_result && app.result.texel_density > 0 ? app.result.texel_density : 512)
+			if !fixed do app.params.density = 0
+			if fixed {
+				e := math.log2(app.params.density)
+				panel_slider(&p, &e, -2, 16, fmt.tprintf("%.4g px/unit", app.params.density), "Texels per model unit at this size (log scale).", own_packer)
+				app.params.density = round_density(math.pow(2, e))
+			}
+		}
+		ui_why = "the model has fewer than two materials"
+		many_mats := app.has_mesh && len(app.mesh.images) > 1 && len(app.mesh.face_material) == triangle_count(app.mesh)
+		panel_field(&p, "Materials", "Each material packed on its own, for one texture per material: its own 0-1 square (they overlap in UV), or its own UDIM tile side by side (1001, 1002...).", own_packer && many_mats)
+		{
+			ms := i32(app.params.material_squares)
+			panel_choice(&p, MATERIAL_SQUARES_NAMES, &ms, {
+				"All materials share the square (default).",
+				"Each material fills its own 0-1 square: separate textures, overlapping UVs.",
+				"Each material in its own UDIM tile, side by side.",
+			}, own_packer && many_mats)
+			app.params.material_squares = Material_Squares(ms)
+		}
 		ui_why = "off with Only my seams (SEAMS, Extra seams)"
 		panel_field(&p, "Seams/stretch", "Left: fewer, longer seams, charts may stretch more. Right: less stretch, more and smaller charts.", !(ozone && app.params.only_my_seams))
 		panel_slider(&p, &app.params.quality, 0, 1, fmt.tprintf("%.2f", app.params.quality), "0 = fewest seams, 1 = least stretch.", !(ozone && app.params.only_my_seams))
@@ -1397,7 +1424,16 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_check(&p, "Copies", &app.params.stack, "Identical pieces (buttons, rivets, copies) and charts of the same outline (a letter's top and bottom) are laid on top of each other, so they are textured once.", ozone)
 		ui_why = ozone ? "needs Copies" : "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_check(&p, "Halves", &app.params.mirror, "Also split mirror-symmetric pieces at their plane, so both halves stack. Their texture is mirrored too: lettering reads backwards on one side.", free && app.params.stack)
-		panel_check(&p, "Offset", &app.params.stack_offset, "Off (default): copies lie exactly on their original, inside the square. On: stacked copies are moved one UV unit to the right (U + 1), outside the square; same texels when the texture repeats, and bakers see only one.", ozone && app.params.stack)
+		panel_check(&p, "Offset", &app.params.stack_offset, "Off (default): copies lie exactly on their original, inside the square. On: stacked copies are moved one UV unit (right, up or down: the choice next to it), outside the square; same texels when the texture repeats, and bakers see only one.", ozone && app.params.stack)
+		{
+			st := i32(app.params.stack_tile)
+			panel_choice(&p, STACK_TILE_NAMES, &st, {
+				"Copies one tile to the right, past the last tile column in use (default).",
+				"Copies one tile up, above the last tile row in use.",
+				"Copies one tile down (V - 1).",
+			}, ozone && app.params.stack && app.params.stack_offset)
+			app.params.stack_tile = Stack_Tile(st)
+		}
 		ui_why = why_free
 		panel_field(&p, "Hidden faces", "Faces nobody can see because they lie against another surface (the bottom of a letter on a dial).", free)
 		{
