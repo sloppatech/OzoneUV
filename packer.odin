@@ -657,6 +657,16 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 			if is_stacked(c, ch) && !c.stack_overlap do r.uvs[v].x += 1
 		}
 	}
+	if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" do for ch in 0 ..< n {
+		au, a3: f64
+		for f in infos[ch].faces {
+			q0, q1, q2 := r.uvs[c.uv_index[3 * int(f)]], r.uvs[c.uv_index[3 * int(f) + 1]], r.uvs[c.uv_index[3 * int(f) + 2]]
+			au += f64(abs(linalg.cross(q1 - q0, q2 - q0))) / 2
+			s0, s1, s2 := c.uvs[c.uv_index[3 * int(f)]], c.uvs[c.uv_index[3 * int(f) + 1]], c.uvs[c.uv_index[3 * int(f) + 2]]
+			a3 += f64(abs(linalg.cross(s1 - s0, s2 - s0))) / 2
+		}
+		if a3 > 0 && au / a3 < 1e-3 * best_scale * best_scale / f64(res * res) do fmt.printfln("packing: chart %d collapsed: stacked %v (of %d), %d verts, %d faces, angle %.3g, chart uv area %.3g", ch, is_stacked(c, ch), c.stack_of != nil ? c.stack_of[ch] : -1, len(infos[ch].verts), len(infos[ch].faces), best.placed[ch].angle, a3)
+	}
 	r.uv_index = make([]u32, len(c.uv_index))
 	copy(r.uv_index, c.uv_index)
 	r.face_chart = make([]i32, nf)

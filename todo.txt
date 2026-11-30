@@ -15,6 +15,11 @@ NEXT(artist's list)
 - reloj fossil's own UV map is a standard to be reached, creating a sensible UV map for diosa-egicia is
   another milestone (needs a per-chart measure to compare fairly)
 - Mirror halves: halves whose triangulations don't mirror each other don't stack yet (needed for the item above)
+    IN PROGRESS (2026-11-30): mirrortransfer.odin, behind OZONE_MIRROR_TRANSFER=1. Each B triangle takes the chart of the
+    nearest same-facing A triangle (mirrored), corners take A's UV there. Teapot / boat OK-ish, but the furry dog still
+    has folded copies (uv/3d area 2.2x on 2 charts, 81 collapsed triangles) that skew the stretch measure
+    (71% over 10%). Next: reject corners landing far from their face's own landing spot, or project per face
+    (all three corners onto the same A neighbourhood); then enable by default with Mirror halves.
 - Lightmap definition?
 - unused UV entries at (0, 0) are still written to files (Lion 6834); dropping them in unwrap_cached
   broke results (cache / packing paths share the arrays) - needs care, cosmetic only

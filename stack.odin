@@ -492,7 +492,13 @@ pca_match :: proc(m: Mesh, fo, fc: []i32, co, cc: [3]f64, tol: f64) -> (ok, mirr
 // unit's size on a vertex. The plane becomes a seam, so the two halves are
 // separate units and stack as mirrored copies. Returns the borders (per
 // corner) including the planes; nil if no unit is symmetric.
-symmetry_borders :: proc(m: Mesh, borders: []bool) -> (out: []bool, planes: int) {
+// A unit's mirror plane: through `centre`, with normal `n` (side +1 faces lie on the n side).
+Mirror_Plane :: struct { centre, n: [3]f64 }
+
+// The optional outputs (heap-allocated, the caller deletes them) say which
+// faces were split and how: per face its side (+1 / -1, 0 = not split) and
+// the index of its unit's plane in out_planes.
+symmetry_borders :: proc(m: Mesh, borders: []bool, out_side: ^[]i8 = nil, out_plane_of: ^[]i32 = nil, out_planes: ^[dynamic]Mirror_Plane = nil) -> (out: []bool, planes: int) {
 	nf := triangle_count(m)
 	nc := len(m.indices)
 	unit, count := find_units(m, borders)
@@ -500,6 +506,9 @@ symmetry_borders :: proc(m: Mesh, borders: []bool) -> (out: []bool, planes: int)
 	for &f in faces do f = make([dynamic]i32, context.temp_allocator)
 	for f in 0 ..< nf do append(&faces[unit[f]], i32(f))
 	side := make([]i8, nf, context.temp_allocator) // +1 / -1 per face of a split unit, 0 elsewhere
+	plane_of := make([]i32, nf, context.temp_allocator)
+	for &x in plane_of do x = -1
+	found_planes := make([dynamic]Mirror_Plane, context.temp_allocator)
 	for u in 0 ..< count {
 		if len(faces[u]) < 32 do continue // too small to be worth splitting
 		seen := make(map[u32]bool, 64, context.temp_allocator)
@@ -611,9 +620,14 @@ symmetry_borders :: proc(m: Mesh, borders: []bool) -> (out: []bool, planes: int)
 				continue
 			}
 		}
+		for f in faces[u] do plane_of[f] = i32(len(found_planes))
+		append(&found_planes, Mirror_Plane{centre, n})
 		planes += 1
 	}
 	if planes == 0 do return nil, 0
+	if out_side != nil { out_side^ = make([]i8, nf); copy(out_side^, side) }
+	if out_plane_of != nil { out_plane_of^ = make([]i32, nf); copy(out_plane_of^, plane_of) }
+	if out_planes != nil { out_planes^ = make([dynamic]Mirror_Plane, len(found_planes)); copy(out_planes^[:], found_planes[:]) }
 	out = make([]bool, nc)
 	if borders != nil do copy(out, borders)
 	first := make(map[[2]u32]int, nc / 2, context.temp_allocator)

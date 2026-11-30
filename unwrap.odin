@@ -249,13 +249,18 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				cache.parts = n_parts
 			}
 			// Mirror halves (stack.odin): symmetric units are split along their
-			// plane of symmetry, so the halves stack as mirrored copies.
+			// plane of symmetry, so the halves stack as mirrored copies. What was
+			// split is kept for halves triangulated differently (mirrortransfer.odin).
+			mirror_side: []i8
+			mirror_plane_of: []i32
+			mirror_planes: [dynamic]Mirror_Plane
+			defer { delete(mirror_side); delete(mirror_plane_of); delete(mirror_planes) }
 			if params.stack && params.mirror {
 				arena: mem.Dynamic_Arena
 				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
-				sym, n_planes := symmetry_borders(m, part_marks.cut)
+				sym, n_planes := symmetry_borders(m, part_marks.cut, &mirror_side, &mirror_plane_of, &mirror_planes)
 				if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" { nt := 0; for x in sym do if x do nt += 1; fmt.printfln("mirror: %d planes, %d border half-edges", n_planes, nt) }
 				if n_planes > 0 {
 					if part_marks.cut == nil {
@@ -364,6 +369,12 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				defer mem.dynamic_arena_destroy(&arena)
 				context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 				stack_charts(m, &cache.ozone, part_marks.cut, params.mirror)
+				// Halves that didn't match vertex for vertex: the second takes the first's charts.
+				// Work in progress (folds on thin parts, see todo): only with OZONE_MIRROR_TRANSFER=1.
+				if params.mirror && len(mirror_planes) > 0 && os.get_env("OZONE_MIRROR_TRANSFER", context.temp_allocator) != "" {
+					made := transfer_mirror_halves(m, &cache.ozone, mirror_side, mirror_plane_of, mirror_planes[:])
+					if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" do fmt.printfln("mirror transfer: %d charts copied to second halves", made)
+				}
 				stack_similar_charts(m, &cache.ozone) // also charts of the same outline within a piece
 			}
 			// Hidden charts: stacked onto a visible chart of the same outline (Stack),
