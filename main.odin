@@ -16,7 +16,9 @@ import "core:strings"
 import "core:time"
 
 main :: proc() {
-	args := os.args[1:]
+	all := utf8_args()
+	if all == nil do all = os.args
+	args := all[1:]
 	if len(args) == 0 { gui(); return }
 	if len(args) == 1 && !strings.has_prefix(args[0], "-") { gui(args[0]); return }
 	if len(args) >= 2 && args[0] == "--autotest" { gui(len(args) > 2 ? args[2] : "", args[1], len(args) > 3 ? args[3] : ""); return }

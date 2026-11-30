@@ -40,7 +40,8 @@ load_converters :: proc(allocator := context.temp_allocator) -> (list: [dynamic]
 
 	ini := os.get_env("OZONE_CONVERTERS", allocator)
 	if ini == "" {
-		exe_dir := filepath.dir(os.args[0])
+		exe := utf8_args()
+		exe_dir := filepath.dir(len(exe) > 0 ? exe[0] : os.args[0])
 		ini, _ = filepath.join({exe_dir, "converters.ini"})
 	}
 	if data, err := os.read_entire_file(ini, allocator); err == nil {
