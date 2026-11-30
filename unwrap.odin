@@ -171,6 +171,12 @@ unwrap_result_destroy :: proc(r: ^Unwrap_Result) {
 // Progress of the running unwrap, 0..1 (read by the GUI from another thread).
 unwrap_progress: f32
 
+// Set from another thread to stop the running unwrap early (the library's
+// progress callback, dll/): checked between phases and by the cutter, which
+// then accepts every piece as it is. unwrap then returns UNWRAP_CANCELLED.
+unwrap_cancel: bool
+UNWRAP_CANCELLED :: "cancelled"
+
 @(private = "file")
 on_progress :: proc "c" (category: xatlasProgressCategory, progress: i32, user: rawptr) -> bool {
 	spans := [xatlasProgressCategory][2]f32{
@@ -178,7 +184,7 @@ on_progress :: proc "c" (category: xatlasProgressCategory, progress: i32, user: 
 	}
 	s := spans[category]
 	sync.atomic_store(&unwrap_progress, s[0] + (s[1] - s[0]) * f32(progress) / 100)
-	return true
+	return !sync.atomic_load(&unwrap_cancel) // false stops xatlas
 }
 
 // Quality slider -> xatlas's chart cost limit. Lower cost = smaller, flatter
@@ -371,6 +377,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 				field = cross_field(m)
 				phase_mark("cross field")
 			}
+			if sync.atomic_load(&unwrap_cancel) do return {}, UNWRAP_CANCELLED
 			cache.ozone = ozone_cut(m, params.quality, params.hide, up_vector(params.up), cut_marks, guide, params.texture_edges, lines, params.feature_lines, params.follow_field > 0 && auto ? &field : nil, params.follow_field, params.only_my_seams)
 			phase_mark("cutting and flattening")
 			cache.forced = cache.ozone.forced_cuts
@@ -410,6 +417,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 		r.plates = cache.plates
 		r.forced_cuts = cache.forced
 		r.file_seams = cache.file_seams
+		if sync.atomic_load(&unwrap_cancel) do return {}, UNWRAP_CANCELLED
 		prof_find, prof_shape, prof_find_calls = 0, 0, 0
 		if os.get_env("OZONE_TRACE", context.temp_allocator) != "" { prof_seen = make(map[[3]u64]int); prof_on = true }
 		err = pack_uv_charts(m, cache.ozone, params, &r, &cache.layout, stable)
@@ -439,6 +447,7 @@ unwrap_cached :: proc(cache: ^Atlas_Cache, m: Mesh, params: Unwrap_Params, marks
 		chart.maxCost = quality_to_max_cost(params.quality)
 		chart.incrementalGrowing = params.mode != .Standard
 		xatlasComputeCharts(atlas, &chart)
+		if sync.atomic_load(&unwrap_cancel) { xatlasDestroy(atlas); return {}, UNWRAP_CANCELLED }
 		cache.atlas, cache.key = atlas, key
 	} else {
 		r.repacked = true

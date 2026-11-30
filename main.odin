@@ -100,109 +100,13 @@ cli :: proc(args: []string) -> int {
 	}
 	if len(args) < 2 || strings.has_prefix(args[1], "-") { fmt.eprint(USAGE); return 2 }
 	in_path, out_path := args[0], args[1]
-	params := DEFAULT_UNWRAP
-	layout := ""
-	for i := 2; i < len(args); i += 1 {
-		next :: proc(args: []string, i: ^int) -> string {
-			i^ += 1
-			return i^ < len(args) ? args[i^] : ""
-		}
-		switch args[i] {
-		case "--res":     params.resolution, _ = strconv.parse_int(next(args, &i))
-		case "--padding": params.padding, _ = strconv.parse_int(next(args, &i))
-		case "--quality":
-			q, _ := strconv.parse_f32(next(args, &i))
-			params.quality = q
-		case "--no-rotate": params.rotate = false
-		case "--upright":   params.upright = true
-		case "--pack-cuts":
-			switch next(args, &i) {
-			case "off":  params.pack_cuts = .Off
-			case "few":  params.pack_cuts = .Few
-			case "more": params.pack_cuts = .More
-			case:
-				fmt.eprintln("--pack-cuts takes off, few or more")
-				return 2
-			}
-		case "--pack":
-			switch next(args, &i) {
-			case "ozoneuv", "OzoneUV", "ozone":  params.packer = .Ozone // "ozone": the old name
-			case "xatlas": params.packer = .Xatlas
-			case:
-				fmt.eprintln("--pack takes ozoneuv or xatlas")
-				return 2
-			}
-		case "--seams":
-			switch next(args, &i) {
-			case "standard":  params.mode = .Standard
-			case "fast":      params.mode = .Fast
-			case "ozoneuv", "OzoneUV", "ozone":     params.mode = .Ozone // "ozone": the old name
-			case:
-				fmt.eprintln("--seams takes standard, fast or ozoneuv")
-				return 2
-			}
-		case "--flatten":
-			switch next(args, &i) {
-			case "xatlas": params.flatten = .Xatlas
-			case "lscm":   params.flatten = .Lscm
-			case "slim":   params.flatten = .Slim
-			case:
-				fmt.eprintln("--flatten takes xatlas, lscm or slim")
-				return 2
-			}
-		case "--hide":
-			h, _ := strconv.parse_f32(next(args, &i))
-			params.hide = clamp(h, 0, 1)
-		case "--stack":     params.stack = true
-		case "--stack-overlap": params.stack, params.stack_offset = true, false
-		case "--stack-offset": params.stack, params.stack_offset = true, true
-		case "--hidden":
-			switch next(args, &i) {
-			case "normal": params.hidden = .Normal
-			case "shrink": params.hidden = .Shrink
-			case "stack":  params.hidden = .Stack
-			case:
-				fmt.eprintln("--hidden takes normal, shrink or stack")
-				return 2
-			}
-		case "--mirror":    params.stack, params.mirror = true, true
-		case "--no-plates": params.plates = false
-		case "--file-seams": params.file_uv_seams = true
-		case "--only-my-seams": params.only_my_seams = true
-		case "--hard-edges": params.hard_edges = true
-		case "--no-keep-polygons": params.keep_polygons = false
-		case "--cross-field": v, _ := strconv.parse_f32(next(args, &i)); params.follow_field = clamp(v, 0, 1)
-		case "--parts":
-			switch next(args, &i) {
-			case "off":  params.parts = .Off
-			case "main": params.parts = .Main
-			case "all":  params.parts = .All
-			case:
-				fmt.eprintln("--parts takes off, main or all")
-				return 2
-			}
-		case "--feature-lines":
-			fl, _ := strconv.parse_f32(next(args, &i))
-			params.feature_lines = clamp(fl, 0, 1)
-		case "--texture-edges":
-			e, _ := strconv.parse_f32(next(args, &i))
-			params.texture_edges = clamp(e, 0, 1)
-		case "--up":
-			switch next(args, &i) {
-			case "y", "Y": params.up = .Y
-			case "z", "Z": params.up = .Z
-			case:
-				fmt.eprintln("--up takes y or z")
-				return 2
-			}
-		case "--layout":    layout = next(args, &i)
-		case:
-			fmt.eprintf("unknown option %s\n%s", args[i], USAGE)
-			return 2
-		}
+
+	params, layout, perr, usage := parse_unwrap_options(args[2:])
+	if perr != "" {
+		if usage do fmt.eprintf("%s\n%s", perr, USAGE)
+		else do fmt.eprintln(perr)
+		return 2
 	}
-	params.resolution = clamp(params.resolution, 64, 16384)
-	params.padding = clamp(params.padding, 0, 64)
 
 	m, ok := mesh_load(in_path)
 	if !ok { fmt.eprintf("%s: %s\n", in_path, mesh_load_error); return 1 }
@@ -275,6 +179,107 @@ cli :: proc(args: []string) -> int {
 		fmt.println("wrote", layout)
 	}
 	return 0
+}
+
+// The unwrap options of the command line (everything after IN OUT), also
+// used by the library (dll/: the option string). err is set for a bad
+// option; usage: the help text should follow it. layout: --layout's file.
+parse_unwrap_options :: proc(args: []string) -> (params: Unwrap_Params, layout: string, err: string, usage: bool) {
+	params = DEFAULT_UNWRAP
+	for i := 0; i < len(args); i += 1 {
+		next :: proc(args: []string, i: ^int) -> string {
+			i^ += 1
+			return i^ < len(args) ? args[i^] : ""
+		}
+		switch args[i] {
+		case "--res":     params.resolution, _ = strconv.parse_int(next(args, &i))
+		case "--padding": params.padding, _ = strconv.parse_int(next(args, &i))
+		case "--quality":
+			q, _ := strconv.parse_f32(next(args, &i))
+			params.quality = q
+		case "--no-rotate": params.rotate = false
+		case "--upright":   params.upright = true
+		case "--pack-cuts":
+			switch next(args, &i) {
+			case "off":  params.pack_cuts = .Off
+			case "few":  params.pack_cuts = .Few
+			case "more": params.pack_cuts = .More
+			case:
+				return params, layout, "--pack-cuts takes off, few or more", false
+			}
+		case "--pack":
+			switch next(args, &i) {
+			case "ozoneuv", "OzoneUV", "ozone":  params.packer = .Ozone // "ozone": the old name
+			case "xatlas": params.packer = .Xatlas
+			case:
+				return params, layout, "--pack takes ozoneuv or xatlas", false
+			}
+		case "--seams":
+			switch next(args, &i) {
+			case "standard":  params.mode = .Standard
+			case "fast":      params.mode = .Fast
+			case "ozoneuv", "OzoneUV", "ozone":     params.mode = .Ozone // "ozone": the old name
+			case:
+				return params, layout, "--seams takes standard, fast or ozoneuv", false
+			}
+		case "--flatten":
+			switch next(args, &i) {
+			case "xatlas": params.flatten = .Xatlas
+			case "lscm":   params.flatten = .Lscm
+			case "slim":   params.flatten = .Slim
+			case:
+				return params, layout, "--flatten takes xatlas, lscm or slim", false
+			}
+		case "--hide":
+			h, _ := strconv.parse_f32(next(args, &i))
+			params.hide = clamp(h, 0, 1)
+		case "--stack":     params.stack = true
+		case "--stack-overlap": params.stack, params.stack_offset = true, false
+		case "--stack-offset": params.stack, params.stack_offset = true, true
+		case "--hidden":
+			switch next(args, &i) {
+			case "normal": params.hidden = .Normal
+			case "shrink": params.hidden = .Shrink
+			case "stack":  params.hidden = .Stack
+			case:
+				return params, layout, "--hidden takes normal, shrink or stack", false
+			}
+		case "--mirror":    params.stack, params.mirror = true, true
+		case "--no-plates": params.plates = false
+		case "--file-seams": params.file_uv_seams = true
+		case "--only-my-seams": params.only_my_seams = true
+		case "--hard-edges": params.hard_edges = true
+		case "--no-keep-polygons": params.keep_polygons = false
+		case "--cross-field": v, _ := strconv.parse_f32(next(args, &i)); params.follow_field = clamp(v, 0, 1)
+		case "--parts":
+			switch next(args, &i) {
+			case "off":  params.parts = .Off
+			case "main": params.parts = .Main
+			case "all":  params.parts = .All
+			case:
+				return params, layout, "--parts takes off, main or all", false
+			}
+		case "--feature-lines":
+			fl, _ := strconv.parse_f32(next(args, &i))
+			params.feature_lines = clamp(fl, 0, 1)
+		case "--texture-edges":
+			e, _ := strconv.parse_f32(next(args, &i))
+			params.texture_edges = clamp(e, 0, 1)
+		case "--up":
+			switch next(args, &i) {
+			case "y", "Y": params.up = .Y
+			case "z", "Z": params.up = .Z
+			case:
+				return params, layout, "--up takes y or z", false
+			}
+		case "--layout":    layout = next(args, &i)
+		case:
+			return params, layout, fmt.tprintf("unknown option %s", args[i]), true
+		}
+	}
+	params.resolution = clamp(params.resolution, 64, 16384)
+	params.padding = clamp(params.padding, 0, 64)
+	return
 }
 
 // Checks the parts that can be checked without looking: UVs inside the
@@ -397,6 +402,7 @@ selftest :: proc() -> int {
 	export_selftest(check, &failures)
 	dae_selftest(check, &failures)
 	converter_selftest(check, &failures)
+	host_api_selftest(check, &failures)
 
 	fmt.println("glTF")
 	{
