@@ -1265,6 +1265,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					for p in paths do delete(p)
 					delete(paths)
 				}
+			} else if why := dialog_unavailable(); why != "" {
+				set_status(&app, "%s", why)
 			}
 		}
 		if panel_button(&p, "Save", "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats OzoneUV can't write), and, with Layout PNG on, the UV layout as <name>_uv_layout.png (Ctrl+S).", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
@@ -1272,6 +1274,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			if path, ok := save_file_dialog(default_out_path(app.mesh_path)); ok {
 				save_output(&app, path)
 				delete(path)
+			} else if why := dialog_unavailable(); why != "" {
+				set_status(&app, "%s", why)
 			}
 		}
 
