@@ -103,7 +103,13 @@ or your own `theme.ini`); see `docs/gui.md`. The interface language is chosen
 in the Language menu: English is built in, other languages are `.po` files in
 `lang/` (German and Japanese have a start). `docs/translating.md` says how to
 add or finish one. Every slider has a box with its value: click it to type a
-number (Enter applies it, Esc cancels).
+number (Enter applies it, Esc cancels). Size takes any size from 64 to 16384
+texels in its box (8192, 3000...). When charts overlap in UV space (stacked
+copies, mirrored halves, materials in their own squares), the UV view shows a
+Layers slider on its right: each layer holds charts that don't overlap; the one
+picked is drawn in front and the others dark, also on the model. The
+last unwrap's numbers stay in the result line above the status line; hover one
+for what it means.
 
 ## The status line
 

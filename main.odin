@@ -524,6 +524,7 @@ selftest :: proc() -> int {
 	chart_edit_selftest(check, &failures)
 	texbake_selftest(check, &failures)
 	lang_selftest(check, &failures)
+	layers_selftest(check, &failures)
 	weld_cracks_selftest(check, &failures)
 	gpu_selftest(check, &failures)
 	hidden_selftest(check, &failures)

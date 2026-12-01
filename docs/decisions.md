@@ -639,3 +639,28 @@ waifu026 (647k triangles): 131 s → 44 s; Lion 19.4 → 9.5 s. Same results.
 - Theme, language and the file commands are in a menu bar (File, Theme, Language;
   menubar.odin). While a menu is open, the panel and views below don't get the mouse
   and the keyboard shortcuts wait.
+
+## Custom size and layers
+
+- Size has a box for any size from 64 to 16384 texels (as `--res`), next to the
+  512 / 1K / 2K / 4K buttons; no button is lit for another size. The layout PNG and
+  the baked chart texture stay at most 4096.
+- Layers (layers.odin): charts are sorted into layers so that the charts of one layer
+  don't overlap. Layer 0 takes every chart it can; a chart that overlaps it goes to the
+  next layer where it fits. Overlap is counted on a grid of about 1024 cells across the
+  UVs, a cell belonging to a chart when its centre lies inside one of its triangles, so
+  charts that only touch or lie a padding apart don't overlap; a chart overlaps a layer
+  when 2 of its cells and 1% of them are taken there.
+- The Layers slider (right edge of the UV view, from two layers on): All, then each
+  layer. The layer picked is drawn last (in front) in the UV view; the other layers'
+  triangles are dark there and on the model, and their chart borders faint. The choice
+  is kept across unwraps while that layer exists.
+
+## Result line
+
+- The last unwrap's numbers stay in a line of their own above the status line
+  (resultbar.odin) until the next unwrap or model; before any unwrap it measures the
+  file's own UVs. Each number is an item with a tooltip saying what it means, and values
+  worth a look (stretch over 1.05, over 10% on more than a tenth of the surface, packed
+  under 50%) are drawn in the seam colour. The status line below keeps passing messages,
+  so selecting a chart or picking a layer no longer hides the result.

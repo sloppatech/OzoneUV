@@ -60,7 +60,7 @@ odin run tools/potgen -- . lang/ozoneuv.pot
 The tool collects the texts written directly in `tr(...)`, in the panel
 controls, which translate their own texts (`panel_field`, `panel_check`,
 `panel_button`, `panel_choice`, `panel_section`, `panel_note`,
-`panel_slider`, `ui_tip`, `set_status`), in the `*_NAMES` and `*_LABELS` lists, after `label =` and `title =` (the menu
+`panel_slider`, `panel_number`, `ui_tip`, `set_status`, `result_item`), in the `*_NAMES` and `*_LABELS` lists, after `label =` and `title =` (the menu
 bar), and in tooltip variables (names ending in `tip`, `ui_why`, `why_free`). A new text
 anywhere else needs `tr(...)` where it is drawn.
 
