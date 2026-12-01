@@ -7,7 +7,9 @@ package ozone
 // readable (5:1) instead of fading to grey. Seams keep a warm orange, which
 // stands out against the blue interface.
 
+import "core:fmt"
 import "core:math"
+import "core:strconv"
 import "core:strings"
 import rl "vendor:raylib"
 
@@ -248,19 +250,157 @@ panel_check :: proc(p: ^Panel, label: string, value: ^bool, tip: string, enabled
 	ui_tip(r, tip, enabled)
 }
 
-// A bar filling the rest of the line, its value on the right.
-panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, tip: string, enabled := true) {
-	vw := max(text_width(value_text), text_width("0.00"))
-	w := p.x0 + p.w - p.x - vw - 8
+// A slider filling the rest of the line: a thin track with a round handle,
+// and on its right a box with the value. Once the track is grabbed, dragging
+// follows the mouse anywhere until the button is released, and the layout
+// never depends on the value (raygui's slider lost the drag when the value's
+// text changed width and moved the bar). Clicking the value box types a
+// number instead: Enter or a click elsewhere applies it, Esc cancels. The
+// typed number is the shown quantity, value * scale.
+// widest: the longest value text (sizes the box). step: the value snaps to
+// multiples of it. log: the track is logarithmic (lo > 0).
+panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, tip: string, enabled := true, widest := "0.00", step: f32 = 0, scale: f32 = 1, log := false) {
+	id := slider_id(tip)
+	bw := max(text_width(widest), text_width(value_text), text_width("0000000")) + 16
+	w := p.x0 + p.w - p.x - bw - 8
+	if w < 100 && p.used do w = p.x0 + p.w - p.col - bw - 8 // too little room after other controls: the next line
 	if w < 80 do w = 80
-	r := panel_place(p, w + 8 + vw)
-	before := value^
-	if !enabled do rl.GuiDisable()
-	rl.GuiSliderBar({r.x, r.y + 7, w, ROW_H - 14}, nil, nil, value, lo, hi) // filled bar: reads better than a handle
-	rl.GuiEnable()
-	if !enabled do value^ = before
-	draw_text(value_text, r.x + w + 8, r.y + (ROW_H - FONT_SIZE) / 2, FONT_SIZE, enabled ? ACCENT_BRIGHT : ACCENT_DIM)
-	ui_tip(r, tip, enabled)
+	r := panel_place(p, w + 8 + bw)
+	track := rl.Rectangle{r.x + 8, r.y, w - 16, ROW_H} // the handle stays inside r
+	box := rl.Rectangle{r.x + w + 8, r.y + 2, bw, ROW_H - 4}
+	m := rl.GetMousePosition()
+
+	if !enabled {
+		if slider_drag == id do slider_drag = 0
+		if slider_edit.id == id do slider_edit = {}
+	}
+	// Dragging
+	over_track := rl.CheckCollisionPointRec(m, {r.x, r.y, w, ROW_H})
+	if enabled && over_track && rl.IsMouseButtonPressed(.LEFT) {
+		slider_commit()
+		slider_drag = id
+	}
+	dragging := slider_drag == id
+	if dragging {
+		if rl.IsMouseButtonDown(.LEFT) do value^ = slider_from_t(clamp((m.x - track.x) / track.width, 0, 1), lo, hi, step, log)
+		else do slider_drag = 0
+	}
+	// Typing
+	over_box := rl.CheckCollisionPointRec(m, box)
+	if enabled && over_box && rl.IsMouseButtonPressed(.LEFT) && slider_edit.id != id {
+		slider_commit()
+		slider_edit = {id, value, lo, hi, step, scale}
+		slider_seen = true // or the frame's end would take it for a hidden box and end typing
+		slider_len = len(fmt.bprintf(slider_buf[:], "%.6g", value^ * scale))
+		for rl.GetCharPressed() != 0 {} // nothing typed before the click
+	} else if slider_edit.id == id {
+		slider_seen = true
+		if rl.IsKeyPressed(.ESCAPE) {
+			slider_edit = {}
+		} else if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || (rl.IsMouseButtonPressed(.LEFT) && !over_box) {
+			slider_commit()
+		} else {
+			for ch := rl.GetCharPressed(); ch != 0; ch = rl.GetCharPressed() {
+				c := ch == ',' ? '.' : ch // a German keyboard's decimal comma
+				if slider_len < len(slider_buf) && ((c >= '0' && c <= '9') || c == '.' || c == '-') {
+					slider_buf[slider_len] = u8(c)
+					slider_len += 1
+				}
+			}
+			if (rl.IsKeyPressed(.BACKSPACE) || rl.IsKeyPressedRepeat(.BACKSPACE)) && slider_len > 0 do slider_len -= 1
+			if rl.IsKeyPressed(.DELETE) do slider_len = 0
+		}
+	}
+	editing := slider_edit.id == id
+
+	// Track, filled up to the handle; the handle grows under the mouse.
+	hot := enabled && (dragging || (over_track && slider_drag == 0))
+	t := slider_to_t(value^, lo, hi, log)
+	cy := r.y + ROW_H / 2
+	hx := track.x + t * track.width
+	rail := rl.Rectangle{track.x, cy - 2, track.width, 4}
+	if enabled do rl.DrawRectangleRounded(rail, 1, 4, ACCENT_DARK)
+	else do rl.DrawRectangleRoundedLinesEx(rail, 1, 4, 1, ACCENT_DARK)
+	if enabled do rl.DrawRectangleRounded({track.x, cy - 2, hx - track.x + 2, 4}, 1, 4, hot ? ACCENT : ACCENT_MID)
+	rad: f32 = dragging ? 8 : (hot ? 7.5 : 6.5)
+	rl.DrawCircleV({hx, cy}, rad + 2, BLACK)
+	rl.DrawCircleV({hx, cy}, rad, enabled ? (hot ? ACCENT_BRIGHT : ACCENT) : ACCENT_DARK)
+	if enabled do rl.DrawCircleV({hx, cy}, rad * 0.35, PANEL)
+
+	// Value box
+	hot_box := enabled && over_box && slider_drag == 0
+	rl.DrawRectangleRec(box, editing ? PANEL_HOVER : PANEL)
+	rl.DrawRectangleLinesEx(box, 1, editing ? ACCENT_BRIGHT : (hot_box ? ACCENT_MID : ACCENT_DARK))
+	ty := box.y + (box.height - FONT_SIZE) / 2
+	if editing {
+		s := string(slider_buf[:slider_len])
+		draw_text(s, box.x + 6, ty, FONT_SIZE, ACCENT_BRIGHT)
+		// The unit stays on the right: the value text after its number ("4 px" -> "px").
+		unit := strings.trim_space(strings.trim_left(value_text, "0123456789.-+e"))
+		if unit != "" do draw_text(unit, box.x + box.width - 8 - text_width(unit), ty, FONT_SIZE, ACCENT_DIM)
+		if int(rl.GetTime() * 2.5) % 2 == 0 do rl.DrawRectangleRec({box.x + 7 + text_width(s), ty + 1, 2, FONT_SIZE - 2}, ACCENT_BRIGHT)
+	} else {
+		draw_text(value_text, box.x + box.width - 8 - text_width(value_text), ty, FONT_SIZE, enabled ? (hot_box ? ACCENT_BRIGHT : ACCENT) : ACCENT_DIM)
+	}
+	if hot_box && !editing do rl.SetMouseCursor(.IBEAM)
+	if !editing do ui_tip(r, strings.concatenate({tip, "\nClick the number to type one."}, context.temp_allocator), enabled)
+}
+
+@(private = "file")
+slider_to_t :: proc(v, lo, hi: f32, log: bool) -> f32 {
+	if log do return clamp((math.log2(max(v, lo)) - math.log2(lo)) / (math.log2(hi) - math.log2(lo)), 0, 1)
+	return clamp((v - lo) / (hi - lo), 0, 1)
+}
+
+@(private = "file")
+slider_from_t :: proc(t, lo, hi, step: f32, log: bool) -> f32 {
+	v := log ? math.pow(2, math.log2(lo) + t * (math.log2(hi) - math.log2(lo))) : lo + t * (hi - lo)
+	if step > 0 do v = math.round(v / step) * step
+	return clamp(v, lo, hi)
+}
+
+// Slider state: the slider being dragged and the one being typed into (id 0: none).
+Slider_Edit :: struct {
+	id:                   u64,
+	value:                ^f32,
+	lo, hi, step, scale: f32,
+}
+@(private = "file") slider_drag: u64
+@(private = "file") slider_edit: Slider_Edit
+@(private = "file") slider_seen: bool
+@(private = "file") slider_buf: [24]u8
+@(private = "file") slider_len: int
+
+// Applies the typed number (if it is one) and ends typing.
+@(private = "file")
+slider_commit :: proc() {
+	e := slider_edit
+	slider_edit = {}
+	if e.id == 0 || e.value == nil || e.scale == 0 do return
+	n, ok := strconv.parse_f32(string(slider_buf[:slider_len]))
+	if !ok do return
+	v := n / e.scale
+	if e.step > 0 do v = math.round(v / e.step) * e.step
+	e.value^ = clamp(v, e.lo, e.hi)
+}
+
+// True while a number is typed into a slider's box: keyboard shortcuts wait.
+ui_typing :: proc() -> bool { return slider_edit.id != 0 }
+
+// Once per frame, after the panel: a box whose setting wasn't drawn this
+// frame (hidden, or the panel closed) stops taking keys.
+ui_frame_end :: proc() {
+	if slider_edit.id != 0 && !slider_seen do slider_edit = {}
+	slider_seen = false
+	if !rl.IsMouseButtonDown(.LEFT) do slider_drag = 0
+}
+
+// Identifies a slider across frames by its tooltip (the panel may scroll).
+@(private = "file")
+slider_id :: proc(tip: string) -> u64 {
+	h: u64 = 1469598103934665603
+	for b in transmute([]u8)tip do h = (h ~ u64(b)) * 1099511628211
+	return h | 1
 }
 
 // A line of text (smaller, wraps at the panel width).
