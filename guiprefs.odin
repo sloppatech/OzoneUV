@@ -18,6 +18,9 @@ Gui_Prefs :: struct {
 	split:   f32,
 	theme:   f32, // the Theme choice + 1 (themefile.odin); 0: not stored
 	language: string, // the language's code (lang.odin); "" = English. Temp-allocated when loaded
+	mirror:  f32, // Layout > Mirror layout + 1 (panes.odin); 0: not stored
+	panes:   [3]f32, // the panes' order (Pane values + 1); 0: not stored
+	arrows:  f32, // the views' ← → buttons: 1 shown, 2 hidden (Layout > Hide movement arrows); 0: not stored
 }
 
 @(private = "file")
@@ -45,6 +48,9 @@ gui_prefs_load :: proc() -> (p: Gui_Prefs, ok: bool) {
 		case "panel_width": p.panel_w = v[0]
 		case "split": p.split = v[0]
 		case "theme": p.theme = v[0]
+		case "mirror": p.mirror = v[0]
+		case "panes": if len(v) >= 3 do p.panes = {v[0], v[1], v[2]}
+		case "arrows": p.arrows = v[0]
 		}
 	}
 	return p, true
@@ -54,6 +60,7 @@ gui_prefs_save :: proc(p: Gui_Prefs) {
 	path := prefs_path()
 	if path == "" do return
 	_ = os.make_directory_all(filepath.dir(path))
-	text := fmt.tprintf("window %.0f %.0f\npanel_width %.1f\nsplit %.4f\ntheme %.0f\n", p.window.x, p.window.y, p.panel_w, p.split, p.theme)
+	text := fmt.tprintf("window %.0f %.0f\npanel_width %.1f\nsplit %.4f\ntheme %.0f\nlanguage %s\nmirror %.0f\npanes %.0f %.0f %.0f\narrows %.0f\n",
+		p.window.x, p.window.y, p.panel_w, p.split, p.theme, p.language == "" ? "en" : p.language, p.mirror, p.panes[0], p.panes[1], p.panes[2], p.arrows)
 	_ = os.write_entire_file(path, transmute([]u8)text)
 }

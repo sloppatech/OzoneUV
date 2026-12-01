@@ -468,6 +468,10 @@ pack_at :: proc(c: Uv_Charts, infos: []Chart_Info, order: []int, criterion: int,
 		for k in 0 ..< n_angles {
 			t_s := time.tick_now()
 			if prof_on { sync.mutex_lock(&prof_mutex); prof_seen[{info.key, transmute(u64)info.angles[k], transmute(u64)scale}] += 1; sync.mutex_unlock(&prof_mutex) }
+			// A shape larger than the tile in this orientation can't be placed:
+			// not rasterised at all (at a high fixed density a chart can be tens of
+			// thousands of texels across, far too large a mask).
+			if info.side * scale * 1.415 > f64(res - 2 * border) && shape_too_big(c, info, info.angles[k], scale, f64(res - 2 * border)) do continue
 			s := cached_shape(cache, c, info, ci, info.angles[k], scale, pad)
 			sync.atomic_add(&prof_shape, i64(time.tick_since(t_s)))
 			// Tiny charts: a quarter turn is enough (the half turns only
@@ -1137,6 +1141,7 @@ MAX_TILES :: 100
 // material's charts get the largest scale at which they fill their square.
 @(private = "file")
 pack_tiled :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Result, layout: ^Pack_Layout) -> string {
+	r.shrunk, r.fits_size = 0, 0
 	p := prepare_charts(m, c, params)
 	res, pad, infos := p.res, p.pad, p.infos
 	n := c.chart_count
@@ -1185,7 +1190,18 @@ pack_tiled :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 		if params.density > 0 {
 			// Fixed scale: fill tile after tile, largest charts first.
 			s := f64(params.density)
-			remaining := members[:]
+			// Charts larger than a tile at this density (only those whose longer side
+			// could be are tried alone) each get a tile of their own after the others,
+			// scaled down to fit it; the rest keep the density.
+			oversized := make([dynamic]int, context.temp_allocator)
+			fitting := make([dynamic]int, context.temp_allocator)
+			for ci in members {
+				if infos[ci].side * s > f64(res - 2 * pad) {
+					if _, _, _, fits := fit_alone(c, infos, ci, s, res, pad, n, cache, true); !fits { append(&oversized, ci); continue }
+				}
+				append(&fitting, ci)
+			}
+			remaining := fitting[:]
 			for len(remaining) > 0 {
 				if k >= MAX_TILES do return fmt.tprintf("more than %d tiles at %.4g texels per unit: lower the density", MAX_TILES, s)
 				// The six plain strategies (and with few charts the seeded
@@ -1198,7 +1214,11 @@ pack_tiled :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 				try_att := Attempt{placed = make([]Placed_Chart, n), shapes_lo = make([][2]f64, n)}
 				try_ok := make([]bool, n)
 				best_area := -1.0
-				n_tries := 6 + (len(remaining) <= 300 ? 42 : 0)
+				// The shuffled variants only help when everything left might fit this tile:
+				// not when the charts alone cover more than it (they spill on anyway).
+				left_area: f64
+				for ci in remaining do left_area += infos[ci].area * s * s
+				n_tries := 6 + (len(remaining) <= 300 && left_area <= f64(res) * f64(res) ? 42 : 0)
 				for st in 0 ..< n_tries {
 					order := make([dynamic]int, 0, len(remaining), context.temp_allocator)
 					for ci in p.orders[st % 3] do if in_set[ci] do append(&order, ci)
@@ -1231,9 +1251,35 @@ pack_tiled :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 					else do append(&next, ci)
 				}
 				delete(att.placed); delete(att.shapes_lo); delete(ok)
-				if len(next) == len(remaining) do return fmt.tprintf("a chart is larger than one %d texel tile at %.4g texels per unit: lower the density or raise the size", res, s)
+				if len(next) == len(remaining) {
+					// Not even one chart fits an empty tile: the largest is larger than a
+					// tile at this density. It gets this tile to itself, scaled down to
+					// the largest size that fits (found by halving); the others keep the
+					// density and go on in the next tiles.
+					big := remaining[0]
+					for ci in remaining do if infos[ci].area > infos[big].area do big = ci
+					pl, plo, found, ok_fit := fit_alone(c, infos, big, s, res, pad, n, cache, false)
+					if !ok_fit do return fmt.tprintf("a chart doesn't fit a %d texel tile at any density (padding %d)", res, pad)
+					placed[big], lo[big], scale[big], tile[big] = pl, plo, found, k
+					r.shrunk += 1
+					clear(&next)
+					for ci in remaining do if ci != big do append(&next, ci)
+					if trace do fmt.printfln("packing: tile %d holds one chart larger than a tile, scaled to %.4g texels per unit", udim_number(k), found)
+					remaining = next[:]
+					k += 1
+					continue
+				}
 				if trace do fmt.printfln("packing: tile %d holds %d charts, %d left", udim_number(k), len(remaining) - len(next), len(next))
 				remaining = next[:]
+				k += 1
+			}
+			for ci in oversized {
+				if k >= MAX_TILES do return fmt.tprintf("more than %d tiles at %.4g texels per unit: lower the density", MAX_TILES, s)
+				pl, plo, found, ok_fit := fit_alone(c, infos, ci, s, res, pad, n, cache, false)
+				if !ok_fit do return fmt.tprintf("a chart doesn't fit a %d texel tile at any density (padding %d)", res, pad)
+				placed[ci], lo[ci], scale[ci], tile[ci] = pl, plo, found, k
+				r.shrunk += 1
+				if trace do fmt.printfln("packing: tile %d holds one chart larger than a tile, scaled to %.4g texels per unit", udim_number(k), found)
 				k += 1
 			}
 		} else {
@@ -1287,8 +1333,23 @@ pack_tiled :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 	r.chart_count = n
 	r.tiles, r.tiles_u, r.tiles_v = max(squares, 1), tiles_u, tiles_v
 	// Texel density: the fixed one, or that of the material with the most area.
-	if params.density > 0 do r.texel_density = params.density
-	else {
+	if params.density > 0 {
+		r.texel_density = params.density
+		// Everything on one tile at a low density leaves texels empty: the
+		// smallest power-of-two size that holds all charts at this density (by
+		// packing them there) tells the artist which Size would do.
+		if end == 1 && r.shrunk == 0 && !by_material {
+			order := make([dynamic]int, context.temp_allocator)
+			for ci in p.orders[0] do if !is_stacked(c, ci) do append(&order, ci)
+			att := Attempt{placed = make([]Placed_Chart, n, context.temp_allocator), shapes_lo = make([][2]f64, n, context.temp_allocator)}
+			for size := res / 2; size >= 64; size /= 2 {
+				fits := false
+				for criterion in 0 ..< 2 do if !fits do fits = pack_at(c, infos, order[:], criterion, f64(params.density), size, pad, nil, &att, 0, cache)
+				if !fits do break
+				r.fits_size = int(size)
+			}
+		}
+	} else {
 		garea := make([]f64, n_groups, context.temp_allocator)
 		gscale := make([]f64, n_groups, context.temp_allocator)
 		for ch in 0 ..< n { garea[group[ch]] += infos[ch].area; gscale[group[ch]] = scale[ch] }
@@ -1384,7 +1445,11 @@ grid_of_fixed :: proc(c: Uv_Charts, infos: []Chart_Info, fixed: []bool, res, pad
 // Places the `moving` charts of `r` into the free space (lowest, then
 // leftmost place; quarter turns when `rotate`), keeping their size. On
 // success the UVs in `r` are changed; when a chart doesn't fit nothing is.
-pack_into_free_space :: proc(r: ^Unwrap_Result, moving: []bool, resolution, padding: int, rotate: bool) -> (moved: int, ok: bool) {
+pack_into_free_space :: proc(r: ^Unwrap_Result, moving: []bool, resolution, padding: int, rotate: bool, tile := [2]int{}) -> (moved: int, ok: bool) {
+	// Within one UDIM tile: the UVs are moved so that tile is the 0..1 square
+	// for the packing (charts of other tiles lie outside it and don't count).
+	shift_uvs(r.uvs, tile, -1)
+	defer shift_uvs(r.uvs, tile, 1)
 	res := i32(max(resolution, 16))
 	pad := i32(clamp(padding, 0, 64))
 	border := (pad + 1) / 2
@@ -1443,7 +1508,9 @@ pack_into_free_space :: proc(r: ^Unwrap_Result, moving: []bool, resolution, padd
 
 // Charts not in `fixed` whose texels (grown by the padding) touch a fixed
 // chart's texels.
-charts_overlapping :: proc(r: Unwrap_Result, fixed: []bool, resolution, padding: int) -> []bool {
+charts_overlapping :: proc(r: Unwrap_Result, fixed: []bool, resolution, padding: int, tile := [2]int{}) -> []bool {
+	shift_uvs(r.uvs, tile, -1) // within one UDIM tile, as pack_into_free_space
+	defer shift_uvs(r.uvs, tile, 1)
 	res := i32(max(resolution, 16))
 	pad := i32(clamp(padding, 0, 64))
 	c, infos := result_chart_infos(r, res)
@@ -1467,4 +1534,56 @@ charts_overlapping :: proc(r: Unwrap_Result, fixed: []bool, resolution, padding:
 		out[ch] = hit
 	}
 	return out
+}
+
+// One chart alone on an empty tile at `scale`. check_only: whether it fits
+// at that scale. Else: the largest scale up to `scale` at which it fits
+// (halving the range 12 times, about 0.02% of the scale), and its placement.
+@(private = "file")
+fit_alone :: proc(c: Uv_Charts, infos: []Chart_Info, ci: int, scale: f64, res, pad: i32, n: int, cache: ^Shape_Cache, check_only: bool) -> (pl: Placed_Chart, lo: [2]f64, s: f64, ok: bool) {
+	att := Attempt{placed = make([]Placed_Chart, n, context.temp_allocator), shapes_lo = make([][2]f64, n, context.temp_allocator)}
+	done := make([]bool, n, context.temp_allocator)
+	one := []int{ci}
+	try :: proc(c: Uv_Charts, infos: []Chart_Info, one: []int, at: f64, res, pad: i32, att: ^Attempt, cache: ^Shape_Cache, done: []bool) -> bool {
+		done[one[0]] = false
+		pack_at(c, infos, one, 0, at, res, pad, nil, att, 0, cache, done)
+		return done[one[0]]
+	}
+	if check_only {
+		ok = try(c, infos, one, scale, res, pad, &att, cache, done)
+		return att.placed[ci], att.shapes_lo[ci], scale, ok
+	}
+	fit_lo, fit_hi := 0.0, scale
+	for _ in 0 ..< 12 {
+		mid := (fit_lo + fit_hi) / 2
+		if try(c, infos, one, mid, res, pad, &att, cache, done) {
+			fit_lo = mid
+			pl, lo, s, ok = att.placed[ci], att.shapes_lo[ci], mid, true
+		} else do fit_hi = mid
+	}
+	return
+}
+
+// Whether a chart turned by `angle` at `scale` is wider or taller than
+// `limit` texels (from its corners, without rasterising it).
+@(private = "file")
+shape_too_big :: proc(c: Uv_Charts, info: Chart_Info, angle, scale, limit: f64) -> bool {
+	co, si := math.cos(angle), math.sin(angle)
+	lo_x, lo_y, hi_x, hi_y := max(f64), max(f64), -max(f64), -max(f64)
+	for v in info.raster_verts {
+		u, w := f64(c.uvs[v].x), f64(c.uvs[v].y)
+		if !finite(u) || !finite(w) do continue
+		x, y := u * co - w * si, u * si + w * co
+		lo_x, hi_x = min(lo_x, x), max(hi_x, x)
+		lo_y, hi_y = min(lo_y, y), max(hi_y, y)
+	}
+	return (hi_x - lo_x) * scale > limit || (hi_y - lo_y) * scale > limit
+}
+
+// Moves all UVs by a whole UDIM tile (sign -1: from that tile to 0..1, +1: back).
+@(private = "file")
+shift_uvs :: proc(uvs: [][2]f32, tile: [2]int, sign: f32) {
+	if tile == {} do return
+	d := [2]f32{f32(tile.x), f32(tile.y)} * sign
+	for &uv in uvs do uv += d
 }

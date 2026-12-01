@@ -174,6 +174,8 @@ Unwrap_Result :: struct {
 	texel_density: f32, // texels per model unit at the packing size (unweighted charts; the largest group's with one square per material)
 	file_seams:   File_Seams, // seams taken from the file (fileseams.odin)
 	straightened: int,  // strips laid straight (straighten.odin)
+	shrunk:       int,  // fixed density: charts larger than a tile, scaled down to fit one (packer.odin)
+	fits_size:    int,  // fixed density, one tile: the smallest power-of-two size the charts span (0: not measured)
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts
 	slim_tutte:      int, // charts where SLIM had to start from Tutte (LSCM had flips)

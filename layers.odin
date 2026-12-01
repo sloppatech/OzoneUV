@@ -202,3 +202,13 @@ layer_slider_draw :: proc(app: ^App, area: rl.Rectangle) {
 	rl.DrawCircleV({x, hy}, rad * 0.35, PANEL)
 	ui_tip(hit, "Layers: charts that overlap in UV space (stacked copies, mirrored halves, materials in their own squares) lie on different layers. Pick one to draw it in front and the others dark, in the UV view and on the model; All shows everything. Drag, click or use the mouse wheel.")
 }
+
+target_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("targets")
+	p := DEFAULT_UNWRAP
+	game := target_of(p)
+	p.density, p.material_squares = 256, .Udim
+	udim := target_of(p)
+	p.density, p.material_squares = 0, .Overlap
+	check(failures, game == .Game && udim == .Udim && target_of(p) == .None, "the defaults are a game asset (%v), a fixed density is UDIM (%v), own squares per material without it neither (%v)", game, udim, target_of(p))
+}

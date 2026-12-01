@@ -101,7 +101,9 @@ come back when it is opened again. Window and pane sizes and the theme are
 remembered. Colours and sizes come from a theme (the Theme menu: Dark, Light,
 or your own `theme.ini`); see `docs/gui.md`. The interface language is chosen
 in the Language menu: English is built in, other languages are `.po` files in
-`lang/` (German and Japanese have a start). `docs/translating.md` says how to
+`lang/` (Finnish is complete; 10 more have a start: German, Japanese, Chinese, Vietnamese, Arabic, Hebrew,
+Ukrainian, Russian, French, Spanish; right-to-left and Arabic letters are
+handled). `docs/translating.md` says how to
 add or finish one. Every slider has a box with its value: click it to type a
 number (Enter applies it, Esc cancels). Size takes any size from 64 to 16384
 texels in its box (8192, 3000...). When charts overlap in UV space (stacked
@@ -109,7 +111,17 @@ copies, mirrored halves, materials in their own squares), the UV view shows a
 Layers slider on its right: each layer holds charts that don't overlap; the one
 picked is drawn in front and the others dark, also on the model. The
 last unwrap's numbers stay in the result line above the status line; hover one
-for what it means.
+for what it means. With UDIM tiles (fixed density, or one tile per material)
+the UV view shows every tile with its number; a click on the number selects
+its charts, Ctrl+arrow keys move a selection to the next tile, and Save writes
+one layout per tile (`<name>_uv_layout.1001.png`, `.1002` ...). The
+Target buttons at the top of UNWRAP set things up for either use: **Game asset**
+(one UV map, every chart in 0-1) or **UDIM (VFX)** (a fixed density spilling
+over tiles, each material in its own); `--target game|udim` on the command line.
+The Layout menu sets the panes' order (settings panel, model view, UV view, in
+any order; also the small ← → buttons in each view's title row) and mirrors the
+layout (automatic for right-to-left languages, or on / off for anyone); both
+are remembered.
 
 ## The status line
 

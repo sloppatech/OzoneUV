@@ -41,8 +41,10 @@ file does not translate stays English.
   keyboard. Keep them as they are.
 - Names on buttons should stay short. A setting's name that is too wide for
   the label column is drawn smaller, down to the size of the notes.
-- English plurals are built as `chart%s` with an added "s". Write the
-  sentence so it reads right for any number, where the language allows it.
+- English plurals are built as `chart%s` with an added "s". A translation can
+  pick its arguments by number instead (`%[0]d`, `%[1]s`, counting from 0) and
+  leave such an argument out: `Turned %d chart%s` -> `Käännetty: %[0]d`. In
+  status messages the unused argument is then dropped without a trace.
 
 ## Updating after a new version
 
@@ -82,9 +84,22 @@ anywhere else needs `tr(...)` where it is drawn.
 
 ## Limits
 
-- Text is drawn letter by letter, without text shaping. Scripts that join
-  or reorder letters show them unjoined. This affects Devanagari (Sanskrit,
-  Hindi) conjuncts and vowel signs, and Arabic letters. Right-to-left text
-  runs left to right.
+- Right-to-left languages (Arabic, Hebrew, Persian, Urdu) work. Write
+  translations in normal (reading) order, as any editor does; all text is put
+  into display order when drawn (bidi.odin): right-to-left runs reversed,
+  Latin words and numbers inside them left to right, brackets mirrored, and
+  Arabic letters in their joined forms (isolated, initial, medial, final; lam
+  + alef as one ligature). File names and filled-in values show the same way.
+- The interface is laid out mirrored for them: the settings panel on the
+  right with its labels on the right, sliders running right to left, the menu
+  bar, result line and status line from the right. Known by the language code
+  (ar, he, fa, ur, yi, ps...), or set with `X-OzoneUV-Direction: rtl` (or
+  `ltr`) in the header. Layout > Mirror layout overrides it for anyone
+  (Automatic, Left to right, Right to left).
+- Scripts that need more than that are not shaped: Devanagari (Sanskrit,
+  Hindi) conjuncts and vowel signs, and other Indic scripts, show their
+  letters unjoined.
+- Complete: Finnish (`lang/fi.po`). Started (the main labels): German, Japanese, Chinese (simplified),
+  Vietnamese, Arabic, Hebrew, Ukrainian, Russian, French, Spanish.
 - Command-line messages (`OzoneUV --help`, errors in a terminal) stay
   English.

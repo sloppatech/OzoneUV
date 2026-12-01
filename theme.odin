@@ -123,12 +123,15 @@ theme_unload :: proc() {
 // ---------------------------------------------------------------------------
 // Text
 
+// Text is kept in reading order everywhere and put into display order only
+// here, when measured or drawn (right-to-left runs, Arabic letter forms:
+// bidi.odin), so file names and filled-in values show right too.
 text_width :: proc(text: string, size: f32 = FONT_SIZE) -> f32 {
-	return rl.MeasureTextEx(ui_font, strings.clone_to_cstring(text, context.temp_allocator), size, 0).x
+	return rl.MeasureTextEx(ui_font, strings.clone_to_cstring(display_text(text), context.temp_allocator), size, 0).x
 }
 
 draw_text :: proc(text: string, x, y: f32, size: f32 = FONT_SIZE, color := ACCENT) {
-	rl.DrawTextEx(ui_font, strings.clone_to_cstring(text, context.temp_allocator), {x, y}, size, 0, color)
+	rl.DrawTextEx(ui_font, strings.clone_to_cstring(display_text(text), context.temp_allocator), {x, y}, size, 0, color)
 }
 
 draw_text_centred :: proc(text: string, cx, cy: f32, size: f32 = FONT_SIZE, color := ACCENT) {
@@ -168,9 +171,14 @@ panel_section :: proc(p: ^Panel, english_title: string) {
 	title := tr(english_title)
 	panel_newline(p)
 	if p.y > 0 do p.y += 2
-	draw_text(title, p.x0, p.y + 1, SMALL_SIZE, ACCENT_MID)
 	tw := text_width(title, SMALL_SIZE)
-	rl.DrawRectangleRec({p.x0 + tw + 10, p.y + math.round(SMALL_SIZE * 0.6), p.w - tw - 10, 1}, ACCENT_DARK)
+	if ui_rtl {
+		draw_text(title, p.x0 + p.w - tw, p.y + 1, SMALL_SIZE, ACCENT_MID)
+		rl.DrawRectangleRec({p.x0, p.y + math.round(SMALL_SIZE * 0.6), p.w - tw - 10, 1}, ACCENT_DARK)
+	} else {
+		draw_text(title, p.x0, p.y + 1, SMALL_SIZE, ACCENT_MID)
+		rl.DrawRectangleRec({p.x0 + tw + 10, p.y + math.round(SMALL_SIZE * 0.6), p.w - tw - 10, 1}, ACCENT_DARK)
+	}
 	p.y += SMALL_SIZE + 5
 }
 
@@ -182,8 +190,9 @@ panel_field :: proc(p: ^Panel, english_label: string, tip: string, enabled := tr
 	size := FONT_SIZE
 	for size > SMALL_SIZE && text_width(label, size) > p.col - p.x0 - 6 do size -= 1
 	ly := p.y + (ROW_H - size) / 2
-	draw_text(label, p.x0, ly, size, enabled ? ACCENT : ACCENT_DIM)
-	ui_tip({p.x0, p.y, p.col - p.x0 - 6, ROW_H}, tip, enabled)
+	lr := panel_mirror(p, {p.x0, p.y, p.col - p.x0 - 6, ROW_H}) // the label column (on the right, right-aligned, in a right-to-left language)
+	draw_text(label, ui_rtl ? lr.x + lr.width - text_width(label, size) : lr.x, ly, size, enabled ? ACCENT : ACCENT_DIM)
+	ui_tip(lr, tip, enabled)
 	p.x = p.col
 	p.used = true
 }
@@ -203,7 +212,14 @@ panel_place :: proc(p: ^Panel, w: f32) -> rl.Rectangle {
 	p.used = true
 	r := rl.Rectangle{p.x, p.y, w, ROW_H}
 	p.x += w + GAP
-	return r
+	return panel_mirror(p, r)
+}
+
+// In a right-to-left language (ui_rtl) the panel is laid out mirrored: a
+// control's place reflected within the panel (labels on the right).
+panel_mirror :: proc(p: ^Panel, r: rl.Rectangle) -> rl.Rectangle {
+	if !ui_rtl do return r
+	return {p.x0 + p.w - (r.x - p.x0) - r.width, r.y, r.width, r.height}
 }
 
 panel_button :: proc(p: ^Panel, english_label: string, tip: string, enabled := true, w: f32 = 0) -> bool {
@@ -211,7 +227,7 @@ panel_button :: proc(p: ^Panel, english_label: string, tip: string, enabled := t
 	bw := w > 0 ? w : text_width(label) + 28
 	r := panel_place(p, bw)
 	if !enabled do rl.GuiDisable()
-	hit := rl.GuiButton(r, strings.clone_to_cstring(label, context.temp_allocator))
+	hit := rl.GuiButton(r, strings.clone_to_cstring(display_text(label), context.temp_allocator))
 	rl.GuiEnable()
 	ui_tip(r, tip, enabled)
 	return hit && enabled
@@ -235,8 +251,8 @@ panel_choice :: proc(p: ^Panel, labels: []string, active: ^i32, tips: []string =
 		bw := text_width(l) + PAD
 		if p.x + bw > right + 0.5 && p.x > p.col + 0.5 { p.y += ROW_STEP; p.x = p.col }
 		on := active^ == i32(i)
-		b := rl.Rectangle{p.x, p.y, bw, ROW_H}
-		rl.GuiToggle(b, strings.clone_to_cstring(l, context.temp_allocator), &on)
+		b := panel_mirror(p, {p.x, p.y, bw, ROW_H})
+		rl.GuiToggle(b, strings.clone_to_cstring(display_text(l), context.temp_allocator), &on)
 		if on && active^ != i32(i) && enabled do active^ = i32(i) // clicking the active one keeps it
 		if i < len(tips) do ui_tip(b, tips[i], enabled)
 		p.x += bw + 3
@@ -251,7 +267,13 @@ panel_check :: proc(p: ^Panel, english_label: string, value: ^bool, tip: string,
 	box: f32 = 20
 	r := panel_place(p, box + 8 + text_width(label) + 6)
 	if !enabled do rl.GuiDisable()
-	rl.GuiCheckBox({r.x, r.y + (ROW_H - box) / 2, box, box}, strings.clone_to_cstring(label, context.temp_allocator), value)
+	if ui_rtl {
+		rl.GuiSetStyle(.CHECKBOX, i32(rl.GuiControlProperty.TEXT_ALIGNMENT), i32(rl.GuiTextAlignment.TEXT_ALIGN_LEFT))
+		rl.GuiCheckBox({r.x + r.width - box, r.y + (ROW_H - box) / 2, box, box}, strings.clone_to_cstring(display_text(label), context.temp_allocator), value)
+		rl.GuiSetStyle(.CHECKBOX, i32(rl.GuiControlProperty.TEXT_ALIGNMENT), i32(rl.GuiTextAlignment.TEXT_ALIGN_RIGHT))
+	} else {
+		rl.GuiCheckBox({r.x, r.y + (ROW_H - box) / 2, box, box}, strings.clone_to_cstring(display_text(label), context.temp_allocator), value)
+	}
 	rl.GuiEnable()
 	ui_tip(r, tip, enabled)
 }
@@ -264,7 +286,7 @@ panel_check :: proc(p: ^Panel, english_label: string, value: ^bool, tip: string,
 // number instead: Enter or a click elsewhere applies it, Esc cancels. The
 // typed number is the shown quantity, value * scale.
 // widest: the longest value text (sizes the box). step: the value snaps to
-// multiples of it. log: the track is logarithmic (lo > 0).
+// multiples of it (on a log track: of the exponent, 1 = powers of two). log: the track is logarithmic (lo > 0).
 panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, tip: string, enabled := true, widest := "0.00", step: f32 = 0, scale: f32 = 1, log := false) {
 	id := slider_id(tip)
 	bw := max(text_width(widest), text_width(value_text), text_width("0000000")) + 16
@@ -272,8 +294,11 @@ panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, ti
 	if w < 100 && p.used do w = p.x0 + p.w - p.col - bw - 8 // too little room after other controls: the next line
 	if w < 80 do w = 80
 	r := panel_place(p, w + 8 + bw)
-	track := rl.Rectangle{r.x + 8, r.y, w - 16, ROW_H} // the handle stays inside r
-	box := rl.Rectangle{r.x + w + 8, r.y + 2, bw, ROW_H - 4}
+	// The track, then the value box; mirrored (box first, track running right
+	// to left) in a right-to-left language.
+	track_area := rl.Rectangle{ui_rtl ? r.x + bw + 8 : r.x, r.y, w, ROW_H}
+	track := rl.Rectangle{track_area.x + 8, r.y, w - 16, ROW_H} // the handle stays inside track_area
+	box := rl.Rectangle{ui_rtl ? r.x : r.x + w + 8, r.y + 2, bw, ROW_H - 4}
 	m := rl.GetMousePosition()
 	if ui_mouse_blocked do m = {-1e6, -1e6}
 
@@ -282,31 +307,36 @@ panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, ti
 		if slider_edit.id == id do slider_edit = {}
 	}
 	// Dragging
-	over_track := rl.CheckCollisionPointRec(m, {r.x, r.y, w, ROW_H})
+	over_track := rl.CheckCollisionPointRec(m, track_area)
 	if enabled && over_track && rl.IsMouseButtonPressed(.LEFT) {
 		slider_commit()
 		slider_drag = id
 	}
 	dragging := slider_drag == id
 	if dragging {
-		if rl.IsMouseButtonDown(.LEFT) do value^ = slider_from_t(clamp((m.x - track.x) / track.width, 0, 1), lo, hi, step, log)
-		else do slider_drag = 0
+		if rl.IsMouseButtonDown(.LEFT) {
+			tm := clamp((m.x - track.x) / track.width, 0, 1)
+			value^ = slider_from_t(ui_rtl ? 1 - tm : tm, lo, hi, step, log)
+		} else do slider_drag = 0
 	}
 	// Track, filled up to the handle; the handle grows under the mouse.
 	hot := enabled && (dragging || (over_track && slider_drag == 0))
 	t := slider_to_t(value^, lo, hi, log)
 	cy := r.y + ROW_H / 2
-	hx := track.x + t * track.width
+	hx := track.x + (ui_rtl ? 1 - t : t) * track.width
 	rail := rl.Rectangle{track.x, cy - 2, track.width, 4}
 	if enabled do rl.DrawRectangleRounded(rail, 1, 4, ACCENT_DARK)
 	else do rl.DrawRectangleRoundedLinesEx(rail, 1, 4, 1, ACCENT_DARK)
-	if enabled do rl.DrawRectangleRounded({track.x, cy - 2, hx - track.x + 2, 4}, 1, 4, hot ? ACCENT : ACCENT_MID)
+	if enabled {
+		fill := ui_rtl ? rl.Rectangle{hx - 2, cy - 2, track.x + track.width - hx + 2, 4} : rl.Rectangle{track.x, cy - 2, hx - track.x + 2, 4}
+		rl.DrawRectangleRounded(fill, 1, 4, hot ? ACCENT : ACCENT_MID)
+	}
 	rad: f32 = dragging ? 8 : (hot ? 7.5 : 6.5)
 	rl.DrawCircleV({hx, cy}, rad + 2, BLACK)
 	rl.DrawCircleV({hx, cy}, rad, enabled ? (hot ? ACCENT_BRIGHT : ACCENT) : ACCENT_DARK)
 	if enabled do rl.DrawCircleV({hx, cy}, rad * 0.35, PANEL)
 
-	editing := value_box(id, box, value, lo, hi, step, scale, value_text, enabled, m)
+	editing := value_box(id, box, value, lo, hi, log ? 0 : step, scale, value_text, enabled, m) // typed values: exact on a log track
 	if !editing do ui_tip(r, strings.concatenate({tr(tip), "\n", tr("Click the number to type one.")}, context.temp_allocator), enabled)
 }
 
@@ -382,7 +412,8 @@ slider_to_t :: proc(v, lo, hi: f32, log: bool) -> f32 {
 @(private = "file")
 slider_from_t :: proc(t, lo, hi, step: f32, log: bool) -> f32 {
 	v := log ? math.pow(2, math.log2(lo) + t * (math.log2(hi) - math.log2(lo))) : lo + t * (hi - lo)
-	if step > 0 do v = math.round(v / step) * step
+	if step > 0 && log do v = math.pow(2, math.round(math.log2(v) / step) * step) // log: steps of the exponent (step 1: powers of two)
+	else if step > 0 do v = math.round(v / step) * step
 	return clamp(v, lo, hi)
 }
 
@@ -439,7 +470,7 @@ panel_note :: proc(p: ^Panel, text: string, color := ACCENT_DIM) {
 	panel_newline(p)
 	lines := wrap_text(tr(text), p.w, SMALL_SIZE)
 	for l in lines {
-		draw_text(l, p.x0, p.y, SMALL_SIZE, color)
+		draw_text(l, ui_rtl ? p.x0 + p.w - text_width(l, SMALL_SIZE) : p.x0, p.y, SMALL_SIZE, color)
 		p.y += SMALL_SIZE + 3
 	}
 	p.y += 2

@@ -123,8 +123,24 @@ save_chart_texture :: proc(app: ^App, model_path: string) -> (path: string, bake
 	model: Bake_Image
 	if app.has_user_tex { b, img := cpu(app.user_tex); model = b; append(&images, img) }
 	size := min(app.params.resolution, 4096)
-	px := bake_chart_textures(app.mesh, app.result, app.face_tex, charts, model, app.tiles, size, app.params.padding, context.temp_allocator)
-	ok = save_png_rgba(path, px, size)
+	rr := app.result
+	_, used := chart_tiles(&rr)
+	if len(used) <= 1 {
+		px := bake_chart_textures(app.mesh, app.result, app.face_tex, charts, model, app.tiles, size, app.params.padding, context.temp_allocator)
+		ok = save_png_rgba(path, px, size)
+		return
+	}
+	// UDIM: one image per tile in use, <name>_texture.1001.png, .1002...; the
+	// model's material names 1001 (pack.odin's udim_path).
+	shifted := app.result
+	shifted.uvs = make([][2]f32, len(app.result.uvs), context.temp_allocator)
+	ok = true
+	for t in used {
+		for uv, i in app.result.uvs do shifted.uvs[i] = uv - {f32(t.x), f32(t.y)}
+		px := bake_chart_textures(app.mesh, shifted, app.face_tex, charts, model, app.tiles, size, app.params.padding, context.temp_allocator)
+		if !save_png_rgba(udim_path(path, tile_udim(t)), px, size) do ok = false
+	}
+	path = udim_path(path, 1001)
 	return
 }
 

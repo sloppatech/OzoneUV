@@ -13,6 +13,7 @@ Result_Item :: struct {
 	label, value: string, // label: English (translated when drawn)
 	tip:          string, // English
 	warn:         bool, // a value worth a look (drawn in the seam colour)
+	set_size:     int,  // a click sets Size to this (Fits in)
 }
 
 @(private = "file")
@@ -24,7 +25,7 @@ result_items :: proc(app: ^App) -> (items: []Result_Item, title: string) {
 	case app.has_original: r = app.original; title = "FILE'S UVS"
 	case: return nil, ""
 	}
-	result_item :: proc(out: ^[dynamic]Result_Item, label, value, tip: string, warn := false) { append(out, Result_Item{label, value, tip, warn}) }
+	result_item :: proc(out: ^[dynamic]Result_Item, label, value, tip: string, warn := false) { append(out, Result_Item{label = label, value = value, tip = tip, warn = warn}) }
 	result_item(&out, "Charts", fmt.tprintf("%d", r.chart_count), "Charts (UV islands): the pieces the surface was cut into. Fewer charts mean fewer seams; more charts can lie flatter.")
 	if app.has_result do result_item(&out, "Seams", fmt.tprintf("%.3g", r.seam_length), "The total length of all seams, in model units (metres in a metre-scale file). Every seam can show in the texture, so shorter is better at the same stretch.")
 	result_item(&out, "Stretch", fmt.tprintf("%.3f", r.stretch_l2), "Average stretch over the surface, weighted by area: 1.000 is none. Above about 1.05 a checker shows visibly uneven squares.", r.stretch_l2 > 1.05)
@@ -33,6 +34,11 @@ result_items :: proc(app: ^App) -> (items: []Result_Item, title: string) {
 	if app.has_result {
 		result_item(&out, "Packed", fmt.tprintf("%.0f%%", r.utilization * 100), "How much of the texture square the charts cover (of all squares in use with UDIM or one square per material). The rest is padding and gaps: wasted texels.", r.utilization < 0.5)
 		if r.texel_density > 0 do result_item(&out, "Density", fmt.tprintf("%.4g px/unit", r.texel_density), "Texel density: texels per model unit at the chosen Size. Models unwrapped at the same density show their textures at the same sharpness.")
+		if r.shrunk > 0 do result_item(&out, "Shrunk", fmt.tprintf("%d", r.shrunk), "Charts larger than one texture tile at this density, each scaled down to fill a tile of its own: their density is lower than the rest. A larger Size, a lower density, or a seam across them keeps the density.", true)
+		if r.fits_size > 0 {
+			result_item(&out, "Fits in", fmt.tprintf("%d px", r.fits_size), "At this density all charts fit a texture of this size, so most of this one stays empty. Click to set Size to it: the same density, fewer empty texels.", true)
+			out[len(out) - 1].set_size = r.fits_size
+		}
 		if r.tiles > 1 do result_item(&out, "Tiles", fmt.tprintf("%d (%dx%d)", r.tiles, r.tiles_u, r.tiles_v), "Texture squares in use: UDIM tiles (1001 to the right, rows upwards), or one square per material.")
 		if r.pack_cuts > 0 do result_item(&out, "Pack cuts", fmt.tprintf("%d", r.pack_cuts), "Extra cuts made so the charts pack tighter (Pack cuts: Few / More). Each adds a seam.")
 		if r.stacked > 0 do result_item(&out, "Stacked", fmt.tprintf("%d", r.stacked), "Charts placed on top of an identical original (Stack: Copies / Halves): they share its texels. The Layers slider in the UV view shows them one layer at a time.")
@@ -63,7 +69,9 @@ result_bar_draw :: proc(app: ^App, area: rl.Rectangle) {
 	x := area.x + 14
 	cy := area.y + area.height / 2
 	t := tr(title)
-	draw_text(t, x, cy - SMALL_SIZE / 2, SMALL_SIZE, ACCENT_MID)
+	// Mirrored in a right-to-left language: from the right (window_mirror).
+	tr_ := window_mirror({x, area.y, text_width(t, SMALL_SIZE), area.height})
+	draw_text(t, tr_.x, cy - SMALL_SIZE / 2, SMALL_SIZE, ACCENT_MID)
 	x += text_width(t, SMALL_SIZE) + 12
 	for it in items {
 		label := tr(it.label)
@@ -71,13 +79,19 @@ result_bar_draw :: proc(app: ^App, area: rl.Rectangle) {
 		vw := it.value == "" ? 0 : text_width(it.value, size) + 6
 		w := lw + vw + 14
 		if x + w > area.x + area.width - 40 do break // the rest doesn't fit (the logo is at the right end)
-		r := rl.Rectangle{x, area.y + 3, w, area.height - 6}
+		r := window_mirror({x, area.y + 3, w, area.height - 6})
 		hot := rl.CheckCollisionPointRec(m, r)
 		if hot do rl.DrawRectangleRec(r, PANEL_HOVER)
 		rl.DrawRectangleLinesEx(r, 1, hot ? ACCENT_MID : ACCENT_DARK)
-		draw_text(label, r.x + 7, cy - size / 2, size, hot ? ACCENT : ACCENT_DIM)
-		if it.value != "" do draw_text(it.value, r.x + 7 + lw + 6, cy - size / 2, size, it.warn ? SEAM : ACCENT_BRIGHT)
+		lx := ui_rtl ? r.x + r.width - 7 - lw : r.x + 7
+		vx := ui_rtl ? r.x + 7 : r.x + 7 + lw + 6
+		draw_text(label, lx, cy - size / 2, size, hot ? ACCENT : ACCENT_DIM)
+		if it.value != "" do draw_text(it.value, vx, cy - size / 2, size, it.warn ? SEAM : ACCENT_BRIGHT)
 		ui_tip(r, it.tip)
+		if hot && it.set_size > 0 {
+			rl.SetMouseCursor(.POINTING_HAND)
+			if rl.IsMouseButtonPressed(.LEFT) do app.params.resolution = it.set_size // unwraps again by itself
+		}
 		x += w + 5
 	}
 }

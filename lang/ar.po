@@ -1,0 +1,1388 @@
+# OzoneUV: Arabic (a start: the main labels; the rest is still English). docs/translating.md says how to add more.
+msgid ""
+msgstr ""
+"Project-Id-Version: OzoneUV\n"
+"Language: ar\n"
+"X-OzoneUV-Name: العربية\n"
+"X-OzoneUV-Font: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: boxcut.odin:42 brush.odin:16 parts.odin:41 theme.odin:480
+msgid "Off"
+msgstr "إيقاف"
+
+#: boxcut.odin:42
+msgid "Few"
+msgstr ""
+
+#: boxcut.odin:42
+msgid "More"
+msgstr ""
+
+#: brush.odin:16
+msgid "Cut"
+msgstr ""
+
+#: brush.odin:16
+msgid "Keep"
+msgstr ""
+
+#: brush.odin:16
+msgid "Erase"
+msgstr ""
+
+#: chartedit.odin:326
+msgid "UV edit undone"
+msgstr ""
+
+#: chartedit.odin:361
+#, c-format
+msgid "%s: move the mouse  -  left click or Enter: keep   right click or Esc: cancel%s"
+msgstr ""
+
+#: chartedit.odin:361
+msgid "   Ctrl: 15° steps"
+msgstr ""
+
+#: chartedit.odin:364
+msgid "Move (G)"
+msgstr ""
+
+#: chartedit.odin:364
+msgid "Rotate (R)"
+msgstr ""
+
+#: chartedit.odin:364
+msgid "Scale (T)"
+msgstr ""
+
+#: chartedit.odin:405
+#, c-format
+msgid "%s cancelled"
+msgstr ""
+
+#: chartedit.odin:411
+#, c-format
+msgid "%s: %d chart%s  -  Ctrl+Z undoes it; L pins, so the next unwrap keeps them there"
+msgstr ""
+
+#: chartedit.odin:431
+#, c-format
+msgid "Turned %d chart%s by 90°  -  Ctrl+Z undoes it"
+msgstr ""
+
+#: chartedit.odin:446
+msgid "Re-pack: the selection doesn't fit into the free space (scale it down with T, or unwrap again)"
+msgstr ""
+
+#: chartedit.odin:452
+#, c-format
+msgid "Re-packed %d chart%s into the free space; the others stayed  -  Ctrl+Z undoes it"
+msgstr ""
+
+#: chartedit.odin:530
+#, c-format
+msgid "Unpinned %d chart%s"
+msgstr ""
+
+#: chartedit.odin:530
+#, c-format
+msgid "Pinned %d chart%s: the next unwrap keeps them here (while their faces stay the same)"
+msgstr ""
+
+#: chartedit.odin:672
+msgid "several textures"
+msgstr ""
+
+#: chartedit.odin:672
+msgid "the model's texture"
+msgstr ""
+
+#: chartedit.odin:675
+msgid "pinned"
+msgstr ""
+
+#: chartedit.odin:675
+#, c-format
+msgid "  %d pinned"
+msgstr ""
+
+#: chartedit.odin:676
+#, c-format
+msgid "chart %d  (%d triangles)  %s%s"
+msgstr ""
+
+#: chartedit.odin:676
+#, c-format
+msgid "%d charts  (%d triangles)  %s%s"
+msgstr ""
+
+#: chartedit.odin:682
+msgid "Remove texture"
+msgstr ""
+
+#: chartedit.odin:682
+msgid "Show the model's texture on the selected charts again (Del)."
+msgstr ""
+
+#: chartedit.odin:683
+msgid "Select none"
+msgstr ""
+
+#: chartedit.odin:683
+msgid "Clear the selection (Esc, or click empty space). A texture dropped anywhere but onto a chart then goes on the whole model."
+msgstr ""
+
+#: chartedit.odin:687
+msgid "unwrap first: edits change OzoneUV's result"
+msgstr ""
+
+#: chartedit.odin:688
+msgid "Turn the selection a quarter counter-clockwise (Q; Shift+Q clockwise)."
+msgstr ""
+
+#: chartedit.odin:689
+msgid "Unpin"
+msgstr ""
+
+#: chartedit.odin:689
+msgid "Pin"
+msgstr ""
+
+#: chartedit.odin:689
+msgid "Pin the selected charts (L): the next unwrap puts them back exactly here if their faces are unchanged, and moves other charts out of their way. Kept in <model>.ozoneuv."
+msgstr ""
+
+#: chartedit.odin:690
+msgid "Re-pack selection"
+msgstr ""
+
+#: chartedit.odin:690
+msgid "Pack only the selected charts into the free space of their UDIM tile, at their current size; all other charts stay where they are."
+msgstr ""
+
+#: chartedit.odin:692
+msgid "← Tile"
+msgstr ""
+
+#: chartedit.odin:692
+msgid "Move the selected charts one UDIM tile to the left (Ctrl+Left), at the same size; into the free space there if they would overlap charts. Not left of 1001."
+msgstr ""
+
+#: chartedit.odin:693
+msgid "Tile →"
+msgstr ""
+
+#: chartedit.odin:693
+msgid "Move the selected charts one UDIM tile to the right (Ctrl+Right): 1001 -> 1002 ... up to 1010, ten in a row."
+msgstr ""
+
+#: chartedit.odin:694
+msgid "Tile ↑"
+msgstr ""
+
+#: chartedit.odin:694
+msgid "Move the selected charts one UDIM tile up (Ctrl+Up): 1001 -> 1011."
+msgstr ""
+
+#: chartedit.odin:695
+msgid "Tile ↓"
+msgstr ""
+
+#: chartedit.odin:695
+msgid "Move the selected charts one UDIM tile down (Ctrl+Down). Not below the first row (1001..1010)."
+msgstr ""
+
+#: chartedit.odin:713
+#, c-format
+msgid "Tile %d is at the edge: UDIM tiles start at 1001 and go 10 to the right and 10 up"
+msgstr ""
+
+#: chartedit.odin:734
+#, c-format
+msgid "Moved %d chart%s to tile %d  -  Ctrl+Z undoes it"
+msgstr ""
+
+#: chartedit.odin:735
+#, c-format
+msgid "Moved %d chart%s to tile %d, into its free space  -  Ctrl+Z undoes it"
+msgstr ""
+
+#: chartedit.odin:736
+#, c-format
+msgid "Moved %d chart%s to tile %d: they overlap charts there (no free space big enough; T scales them down)  -  Ctrl+Z undoes it"
+msgstr ""
+
+#: gui.odin:26
+msgid "Checker"
+msgstr ""
+
+#: gui.odin:26
+msgid "Texture"
+msgstr ""
+
+#: gui.odin:26 resultbar.odin:31
+msgid "Stretch"
+msgstr ""
+
+#: gui.odin:26 gui.odin:1430 resultbar.odin:29
+msgid "Charts"
+msgstr "الجزر"
+
+#: gui.odin:26 resultbar.odin:45
+msgid "Hidden"
+msgstr ""
+
+#: gui.odin:26
+msgid "Lines"
+msgstr ""
+
+#: gui.odin:26
+msgid "Field"
+msgstr ""
+
+#: gui.odin:31
+msgid "1K"
+msgstr ""
+
+#: gui.odin:31
+msgid "2K"
+msgstr ""
+
+#: gui.odin:31
+msgid "4K"
+msgstr ""
+
+#: gui.odin:448
+#, c-format
+msgid "Could not load texture %s"
+msgstr ""
+
+#: gui.odin:465
+#, c-format
+msgid "Texture %s (%dx%d) on %d chart%s (%d triangles)  -  Del removes it; drop onto empty space for the whole model; Save bakes it into <name>_uv_texture.png"
+msgstr ""
+
+#: gui.odin:476
+#, c-format
+msgid "Texture %s (%dx%d) on the model  -  Tiles sets how often it repeats"
+msgstr ""
+
+#: gui.odin:511
+msgid "The selected charts show the model's texture again"
+msgstr ""
+
+#: gui.odin:579
+msgid "No chart selected  -  a dropped texture goes on the whole model"
+msgstr ""
+
+#: gui.odin:582
+#, c-format
+msgid "%d charts selected (%d triangles)  -  Ctrl+click adds or removes one; a dropped texture and Del apply to all; G R T Q edit them in the UV view"
+msgstr ""
+
+#: gui.odin:590
+#, c-format
+msgid "Chart %d selected (%d triangles, texture %s)  -  drop a texture to replace it, Del removes it"
+msgstr ""
+
+#: gui.odin:591
+#, c-format
+msgid "Chart %d selected (%d triangles)  -  drop a texture to put it on this chart only; Ctrl+click selects more"
+msgstr ""
+
+#: gui.odin:597
+#, c-format
+msgid "Could not load %s (%s)"
+msgstr ""
+
+#: gui.odin:643
+#, c-format
+msgid "its own UVs: %s"
+msgstr ""
+
+#: gui.odin:643
+msgid "no UVs yet"
+msgstr ""
+
+#: gui.odin:644
+#, c-format
+msgid "%s  %d vertices, %d triangles, %s%s  -  press Unwrap (or Space)"
+msgstr ""
+
+#: gui.odin:702
+#, c-format
+msgid "Unwrap failed: %s"
+msgstr ""
+
+#: gui.odin:712
+#, c-format
+msgid "Unwrapped in %.2fs%s  -  the line above has the numbers (hover one for what it means)  -  Ctrl+S: save"
+msgstr ""
+
+#: gui.odin:741
+#, c-format
+msgid "FAILED: lightmap UVs: %s"
+msgstr ""
+
+#: gui.odin:749
+#, c-format
+msgid "Saved %s%s"
+msgstr ""
+
+#: gui.odin:750 gui.odin:758
+#, c-format
+msgid "FAILED to save %s"
+msgstr ""
+
+#: gui.odin:756
+#, c-format
+msgid "Saved %s and %d UDIM tile layouts (%s ...)%s"
+msgstr ""
+
+#: gui.odin:757
+#, c-format
+msgid "Saved %s and %s%s"
+msgstr ""
+
+#: gui.odin:971
+msgid "Drop a mesh (.obj, .gltf, .glb) into the window - or a texture to preview on it"
+msgstr ""
+
+#: gui.odin:972 themefile.odin:331 themefile.odin:332
+#, c-format
+msgid "Theme: %s"
+msgstr ""
+
+#: gui.odin:1172
+#, c-format
+msgid "Will load %s when the current unwrap finishes"
+msgstr ""
+
+#: gui.odin:1208
+msgid "No chart selected"
+msgstr ""
+
+#: gui.odin:1355 gui.odin:1426
+msgid "off with Only my seams (SEAMS, Extra seams)"
+msgstr ""
+
+#: gui.odin:1355 gui.odin:1445 gui.odin:1467 gui.odin:1542
+msgid "needs OzoneUV seams (SEAMS, Cut by)"
+msgstr ""
+
+#: gui.odin:1358 gui.odin:1586
+msgid "load a mesh first"
+msgstr ""
+
+#: gui.odin:1359
+msgid "FILE"
+msgstr "ملف"
+
+#: gui.odin:1361
+msgid "Unwrap *"
+msgstr ""
+
+#: gui.odin:1361
+msgid "Unwrap"
+msgstr "فرد UV"
+
+#: gui.odin:1361
+msgid "Unwrap the model with the settings below (Space or Enter). Once there is a result, changing a setting unwraps again by itself; brush strokes wait for this button (marked *), so you can paint several first."
+msgstr ""
+
+#: gui.odin:1362 menubar.odin:43
+msgid "Open..."
+msgstr "فتح..."
+
+#: gui.odin:1362
+msgid "Open a mesh (.obj, .gltf, .glb, .fbx, .dae) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window."
+msgstr ""
+
+#: gui.odin:1363 menubar.odin:44
+msgid "Save"
+msgstr "حفظ"
+
+#: gui.odin:1363
+msgid "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats OzoneUV can't write), and, with Layout PNG on, the UV layout as <name>_uv_layout.png (Ctrl+S)."
+msgstr ""
+
+#: gui.odin:1364 menubar.odin:45
+msgid "Save as..."
+msgstr "حفظ باسم..."
+
+#: gui.odin:1364
+msgid "Choose where to save the mesh with its new UVs; the layout PNG goes next to it."
+msgstr ""
+
+#: gui.odin:1366
+msgid "Layout PNG"
+msgstr ""
+
+#: gui.odin:1366
+msgid "Save also writes the UV layout as an image next to the model (<name>_uv_layout.png). Off: only the model file (FBX, OBJ, glTF)."
+msgstr ""
+
+#: gui.odin:1367
+msgid "Lightmap UVs"
+msgstr ""
+
+#: gui.odin:1367
+msgid "Save also writes a second UV set for lightmaps: no overlaps (no stacking), packed for 128 texels with 2 texels between charts. FBX: UV layer 1, glTF: TEXCOORD_1; OBJ holds one set, so it goes into <name>_lightmap.obj. Saving takes as long as one more unwrap."
+msgstr ""
+
+#: gui.odin:1368
+msgid "Drop copies"
+msgstr ""
+
+#: gui.odin:1368
+msgid "Save leaves out the faces of stacked copies (Copies, hidden faces stacked), e.g. for a bake mesh where only the originals should be baked."
+msgstr ""
+
+#: gui.odin:1369
+msgid "UNWRAP"
+msgstr "فرد"
+
+#: gui.odin:1370 gui.odin:1399
+msgid "needs OzoneUV seams and packer"
+msgstr ""
+
+#: gui.odin:1373
+msgid "Target"
+msgstr ""
+
+#: gui.odin:1373
+msgid "What the UVs are for. Game asset: one UV map, every chart in the 0-1 square (one texture set; what game engines expect). UDIM (VFX): a fixed texel density, so the charts spill over tiles 1001, 1002... for more texels where needed; each material in its own tiles. The settings below stay editable."
+msgstr ""
+
+#: gui.odin:1377
+msgid "One UV map: all charts in the 0-1 square, as large as fits (no fixed density, materials share the square, stacked copies stay inside)."
+msgstr ""
+
+#: gui.odin:1378
+msgid "UDIM tiles for VFX: a fixed texel density (twice the current one, a power of two, unless one is set), charts spill into 1002, 1003...; each material in its own tiles."
+msgstr ""
+
+#: gui.odin:1383
+msgid "Size"
+msgstr "الحجم"
+
+#: gui.odin:1383
+msgid "The texture size the charts are packed for. Padding and the packing grid are in texels of this size."
+msgstr ""
+
+#: gui.odin:1390
+msgid "Any texture size from 64 to 16384 texels, also sizes that aren't a power of two (3000, 8K = 8192). The layout PNG and the baked chart texture stop at 4096."
+msgstr ""
+
+#: gui.odin:1393
+msgid "Padding"
+msgstr "الحشو"
+
+#: gui.odin:1393
+msgid "Empty texels between charts, so filtering and smaller mip levels don't bleed one chart into the next. About 4 px suits 2K; more for textures that are viewed from far away."
+msgstr ""
+
+#: gui.odin:1396
+msgid "Empty texels between charts."
+msgstr ""
+
+#: gui.odin:1400 resultbar.odin:36
+msgid "Density"
+msgstr "الكثافة"
+
+#: gui.odin:1400
+msgid "Fixed texel density: texels per model unit at this size, instead of the largest that fits. Props unwrapped separately then match; charts that don't fit spill into UDIM tiles to the right (1002, 1003...). Turning it on takes the current result's density, rounded to a power of two."
+msgstr ""
+
+#: gui.odin:1404
+msgid "Fixed"
+msgstr ""
+
+#: gui.odin:1404
+msgid "Off (default): charts are as large as fits one square. On: this many texels per model unit (per metre in a metre-scale file)."
+msgstr ""
+
+#: gui.odin:1411
+msgid "Texels per model unit at this size. The slider steps through powers of two (32, 64, 128...); a typed number is kept as it is."
+msgstr ""
+
+#: gui.odin:1414
+msgid "the model has fewer than two materials"
+msgstr ""
+
+#: gui.odin:1416
+msgid "Materials"
+msgstr ""
+
+#: gui.odin:1416
+msgid "Each material packed on its own, for one texture per material: its own 0-1 square (they overlap in UV), or its own UDIM tile side by side (1001, 1002...)."
+msgstr ""
+
+#: gui.odin:1420
+msgid "All materials share the square (default)."
+msgstr ""
+
+#: gui.odin:1421
+msgid "Each material fills its own 0-1 square: separate textures, overlapping UVs."
+msgstr ""
+
+#: gui.odin:1422
+msgid "Each material in its own UDIM tile, side by side."
+msgstr ""
+
+#: gui.odin:1427
+msgid "Seams/stretch"
+msgstr ""
+
+#: gui.odin:1427
+msgid "Left: fewer, longer seams, charts may stretch more. Right: less stretch, more and smaller charts."
+msgstr ""
+
+#: gui.odin:1428
+msgid "0 = fewest seams, 1 = least stretch."
+msgstr ""
+
+#: gui.odin:1430
+msgid "How the packer may place charts."
+msgstr ""
+
+#: gui.odin:1431
+msgid "Rotate"
+msgstr ""
+
+#: gui.odin:1431
+msgid "Let the packer turn charts (any angle that packs tighter). Off: every chart keeps the direction it was flattened in."
+msgstr ""
+
+#: gui.odin:1432
+msgid "needs Rotate"
+msgstr ""
+
+#: gui.odin:1433
+msgid "Upright"
+msgstr ""
+
+#: gui.odin:1433
+msgid "Turn charts so the model's up points up in the UV map: for bricks, wood grain, text. Charts lying flat (tops, bottoms) still turn freely."
+msgstr ""
+
+#: gui.odin:1435 resultbar.odin:43
+msgid "Pack cuts"
+msgstr ""
+
+#: gui.odin:1435
+msgid "Cut charts that hold the packing back (Box Cutter, Limper et al. 2018): long or L-shaped charts are split where it packs tighter. OzoneUV seams only."
+msgstr ""
+
+#: gui.odin:1439
+msgid "No extra cuts."
+msgstr ""
+
+#: gui.odin:1440
+#, c-format
+msgid "Cuts that pack tighter, adding at most 30% seam length (default)."
+msgstr ""
+
+#: gui.odin:1441
+#, c-format
+msgid "More cuts, adding at most 50% seam length."
+msgstr ""
+
+#: gui.odin:1446
+msgid "Strips"
+msgstr ""
+
+#: gui.odin:1446
+msgid "Long thin charts (walls, bevels, rims cut open, pipes) are laid out straight, as rectangles, and packed horizontal, for trim sheets and tiling textures. Only where it adds little stretch: a strip from a leaning wall unrolls as an arc. OzoneUV seams."
+msgstr ""
+
+#: gui.odin:1449
+msgid "Straighten"
+msgstr ""
+
+#: gui.odin:1449
+msgid "Lay strips straight where that adds at most the stretch below; the others keep their arc."
+msgstr ""
+
+#: gui.odin:1450
+msgid "needs Straighten"
+msgstr ""
+
+#: gui.odin:1451
+#, c-format
+msgid "The most stretch straightening may add (a strip's width over twice its arc radius). 5% is hard to see."
+msgstr ""
+
+#: gui.odin:1456
+msgid "SEAMS"
+msgstr "الدروز"
+
+#: gui.odin:1457
+msgid "Cut by"
+msgstr ""
+
+#: gui.odin:1457
+msgid "Who decides where the seams go."
+msgstr ""
+
+#: gui.odin:1461
+msgid "xatlas as published: grows charts face by face. For comparison."
+msgstr ""
+
+#: gui.odin:1462
+msgid "xatlas, grown incrementally: faster, nearly the same charts."
+msgstr ""
+
+#: gui.odin:1463
+msgid "OzoneUV's own cutter: few seams, placed in creases and hidden places, round objects one seam or two halves; flattened with SLIM. Needed for most options below."
+msgstr ""
+
+#: gui.odin:1468
+msgid "Extra seams"
+msgstr ""
+
+#: gui.odin:1468
+msgid "Whether OzoneUV may add seams of its own. With None, only the seams you painted with the brush, and the file's UV seams and hard edges if taken (From the file), cut the model."
+msgstr ""
+
+#: gui.odin:1471
+msgid "None, only mine"
+msgstr ""
+
+#: gui.odin:1471
+msgid "Unwrap with exactly the seams you placed: painted ones, and the file's (From the file). No seams for stretch, packing, parts, plates or halves. A piece that can't lie flat at all (closed like a ball, a ring with two open ends, a handle) still gets the one cut it needs; the status bar counts them."
+msgstr ""
+
+#: gui.odin:1475
+msgid "Hide seams"
+msgstr ""
+
+#: gui.odin:1475
+msgid "How hard seams are pulled into places that are rarely seen: occluded, facing down, in creases. 0 = ignore visibility."
+msgstr ""
+
+#: gui.odin:1476
+msgid "0 = ignore where seams are seen, 1 = hide them as much as possible."
+msgstr ""
+
+#: gui.odin:1478
+msgid "Up"
+msgstr ""
+
+#: gui.odin:1478
+msgid "Which axis points up in the file: Y (glTF, most tools) or Z (Blender, 3ds Max exports). Hiding seams underneath and Upright use it."
+msgstr ""
+
+#: gui.odin:1481
+msgid "Y is up (glTF, Maya, most game engines)."
+msgstr ""
+
+#: gui.odin:1481
+msgid "Z is up (Blender, 3ds Max, CAD)."
+msgstr ""
+
+#: gui.odin:1487
+msgid "Thin plates"
+msgstr ""
+
+#: gui.odin:1487
+msgid "Thin flat pieces (a can's pull tab, a card, a blade, a coin) get three charts: front, back, and the strip around the edge. Front and back then have the same outline."
+msgstr ""
+
+#: gui.odin:1488
+msgid "Front, back, edge"
+msgstr ""
+
+#: gui.odin:1488
+msgid "Cut thin plates where their faces turn from front or back to the edge (over 45°). More seams on models with many plates (gears), but front and back match. Frames of mitred bars (a window or picture frame) are also cut at their joints, so each bar is a chart of its own."
+msgstr ""
+
+#: gui.odin:1490
+msgid "Pattern"
+msgstr ""
+
+#: gui.odin:1490
+msgid "Seams as a pattern maker places them."
+msgstr ""
+
+#: gui.odin:1491
+msgid "Darts"
+msgstr ""
+
+#: gui.odin:1491
+msgid "Where a chart is too stretched, first try a slit (a dart) from its edge towards the stretched place, as in sewing, instead of cutting the chart in two. Kept only if it is enough and shorter than the cut. Fewer charts on organic models; on hard-surface models charts can come out larger and more stretched."
+msgstr ""
+
+#: gui.odin:1493
+msgid "Mirrored seams"
+msgstr ""
+
+#: gui.odin:1493
+msgid "On mirror-symmetric pieces, the seams of one half are mirrored onto the other (the halves are not stacked; for that use Stack: Halves). Cuts twice, so it takes longer."
+msgstr ""
+
+#: gui.odin:1495
+msgid "From the file"
+msgstr ""
+
+#: gui.odin:1495
+msgid "Seams that are already in the file become seams here too. OzoneUV still adds seams where a chart would stretch too much, unless Extra seams is None."
+msgstr ""
+
+#: gui.odin:1497
+msgid "the file has no UVs"
+msgstr ""
+
+#: gui.odin:1498
+msgid "UV seams"
+msgstr ""
+
+#: gui.odin:1498
+msgid "Keep the file's own UV seams (from a previous unwrap, by an artist or another tool) as seams."
+msgstr ""
+
+#: gui.odin:1500
+msgid "Hard edges"
+msgstr ""
+
+#: gui.odin:1500
+msgid "Edges where the file's normals are split (hard edges, smoothing groups) become seams, so a baked normal map shows no line along them. Ignored for flat-shaded files, where every edge is hard."
+msgstr ""
+
+#: gui.odin:1502
+msgid "the file has only triangles"
+msgstr ""
+
+#: gui.odin:1503
+msgid "Keep quads"
+msgstr ""
+
+#: gui.odin:1503
+msgid "The file's quads and polygons stay whole: no seam runs along their diagonals, the wireframe shows polygon edges, and OBJ / FBX are saved with the polygons. Off: seams may cut through them (sometimes packs tighter), and cut polygons are saved as triangles."
+msgstr ""
+
+#: gui.odin:1505
+msgid "OzoneUV seams always flatten with SLIM"
+msgstr ""
+
+#: gui.odin:1506
+msgid "Flatten"
+msgstr ""
+
+#: gui.odin:1506
+msgid "How xatlas's charts are flattened. OzoneUV seams always use SLIM."
+msgstr ""
+
+#: gui.odin:1510
+msgid "xatlas's own flattening."
+msgstr ""
+
+#: gui.odin:1511
+msgid "OzoneUV's LSCM (conformal): angles kept, areas may vary."
+msgstr ""
+
+#: gui.odin:1512
+msgid "LSCM followed by SLIM: the least stretch, a little slower."
+msgstr ""
+
+#: gui.odin:1518
+msgid "FOLLOW"
+msgstr ""
+
+#: gui.odin:1519
+msgid "Feature lines"
+msgstr ""
+
+#: gui.odin:1519
+msgid "Pull seams onto valleys and ridges of the surface (curvature feature lines), e.g. where a belt meets the body. OzoneUV seams."
+msgstr ""
+
+#: gui.odin:1520
+msgid "0 = off, 1 = seams follow feature lines strongly."
+msgstr ""
+
+#: gui.odin:1522
+msgid "Pull seams onto colour edges of the model's own texture (where one colour region meets another), sampled with the file's UVs."
+msgstr ""
+
+#: gui.odin:1522
+msgid "Pull seams onto colour edges of the model's own texture. Needs OzoneUV seams and a model with a base colour texture and its own UVs."
+msgstr ""
+
+#: gui.odin:1523
+msgid "Texture edges"
+msgstr ""
+
+#: gui.odin:1526
+msgid "Cross field"
+msgstr ""
+
+#: gui.odin:1526
+msgid "Seams follow the cross field (View > Field): along and around the shape, like the seams of a sewing pattern - a limb becomes one piece with a lengthwise seam, cut off by a ring. 0 = off. Takes a few seconds more on large models."
+msgstr ""
+
+#: gui.odin:1527
+msgid "0 = off, 1 = seams follow the field strongly."
+msgstr ""
+
+#: gui.odin:1530
+msgid "Parts"
+msgstr ""
+
+#: gui.odin:1530
+msgid "Cut the model into the parts an artist textures on their own first (a belt, gloves, boots), found from the texture's colour regions, feature lines and materials. Each part gets charts of its own."
+msgstr ""
+
+#: gui.odin:1534
+msgid "No parts: the cutter decides alone."
+msgstr ""
+
+#: gui.odin:1535
+#, c-format
+msgid "Main parts only (at least 1% of the surface): clothes, limbs, boots."
+msgstr ""
+
+#: gui.odin:1536
+msgid "Every accessory, down to buttons and belt loops (repeated ones can stack)."
+msgstr ""
+
+#: gui.odin:1540 hidden.odin:25
+msgid "Stack"
+msgstr ""
+
+#: gui.odin:1540
+msgid "Charts of the same shape share texture space: Copies, mirrored Halves, and whether copies are Offset by one UV unit."
+msgstr ""
+
+#: gui.odin:1541
+msgid "Copies"
+msgstr ""
+
+#: gui.odin:1541
+msgid "Identical pieces (buttons, rivets, copies) and charts of the same outline (a letter's top and bottom) are laid on top of each other, so they are textured once."
+msgstr ""
+
+#: gui.odin:1542
+msgid "needs Copies"
+msgstr ""
+
+#: gui.odin:1543
+msgid "Halves"
+msgstr ""
+
+#: gui.odin:1543
+msgid "Also split mirror-symmetric pieces at their plane, so both halves stack. Their texture is mirrored too: lettering reads backwards on one side."
+msgstr ""
+
+#: gui.odin:1544
+msgid "Offset"
+msgstr ""
+
+#: gui.odin:1544
+msgid "Off (default): copies lie exactly on their original, inside the square. On: stacked copies are moved one UV unit (right or up: the choice next to it), outside the square; same texels when the texture repeats, and bakers see only one."
+msgstr ""
+
+#: gui.odin:1548
+msgid "Copies one tile to the right, past the last tile column in use (default)."
+msgstr ""
+
+#: gui.odin:1549
+msgid "Copies one tile up, above the last tile row in use."
+msgstr ""
+
+#: gui.odin:1554
+msgid "Hidden faces"
+msgstr ""
+
+#: gui.odin:1554
+msgid "Faces nobody can see because they lie against another surface (the bottom of a letter on a dial)."
+msgstr ""
+
+#: gui.odin:1558
+msgid "Hidden faces are unwrapped like all others."
+msgstr ""
+
+#: gui.odin:1559
+#, c-format
+msgid "Hidden faces get charts of their own, packed at a tenth of their size (1% of the space)."
+msgstr ""
+
+#: gui.odin:1560
+msgid "Hidden faces stack onto a visible chart of the same outline; shrunk if there is none."
+msgstr ""
+
+#: gui.odin:1565
+msgid "VIEW"
+msgstr "عرض"
+
+#: gui.odin:1566
+msgid "Show"
+msgstr ""
+
+#: gui.odin:1566
+msgid "What the model and the UV square are coloured with (C: next)."
+msgstr ""
+
+#: gui.odin:1570
+msgid "A checker in which every cell is different: stretched, flipped or turned charts are easy to spot."
+msgstr ""
+
+#: gui.odin:1571
+msgid "A texture you dropped in (on the whole model, or on single charts)."
+msgstr ""
+
+#: gui.odin:1572
+msgid "Stretch per triangle: blue = squashed, white = even, red = stretched."
+msgstr ""
+
+#: gui.odin:1573
+msgid "Every chart in its own colour."
+msgstr ""
+
+#: gui.odin:1574
+msgid "How visible each place is: dark = occluded or facing down, where seams are cheap."
+msgstr ""
+
+#: gui.odin:1575
+msgid "Green: valleys and ridges of the surface (feature lines). Cyan: colour edges of the model's texture."
+msgstr ""
+
+#: gui.odin:1576
+msgid "The cross field that pattern-making seams will follow: along and around the shape where it clearly bends one way (brighter), smooth elsewhere, square to open borders."
+msgstr ""
+
+#: gui.odin:1579
+msgid "only for the Checker and Texture views"
+msgstr ""
+
+#: gui.odin:1580 resultbar.odin:42
+msgid "Tiles"
+msgstr ""
+
+#: gui.odin:1580
+msgid "How often the checker or texture repeats across the UV square."
+msgstr ""
+
+#: gui.odin:1581
+msgid "How often the checker or texture repeats."
+msgstr ""
+
+#: gui.odin:1583
+msgid "Overlay"
+msgstr ""
+
+#: gui.odin:1583
+msgid "Lines drawn over the views."
+msgstr ""
+
+#: gui.odin:1584
+msgid "Wireframe"
+msgstr ""
+
+#: gui.odin:1584
+msgid "Show the triangles (W)."
+msgstr ""
+
+#: gui.odin:1585 resultbar.odin:30
+msgid "Seams"
+msgstr ""
+
+#: gui.odin:1585
+msgid "Show the seams on the model (orange)."
+msgstr ""
+
+#: gui.odin:1587
+msgid "Brush"
+msgstr ""
+
+#: gui.odin:1587
+msgid "Paint on the model: seams where you want them, areas that must not be cut. The next unwrap follows them. Right-drag orbits while a brush is on."
+msgstr ""
+
+#: gui.odin:1591
+msgid "No brush: dragging orbits, clicking selects a chart (Esc)."
+msgstr ""
+
+#: gui.odin:1592
+msgid "Cut (S): drag across the surface to paint a seam; it follows the cheapest edges between the points."
+msgstr ""
+
+#: gui.odin:1593
+msgid "Keep (P): paint areas that must not be cut (tinted blue)."
+msgstr ""
+
+#: gui.odin:1594
+msgid "Erase (E): remove painted seams and kept areas."
+msgstr ""
+
+#: gui.odin:1616 gui.odin:1616
+msgid "MODEL"
+msgstr "النموذج"
+
+#: gui.odin:1620
+msgid "blue = squashed   white = even   red = stretched"
+msgstr ""
+
+#: gui.odin:1621
+msgid "dark = hidden (occluded or facing down): seams are cheap there"
+msgstr ""
+
+#: gui.odin:1622
+msgid "green = valleys and ridges   cyan = colour edges of the texture"
+msgstr ""
+
+#: gui.odin:1623
+msgid "crosses: the field seams will follow   brighter = clearly directional curvature"
+msgstr ""
+
+#: gui.odin:1624
+msgid "drop a texture into the window (onto a chart: that chart only)"
+msgstr ""
+
+#: gui.odin:1627
+msgid "painted seams waiting: press Unwrap (Space) to apply them"
+msgstr ""
+
+#: gui.odin:1628 gui.odin:1628
+msgid "UV"
+msgstr ""
+
+#: gui.odin:1628
+msgid "UV  (the file's own)"
+msgstr ""
+
+#: gui.odin:1637
+msgid "Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae)"
+msgstr ""
+
+#: gui.odin:1639
+msgid "drag: paint   right-drag: orbit   Ctrl+wheel or + -: size   Ctrl+Z: undo   Esc: off"
+msgstr ""
+
+#: gui.odin:1639
+msgid "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset"
+msgstr ""
+
+#: gui.odin:1645
+msgid "Ctrl+click: add   G move   R rotate   T scale   Q 90°   L pin   Ctrl+arrows: tile   Ctrl+Z undo"
+msgstr ""
+
+#: gui.odin:1645
+msgid "click: select   Ctrl+click: add   drag: pan   wheel: zoom"
+msgstr ""
+
+#: gui.odin:1652
+msgid "Unwrapping..."
+msgstr ""
+
+#: gui.odin:1781 gui.odin:1791 gui.odin:1820 layers.odin:149 menubar.odin:145
+#, c-format
+msgid "%s"
+msgstr ""
+
+#: gui.odin:1806
+msgid "Game asset"
+msgstr ""
+
+#: gui.odin:1806
+msgid "UDIM (VFX)"
+msgstr ""
+
+#: gui.odin:1820
+msgid "Target: game asset. One UV map: every chart in the 0-1 square, as large as fits"
+msgstr ""
+
+#: gui.odin:1829
+#, c-format
+msgid "Target: UDIM tiles at %.6g px/unit (Density sets how many tiles: higher, more texels and tiles)"
+msgstr ""
+
+#: hidden.odin:25
+msgid "Normal"
+msgstr ""
+
+#: hidden.odin:25
+msgid "Shrink"
+msgstr ""
+
+#: layers.odin:149
+msgid "All layers"
+msgstr ""
+
+#: layers.odin:154
+#, c-format
+msgid "Layer %d of %d: %d charts (%d triangles) in front, the others dark"
+msgstr ""
+
+#: layers.odin:184
+msgid "LAYERS"
+msgstr ""
+
+#: layers.odin:195 parts.odin:41
+msgid "All"
+msgstr ""
+
+#: layers.odin:203
+msgid "Layers: charts that overlap in UV space (stacked copies, mirrored halves, materials in their own squares) lie on different layers. Pick one to draw it in front and the others dark, in the UV view and on the model; All shows everything. Drag, click or use the mouse wheel."
+msgstr ""
+
+#: menubar.odin:47
+msgid "Quit"
+msgstr "خروج"
+
+#: menubar.odin:49 themefile.odin:91
+msgid "Dark"
+msgstr "داكن"
+
+#: menubar.odin:49 themefile.odin:91
+msgid "Light"
+msgstr "فاتح"
+
+#: menubar.odin:49
+msgid "File (theme.ini)"
+msgstr ""
+
+#: menubar.odin:55
+msgid "English"
+msgstr ""
+
+#: menubar.odin:57
+msgid "Add a language..."
+msgstr ""
+
+#: menubar.odin:59 themefile.odin:91
+msgid "File"
+msgstr "ملف"
+
+#: menubar.odin:60
+msgid "Theme"
+msgstr "السمة"
+
+#: menubar.odin:61
+msgid "Language"
+msgstr "اللغة"
+
+#: menubar.odin:145
+msgid "A new language: copy lang/ozoneuv.pot to lang/<code>.po next to OzoneUV.exe, translate it, restart. docs/translating.md has the details."
+msgstr ""
+
+#: pack.odin:58
+msgid "Shared"
+msgstr ""
+
+#: pack.odin:58
+msgid "Own square"
+msgstr ""
+
+#: pack.odin:58
+msgid "UDIM"
+msgstr ""
+
+#: pack.odin:65
+msgid "U + 1"
+msgstr ""
+
+#: pack.odin:65
+msgid "V + 1"
+msgstr ""
+
+#: packer.odin:41 unwrap.odin:26
+msgid "OzoneUV"
+msgstr ""
+
+#: packer.odin:41 unwrap.odin:26 unwrap.odin:74
+msgid "xatlas"
+msgstr ""
+
+#: parts.odin:41
+msgid "Main"
+msgstr ""
+
+#: resultbar.odin:24
+msgid "RESULT"
+msgstr "النتيجة"
+
+#: resultbar.odin:25
+msgid "FILE'S UVS"
+msgstr ""
+
+#: resultbar.odin:29
+msgid "Charts (UV islands): the pieces the surface was cut into. Fewer charts mean fewer seams; more charts can lie flatter."
+msgstr ""
+
+#: resultbar.odin:30
+msgid "The total length of all seams, in model units (metres in a metre-scale file). Every seam can show in the texture, so shorter is better at the same stretch."
+msgstr ""
+
+#: resultbar.odin:31
+msgid "Average stretch over the surface, weighted by area: 1.000 is none. Above about 1.05 a checker shows visibly uneven squares."
+msgstr ""
+
+#: resultbar.odin:32
+#, c-format
+msgid "Over 10%"
+msgstr ""
+
+#: resultbar.odin:32
+#, c-format
+msgid "How much of the surface is stretched or squashed by more than 10% (View > Stretch shows where: red stretched, blue squashed)."
+msgstr ""
+
+#: resultbar.odin:33
+msgid "Worst"
+msgstr ""
+
+#: resultbar.odin:33
+#, c-format
+msgid "The most stretched triangle: 1.50 means its texture is drawn 50% larger in one direction than elsewhere."
+msgstr ""
+
+#: resultbar.odin:35
+msgid "Packed"
+msgstr ""
+
+#: resultbar.odin:35
+msgid "How much of the texture square the charts cover (of all squares in use with UDIM or one square per material). The rest is padding and gaps: wasted texels."
+msgstr ""
+
+#: resultbar.odin:36
+msgid "Texel density: texels per model unit at the chosen Size. Models unwrapped at the same density show their textures at the same sharpness."
+msgstr ""
+
+#: resultbar.odin:37
+msgid "Shrunk"
+msgstr ""
+
+#: resultbar.odin:37
+msgid "Charts larger than one texture tile at this density, each scaled down to fill a tile of its own: their density is lower than the rest. A larger Size, a lower density, or a seam across them keeps the density."
+msgstr ""
+
+#: resultbar.odin:39
+msgid "Fits in"
+msgstr ""
+
+#: resultbar.odin:39
+msgid "At this density all charts fit a texture of this size, so most of this one stays empty. Click to set Size to it: the same density, fewer empty texels."
+msgstr ""
+
+#: resultbar.odin:42
+msgid "Texture squares in use: UDIM tiles (1001 to the right, rows upwards), or one square per material."
+msgstr ""
+
+#: resultbar.odin:43
+msgid "Extra cuts made so the charts pack tighter (Pack cuts: Few / More). Each adds a seam."
+msgstr ""
+
+#: resultbar.odin:44
+msgid "Stacked"
+msgstr ""
+
+#: resultbar.odin:44
+msgid "Charts placed on top of an identical original (Stack: Copies / Halves): they share its texels. The Layers slider in the UV view shows them one layer at a time."
+msgstr ""
+
+#: resultbar.odin:45
+msgid "Charts of faces nobody sees (lying against another surface), shrunk or stacked as Hidden faces says."
+msgstr ""
+
+#: resultbar.odin:46
+msgid "Plates"
+msgstr ""
+
+#: resultbar.odin:46
+msgid "Thin flat pieces cut into front, back and edge charts (Thin plates)."
+msgstr ""
+
+#: resultbar.odin:47
+msgid "Straight"
+msgstr ""
+
+#: resultbar.odin:47
+msgid "Strips laid out straight, as rectangles (Strips: Straighten)."
+msgstr ""
+
+#: resultbar.odin:48
+msgid "From file"
+msgstr ""
+
+#: resultbar.odin:48
+msgid "Seam edges taken from the file: its own UV seams and its hard edges (From the file)."
+msgstr ""
+
+#: resultbar.odin:49
+msgid "Flat-shaded"
+msgstr ""
+
+#: resultbar.odin:49
+msgid "The file is flat-shaded (every edge is hard), so its hard edges were not used as seams."
+msgstr ""
+
+#: resultbar.odin:50
+msgid "Forced cuts"
+msgstr ""
+
+#: resultbar.odin:50
+msgid "Pieces that needed a seam nobody painted to lie flat at all (closed shapes, rings, handles), with Only my seams on."
+msgstr ""
+
+#: resultbar.odin:51
+msgid "Kept"
+msgstr ""
+
+#: resultbar.odin:51
+msgid "Charts that kept their place from the last layout (only the packing ran again)."
+msgstr ""
+
+#: resultbar.odin:52
+msgid "Repacked"
+msgstr ""
+
+#: resultbar.odin:52
+msgid "Only the packing ran again: the seams are the same as before."
+msgstr ""
+
+#: resultbar.odin:53
+msgid "Time"
+msgstr ""
+
+#: resultbar.odin:53
+msgid "How long the unwrap took."
+msgstr ""
+
+#: theme.odin:310 theme.odin:323
+msgid "Click the number to type one."
+msgstr ""
+
+#: themefile.odin:341 themefile.odin:342
+#, c-format
+msgid "Language: %s"
+msgstr ""
+
+#: udim.odin:122
+msgid "UDIM tile: click to select all charts on it (shown on the model too). Ctrl+arrow keys move a selection to the next tile."
+msgstr ""
+
+#: udim.odin:141
+#, c-format
+msgid "Tile %d holds no charts"
+msgstr ""
+
+#: udim.odin:142
+#, c-format
+msgid "Tile %d: %d chart%s selected  -  Ctrl+arrow keys move them to another tile"
+msgstr ""
+
+#: unwrap.odin:26
+msgid "xatlas fast"
+msgstr ""
+
+#: unwrap.odin:74
+msgid "LSCM"
+msgstr ""
+
+#: unwrap.odin:74
+msgid "SLIM"
+msgstr ""

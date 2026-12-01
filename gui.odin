@@ -101,6 +101,7 @@ App :: struct {
 	layer_of:      []i32, // per chart its layer (layers.odin)
 	layer_count:   int,
 	layer:         i32, // the layer shown in front, -1: all
+	uv_extent:     [2]int, // UDIM tile columns / rows the UV view was last framed for (udim.odin)
 	layer_drag:    bool, // the Layers slider is being dragged
 	yaw, pitch:    f32,
 	dist:          f32,
@@ -141,7 +142,13 @@ selected_chart :: proc(app: ^App) -> i32 {
 
 set_status :: proc(app: ^App, format: string, args: ..any) {
 	delete(app.status)
-	app.status = fmt.aprintf(tr(format), ..args) // translated (lang.odin); the arguments as they are
+	// Translated (lang.odin); the arguments as they are. A translation may pick
+	// its arguments by number (%[0]d) and leave one out, such as the English
+	// plural "s": the note fmt adds for an unused argument is dropped then.
+	f := tr(format)
+	s := fmt.tprintf(f, ..args)
+	if f != format do if i := strings.index(s, "%!(EXTRA"); i >= 0 do s = s[:i]
+	app.status = strings.clone(s)
 }
 
 // The UVs currently shown: the last unwrap, else the file's own.
@@ -232,6 +239,7 @@ display_dir :: proc(app: ^App, d: [3]f32) -> [3]f32 {
 
 // Rebuilds what the views draw from the mesh, the shown UVs and the view.
 build_gpu :: proc(app: ^App) {
+	if !rl.IsWindowReady() do return // selftests edit without a window: nothing to draw
 	if app.gpu_ready {
 		for &g in app.gpu { rl.UnloadMesh(g.g3); rl.UnloadMesh(g.guv) }
 		clear(&app.gpu)
@@ -705,6 +713,7 @@ poll_job :: proc(app: ^App) {
 	app.has_result = true
 	pinned := chart_edit_new_result(app) // pinned charts back in place (chartedit.odin)
 	build_gpu(app)
+	udim_frame_new_result(app) // more UDIM tiles than before: the UV view frames them
 	// The numbers stay in the result line (resultbar.odin); the status line says it's done.
 	set_status(app, "Unwrapped in %.2fs%s  -  the line above has the numbers (hover one for what it means)  -  Ctrl+S: save", app.result.ms / 1000, pinned)
 	// Settings changed meanwhile: run again. Brush strokes wait for Unwrap (the artist paints several first).
@@ -747,8 +756,11 @@ save_output :: proc(app: ^App, path: string) {
 		else do set_status(app, "FAILED to save %s", path)
 		return
 	}
-	ok_png := ok && save_layout_png(app.mesh, app.result, min(app.params.resolution, 4096), layout)
-	if ok && ok_png do set_status(app, "Saved %s and %s%s", filepath.base(path), filepath.base(layout), tex_note)
+	// One layout per UDIM tile in use: <name>_uv_layout.1001.png, .1002... (pack.odin).
+	ok_png, n_png := false, 0
+	if ok do ok_png, n_png = save_tile_layouts(app.mesh, app.result, min(app.params.resolution, 4096), layout)
+	if ok && ok_png && n_png > 1 do set_status(app, "Saved %s and %d UDIM tile layouts (%s ...)%s", filepath.base(path), n_png, filepath.base(udim_path(layout, 1001)), tex_note)
+	else if ok && ok_png do set_status(app, "Saved %s and %s%s", filepath.base(path), filepath.base(layout), tex_note)
 	else do set_status(app, "FAILED to save %s", ok ? layout : path)
 }
 
@@ -887,7 +899,6 @@ draw_view_3d :: proc(app: ^App, area: rl.Rectangle) {
 }
 
 // UV space shown in the UV view: centre and half-size.
-@(private = "file")
 uv_window :: proc(app: ^App, area: rl.Rectangle) -> (centre, half: [2]f32) {
 	s := 0.56 / app.uv_zoom
 	aspect := area.width / area.height
@@ -913,14 +924,8 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 	rlgl.LoadIdentity()
 	rlgl.DisableBackfaceCulling() // mirrored charts face the other way
 
-	// The 0..1 square: black, with a faint grid.
-	rl.DrawTriangle3D({0, 0, -1}, {1, 0, -1}, {1, 1, -1}, theme.uv_square)
-	rl.DrawTriangle3D({0, 0, -1}, {1, 1, -1}, {0, 1, -1}, theme.uv_square)
-	for i in 1 ..< 8 {
-		f := f32(i) / 8
-		rl.DrawLine3D({f, 0, -0.5}, {f, 1, -0.5}, ACCENT_DARK)
-		rl.DrawLine3D({0, f, -0.5}, {1, f, -0.5}, ACCENT_DARK)
-	}
+	// The UDIM tiles in use (1001 = the 0..1 square): black, with a faint grid (udim.odin).
+	udim_draw_tiles(app)
 	rlgl.DrawRenderBatchActive() // the square is batched; DrawMesh is not, so flush first
 	_, has_uv := displayed(app)
 	if has_uv {
@@ -932,8 +937,7 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 		for e in app.sel_outline do rl.DrawLine3D({e[0].x, e[0].y, 0.6}, {e[1].x, e[1].y, 0.6}, theme.selection)
 		chart_edit_draw_uv(app, 2 * half.x / area.width) // pinned charts (chartedit.odin)
 	}
-	sq := [5][3]f32{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {0, 0, 1}}
-	for i in 0 ..< 4 do rl.DrawLine3D(sq[i], sq[i + 1], ACCENT_MID)
+	udim_draw_borders(app)
 	end_view()
 }
 
@@ -990,13 +994,29 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			}
 			if prefs.panel_w >= 330 do pane_panel_w = prefs.panel_w
 			if prefs.split > 0 && prefs.split < 1 do pane_split = prefs.split
+			if prefs.mirror >= 1 && prefs.mirror <= 3 do mirror_mode = Mirror_Mode(int(prefs.mirror) - 1)
+			if prefs.arrows >= 1 do pane_arrows_hidden = prefs.arrows >= 2
+			// The panes' order: each pane once.
+			if prefs.panes[0] >= 1 {
+				o: [3]Pane
+				seen: [Pane]bool
+				valid := true
+				for v, i in prefs.panes {
+					k := int(v) - 1
+					if k < 0 || k > 2 || seen[Pane(k)] { valid = false; break }
+					o[i] = Pane(k)
+					seen[Pane(k)] = true
+				}
+				if valid do pane_order = o
+			}
 		}
 	}
-	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split, theme = f32(theme_choice) + 1, language = lang_code})
+	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split, theme = f32(theme_choice) + 1, language = lang_code, mirror = f32(mirror_mode) + 1, panes = {f32(pane_order[0]) + 1, f32(pane_order[1]) + 1, f32(pane_order[2]) + 1}, arrows = pane_arrows_hidden ? 2 : 1})
 	frame, phase := 0, 0
 
 	for !rl.WindowShouldClose() {
 		free_all(context.temp_allocator)
+		ui_mirror_update() // the layout mirrored or not (panes.odin)
 		poll_job(&app)
 
 		shot: cstring
@@ -1022,8 +1042,17 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				}
 				// OZONE_MENU=i: menu i of the menu bar open (0 File, 1 Theme, 2 Language).
 				if mo := os.get_env("OZONE_MENU", context.temp_allocator); mo != "" { v, _ := strconv.parse_int(mo); menu_show(v) }
+				// OZONE_DENSITY=px: a fixed texel density (UDIM tiles when the charts need more than one).
+				if ds := os.get_env("OZONE_DENSITY", context.temp_allocator); ds != "" { v, _ := strconv.parse_f32(ds); app.params.density = v }
 				// OZONE_LAYER=n: layer n of the UV layout shown in front (layers.odin).
 				if ly := os.get_env("OZONE_LAYER", context.temp_allocator); ly != "" { v, _ := strconv.parse_int(ly); app.layer = i32(v) }
+				// OZONE_PANEORDER="uv panel model": the panes' order; OZONE_MIRROR=on|off: Layout > Mirror layout.
+				if po := os.get_env("OZONE_PANEORDER", context.temp_allocator); po != "" {
+					for name, i in strings.fields(po, context.temp_allocator) do if i < 3 {
+						switch name { case "panel": pane_order[i] = .Panel; case "model": pane_order[i] = .Model; case "uv": pane_order[i] = .UV }
+					}
+				}
+				switch os.get_env("OZONE_MIRROR", context.temp_allocator) { case "on": mirror_mode = .On; case "off": mirror_mode = .Off }
 				// OZONE_SCROLL=px: the settings panel scrolled down this far.
 				if sc := os.get_env("OZONE_SCROLL", context.temp_allocator); sc != "" { v, _ := strconv.parse_f32(sc); app.panel_scroll = v }
 				// OZONE_TIPAT="x y": tooltips as if the mouse rested there.
@@ -1235,6 +1264,10 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		wheel := rl.GetMouseWheelMove()
 		if ui_mouse_blocked { mouse = {-1e6, -1e6}; wheel = 0 }
 		// The Layers slider in the UV view (layers.odin) takes the mouse over it.
+		// A view's ← → buttons (panes.odin) move it.
+		if pane_buttons_input(mouse) do mouse = {-1e6, -1e6}
+		// A tile's number in the UV view (udim.odin): a click selects that tile's charts.
+		if udim_label_input(&app, area_uv, mouse) do mouse = {-1e6, -1e6}
 		if layer_slider_input(&app, area_uv, mouse, wheel) { mouse = {-1e6, -1e6}; wheel = 0 }
 		in3 := rl.CheckCollisionPointRec(mouse, area3)
 		in_uv := rl.CheckCollisionPointRec(mouse, area_uv)
@@ -1245,8 +1278,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if app.drag == .None && (on_left || on_middle) && rl.IsMouseButtonPressed(.LEFT) {
 			now := rl.GetTime()
 			if now - app.gap_click < 0.35 {
-				if on_left do pane_panel_w = theme.panel_width
-				else do pane_split = SPLIT
+				pane_gap_reset(on_left ? 0 : 1)
 			} else {
 				app.drag = on_left ? .Gap_Left : .Gap_Middle
 			}
@@ -1310,13 +1342,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		case .UV_Pan:
 			_, half := uv_window(&app, area_uv)
 			app.uv_pan -= {delta.x / area_uv.width * 2 * half.x, -delta.y / area_uv.height * 2 * half.y}
-		case .Gap_Left:
-			// The panel at least 330 px wide; each view at least 260 px.
-			pane_panel_w = clamp(mouse.x - 14 - 12, 330, max(sw - 14 - 18 - 12 - 12 - 2 * 260, 330))
-		case .Gap_Middle:
-			x := 14 + pane_panel_w + 18
-			avail := sw - x - 12
-			pane_split = clamp((mouse.x - x - 6) / max(avail - 12, 1), 260 / max(avail - 12, 1), 1 - 260 / max(avail - 12, 1))
+		case .Gap_Left: pane_gap_drag(0, mouse.x) // the gap left of the middle pane (panes.odin)
+		case .Gap_Middle: pane_gap_drag(1, mouse.x) // and right of it
 		case .None:
 		}
 		if wheel != 0 && in3 && ctrl && app.brush.mode != .Off {
@@ -1365,6 +1392,19 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_check(&p, "Lightmap UVs", &app.save_lightmap, "Save also writes a second UV set for lightmaps: no overlaps (no stacking), packed for 128 texels with 2 texels between charts. FBX: UV layer 1, glTF: TEXCOORD_1; OBJ holds one set, so it goes into <name>_lightmap.obj. Saving takes as long as one more unwrap.")
 		panel_check(&p, "Drop copies", &app.drop_copies, "Save leaves out the faces of stacked copies (Copies, hidden faces stacked), e.g. for a bake mesh where only the originals should be baked.", app.has_result && app.result.face_stacked != nil)
 		panel_section(&p, "UNWRAP")
+		ui_why = "needs OzoneUV seams and packer"
+		own_packer := ozone && app.params.packer == .Ozone
+		// What the UVs are for: one square for a game engine, or UDIM tiles for VFX.
+		panel_field(&p, "Target", "What the UVs are for. Game asset: one UV map, every chart in the 0-1 square (one texture set; what game engines expect). UDIM (VFX): a fixed texel density, so the charts spill over tiles 1001, 1002... for more texels where needed; each material in its own tiles. The settings below stay editable.", own_packer)
+		{
+			t := i32(target_of(app.params))
+			if panel_choice(&p, TARGET_NAMES, &t, {
+				"One UV map: all charts in the 0-1 square, as large as fits (no fixed density, materials share the square, stacked copies stay inside).",
+				"UDIM tiles for VFX: a fixed texel density (twice the current one, a power of two, unless one is set), charts spill into 1002, 1003...; each material in its own tiles.",
+			}, own_packer) {
+				apply_target(&app, Target(t))
+			}
+		}
 		panel_field(&p, "Size", "The texture size the charts are packed for. Padding and the packing grid are in texels of this size.")
 		{
 			sel: i32 = -1 // a custom size: no button lit
@@ -1382,17 +1422,18 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.params.padding = int(math.round(pad))
 		}
 		ui_why = "needs OzoneUV seams and packer"
-		own_packer := ozone && app.params.packer == .Ozone
-		panel_field(&p, "Density", "Fixed texel density: texels per model unit at this size, instead of the largest that fits. Props unwrapped separately then match; charts that don't fit spill into UDIM tiles to the right (1002, 1003...). Turning it on takes the current result's density.", own_packer)
+		panel_field(&p, "Density", "Fixed texel density: texels per model unit at this size, instead of the largest that fits. Props unwrapped separately then match; charts that don't fit spill into UDIM tiles to the right (1002, 1003...). Turning it on takes the current result's density, rounded to a power of two.", own_packer)
 		{
 			fixed := app.params.density > 0
 			was := fixed
 			panel_check(&p, "Fixed", &fixed, "Off (default): charts are as large as fits one square. On: this many texels per model unit (per metre in a metre-scale file).", own_packer)
-			if fixed && !was do app.params.density = round_density(app.has_result && app.result.texel_density > 0 ? app.result.texel_density : 512)
+			if fixed && !was {
+				d := app.has_result && app.result.texel_density > 0 ? app.result.texel_density : 512
+				app.params.density = math.pow(2, math.round(math.log2(d))) // the nearest power of two
+			}
 			if !fixed do app.params.density = 0
 			if fixed {
-				panel_slider(&p, &app.params.density, 0.25, 65536, fmt.tprintf("%.4g px/unit", app.params.density), "Texels per model unit at this size (log scale).", own_packer, widest = "65536 px/unit", log = true)
-				app.params.density = round_density(app.params.density)
+				panel_slider(&p, &app.params.density, 0.25, 65536, fmt.tprintf("%.6g px/unit", app.params.density), "Texels per model unit at this size. The slider steps through powers of two (32, 64, 128...); a typed number is kept as it is.", own_packer, widest = "65536 px/unit", step = 1, log = true)
 			}
 		}
 		ui_why = "the model has fewer than two materials"
@@ -1589,7 +1630,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			frac := area_p.height / app.panel_h
 			bh := area_p.height * frac
 			by := area_p.y + (area_p.height - bh) * app.panel_scroll / max(app.panel_h - area_p.height, 1)
-			rl.DrawRectangleRec({area_p.x + area_p.width + 4, by, 3, bh}, ACCENT_MID)
+			rl.DrawRectangleRec({shown_panes()[2] == .Panel ? area_p.x - 7 : area_p.x + area_p.width + 4, by, 3, bh}, ACCENT_MID) // on the views' side
 		}
 
 		// Views
@@ -1613,6 +1654,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, SMALL_SIZE, ACCENT_MID)
 		// The selected charts: what they carry, and their buttons, at the top of the UV view.
 		chart_edit_header(&app, area_uv) // chartedit.odin
+		udim_label_draw(&app, area_uv)
+		pane_buttons_draw()
 		layer_slider_draw(&app, area_uv)
 		if !app.has_mesh {
 			ls := min(f32(220), area3.width * 0.4)
@@ -1625,7 +1668,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, SMALL_SIZE, ACCENT_DIM)
 			rl.EndScissorMode()
 			rl.BeginScissorMode(i32(area_uv.x), i32(area_uv.y), i32(area_uv.width), i32(area_uv.height))
-			uv_hint := tr(app.sel_face >= 0 && app.has_result ? "Ctrl+click: add   G move   R rotate   T scale   Q 90°   L pin   Ctrl+Z undo" : "click: select   Ctrl+click: add   drag: pan   wheel: zoom")
+			uv_hint := tr(app.sel_face >= 0 && app.has_result ? "Ctrl+click: add   G move   R rotate   T scale   Q 90°   L pin   Ctrl+arrows: tile   Ctrl+Z undo" : "click: select   Ctrl+click: add   drag: pan   wheel: zoom")
 			draw_text(uv_hint, area_uv.x + 10, area_uv.y + area_uv.height - 24, SMALL_SIZE, ACCENT_DIM)
 			rl.EndScissorMode()
 		}
@@ -1643,12 +1686,13 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		result_bar_draw(&app, {0, sh - FOOT_H, sw, RESULT_H}) // the last unwrap's numbers, with tooltips
 		rl.DrawRectangleRec({0, sh - foot, sw, foot}, PANEL)
 		rl.DrawRectangleRec({0, sh - foot, sw, 1}, ACCENT_DARK)
-		draw_text(app.status, 14, sh - foot + (foot - FONT_SIZE) / 2, FONT_SIZE, ACCENT)
-		// The logo at the right end (over any status text that runs that far).
+		draw_text(app.status, ui_rtl ? sw - 14 - text_width(app.status) : 14, sh - foot + (foot - FONT_SIZE) / 2, FONT_SIZE, ACCENT)
+		// The logo at the end of the line (right; left in a right-to-left language), over any status text that runs that far.
 		{
 			ls := foot - 8
-			rl.DrawRectangleRec({sw - ls - 16, sh - foot + 1, ls + 16, foot - 1}, PANEL)
-			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {sw - ls - 8, sh - foot + 4, ls, ls}, {}, 0, rl.WHITE)
+			lx := ui_rtl ? f32(8) : sw - ls - 8
+			rl.DrawRectangleRec({lx - 8, sh - foot + 1, ls + 16, foot - 1}, PANEL)
+			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {lx, sh - foot + 4, ls, ls}, {}, 0, rl.WHITE)
 		}
 		menu_draw(&app)
 		ui_tooltip_draw()
@@ -1683,30 +1727,27 @@ pane_split := SPLIT
 
 // The two draggable gaps: panel | 3D view, and 3D view | UV view.
 pane_gaps :: proc() -> (left, middle: rl.Rectangle) {
-	a3, auv := view_areas()
-	left = {14 + pane_panel_w + 8, a3.y, a3.x - (14 + pane_panel_w + 8), a3.height} // right of the panel's scroll bar
-	middle = {a3.x + a3.width, a3.y, auv.x - (a3.x + a3.width), a3.height}
-	return
+	_, gaps := pane_layout() // panes.odin: in the order the artist set
+	return gaps[0], gaps[1]
 }
 
 // The settings panel.
 panel_area :: proc() -> rl.Rectangle {
-	sh := f32(rl.GetScreenHeight())
-	top := menu_bar_h()
-	return {14, top + 10, pane_panel_w, sh - FOOT_H - 18 - top}
+	rects, _ := pane_layout()
+	return rects[.Panel]
 }
 
 // Where the 3D view and the UV view are in the window, right of the panel.
 view_areas :: proc() -> (area3, area_uv: rl.Rectangle) {
-	sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
-	x := 14 + pane_panel_w + 18
-	avail := sw - x - 12
-	w3 := math.floor((avail - 12) * pane_split)
-	top := menu_bar_h()
-	h := sh - FOOT_H - 20 - top
-	area3 = {x, top + 12, w3, h}
-	area_uv = {x + w3 + 12, top + 12, avail - w3 - 12, h}
-	return
+	rects, _ := pane_layout()
+	return rects[.Model], rects[.UV]
+}
+
+// In a right-to-left language (ui_rtl) the window is laid out mirrored: the
+// settings panel on the right, the views to its left.
+window_mirror :: proc(r: rl.Rectangle) -> rl.Rectangle {
+	if !ui_rtl do return r
+	return {f32(rl.GetScreenWidth()) - r.x - r.width, r.y, r.width, r.height}
 }
 
 // One step of a brush stroke at the point under the cursor.
@@ -1781,4 +1822,35 @@ in_layer :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, t: int) -> bool {
 	if app.layer < 0 || app.layer_count < 2 || !has_uv || t >= len(r.face_chart) do return true
 	ch := r.face_chart[t]
 	return ch >= 0 && int(ch) < len(app.layer_of) && app.layer_of[ch] == app.layer
+}
+
+// The Target buttons: settings for a game asset (one UV map) or for UDIM
+// tiles (VFX). None: the settings match neither (changed by hand).
+Target :: enum i32 { Game, Udim, None }
+TARGET_NAMES := []string{"Game asset", "UDIM (VFX)"}
+
+target_of :: proc(p: Unwrap_Params) -> Target {
+	if p.density == 0 && p.material_squares == .Off && !p.stack_offset do return .Game
+	if p.density > 0 do return .Udim // a fixed density spills into tiles (each material in its own or not)
+	return .None
+}
+
+apply_target :: proc(app: ^App, t: Target) {
+	switch t {
+	case .Game:
+		app.params.density = 0
+		app.params.material_squares = .Off
+		app.params.stack_offset = false
+		set_status(app, "%s", tr("Target: game asset. One UV map: every chart in the 0-1 square, as large as fits"))
+	case .Udim:
+		// Twice the density that fills one square now (a power of two): about four tiles.
+		if app.params.density <= 0 {
+			d: f32 = 512
+			if app.has_result && app.result.texel_density > 0 do d = app.result.texel_density * 2
+			app.params.density = math.pow(2, math.round(math.log2(d)))
+		}
+		app.params.material_squares = .Udim
+		set_status(app, "Target: UDIM tiles at %.6g px/unit (Density sets how many tiles: higher, more texels and tiles)", app.params.density)
+	case .None:
+	}
 }

@@ -84,11 +84,15 @@ ui_letters :: proc() -> []rune {
 	out := make([dynamic]rune, context.temp_allocator)
 	for r in rune(32) ..= 126 do append(&out, r)
 	for r in rune(0xA0) ..= 0x17F do append(&out, r) // Latin-1 and Latin Extended-A: accented letters in file names
-	for r in rune(0x400) ..= 0x45F do append(&out, r) // Cyrillic
+	for r in rune(0x400) ..= 0x4FF do append(&out, r) // Cyrillic (Russian, Ukrainian: ґ є і ї, ...)
+	for r in ([]rune{0x1A0, 0x1A1, 0x1AF, 0x1B0}) do append(&out, r) // Vietnamese ơ ư
+	for r in rune(0x1EA0) ..= 0x1EF9 do append(&out, r) // and its letters with two accents (ế, ộ, ...)
+	for r in rune(0x05D0) ..= 0x05EA do append(&out, r) // Hebrew letters, and Arabic in its drawn forms:
+	for r in rune(0xFE70) ..= 0xFEFC do append(&out, r) // file names in these scripts show in any language
 	add :: proc(out: ^[dynamic]rune, r: rune) { if r > 126 && !slice.contains(out[:], r) do append(out, r) }
-	for r in ([]rune{'°', '×', '…', '→', '–'}) do add(&out, r)
+	for r in ([]rune{'°', '×', '…', '→', '←', '↑', '↓', '–'}) do add(&out, r)
 	for r in lang_runes do add(&out, r)
-	for l in langs do for r in l.name do add(&out, r)
+	for l in langs do for r in display_text(l.name) do add(&out, r) // as drawn (Arabic forms)
 	return out[:]
 }
 
@@ -101,6 +105,15 @@ ui_fallback_fonts :: proc() -> []string {
 		name_runes := make([dynamic]rune, context.temp_allocator)
 		for r in l.name do append(&name_runes, r)
 		append(&out, ..script_fonts(name_runes[:], l.code))
+	}
+	// Last: fonts with most scripts, for any letter still missing (Vietnamese
+	// accents, rare Latin or Cyrillic letters the monospace font lacks).
+	when ODIN_OS == .Windows {
+		append(&out, "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/tahoma.ttf")
+	} else when ODIN_OS == .Darwin {
+		append(&out, "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf")
+	} else {
+		append(&out, "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf")
 	}
 	return out[:]
 }

@@ -1,13 +1,17 @@
 NEXT:
 - If texel density is set, ensure that UV map is filled appropriately / charts are properly resized. 
+- Density Slider and Size should be linked (e.g. if I set 2048 into density then it shoudl select that size and vice versa)
+- Density input box MUST NOT CLAMP TO FULL VALUES (rounding), but allow e.g. 2048 to be entered.
 
 NEXT:
 - Sliders: undo for settings (Ctrl+Z covers only brush strokes and UV edits), arrow keys / mouse
   wheel to nudge, double-click to reset to the default
 - The lightmap resolution in the GUI (only --lightmap on the command line)
-- Languages: text shaping (HarfBuzz) for Devanagari / Arabic, right-to-left layout; plurals
-  (msgid_plural) instead of "chart%s"; tooltips built with fmt.tprintf aren't translated yet;
-  command-line messages; finish de.po / ja.po (community)
+- HarfBuzz in Odin: port HarfBuzz (MIT) to Odin, then shape Devanagari / Indic scripts with it
+  (conjuncts like क्ष, reph, vowel signs; today their letters show unjoined)
+- Languages:
+  plurals (msgid_plural) instead of "chart%s"; tooltips built with fmt.tprintf aren't translated
+  yet; command-line messages; finish the 10 starter files (community)
 - Housekeeping: push main; remove the old agent worktrees in .claude/worktrees/
 
 
@@ -43,8 +47,10 @@ USABILITY
 - Linux / macOS: only type-checked; first real build and selftest will be the GitHub workflow
 - Pack into an existing layout (--keep-existing): keep the file's valid charts, pack only new pieces
 - Density brush (more / less texels painted on faces); a GUI control for per-material weights
-- UV view: show UDIM tiles beyond 0-1 (charts in other tiles are drawn outside the square today)
-- Fixed density / one square per material: no Box Cutter cuts yet
+- UDIM: a texture size per tile (hero tiles at higher resolution) when baking; OBJ materials name only
+  tile 1001 (Blender reads <UDIM> in image names, not in .mtl files)
+- Fixed density / one square per material: no Box Cutter cuts yet; a chart larger than a tile is
+  shrunk onto a tile of its own (a seam across it would keep the density)
 - Pins on the command line; editing the file's own UVs (today only the last unwrap's)
 - Export: node hierarchy (objects are written flat); lightmap on models of many small pieces
   (ju52: 2% of a 128 map used) needs merged charts

@@ -41,6 +41,10 @@ Packing
   --pack-cuts C        off | few (default) | more: cut charts that hold the
                        packing back; seams grow by at most 30% / 50%
   --layout PNG         also write the UV layout as an image
+  --target game|udim   game: one UV map, all charts in 0-1 (no fixed density,
+                       materials share the square); udim: VFX tiles, a fixed
+                       density (512 unless --density says) and each material
+                       in its own UDIM tiles
   --density T          fixed texel density: T texels per model unit at --res
                        (e.g. 1024 for 10.24 px/cm in a metre-scale file);
                        charts that don't fit spill into UDIM tiles 1002, 1003...
@@ -203,6 +207,8 @@ cli :: proc(args: []string) -> int {
 	fmt.println(describe_result(r))
 	if r.tiles > 1 || params.density > 0 || params.material_squares != .Off {
 		fmt.printfln("texel density %.4g texels per unit at %d; %d texture square(s), UDIM tiles 1001..%d (%d x %d)", r.texel_density, params.resolution, r.tiles, udim_number((r.tiles_v - 1) * 10 + r.tiles_u - 1), r.tiles_u, r.tiles_v)
+		if r.shrunk > 0 do fmt.printfln("%d chart(s) larger than one tile at this density, each scaled down to fill a tile of its own (lower density there)", r.shrunk)
+		if r.fits_size > 0 do fmt.printfln("at this density the charts fit a %d texel texture: --res %d leaves fewer texels empty", r.fits_size, r.fits_size)
 	}
 	if os.get_env("OZONE_TILECHECK", context.temp_allocator) != "" {
 		tc := check_tiles(m, r, params)
@@ -268,7 +274,7 @@ cli :: proc(args: []string) -> int {
 	if layout != "" {
 		wrote_ok, n_png := save_tile_layouts(m, r, min(params.resolution, 4096), layout)
 		if !wrote_ok { fmt.eprintln("cannot write", layout); return 1 }
-		if n_png > 1 do fmt.printfln("wrote %s and %d more tile(s) next to it (<name>.1002.png ...)", layout, n_png - 1)
+		if n_png > 1 do fmt.printfln("wrote %d UDIM tile layouts as %s (each tile in use: its number in place of 1001)", n_png, filepath.base(udim_path(layout, 1001)))
 		else do fmt.println("wrote", layout)
 	}
 	return 0
@@ -378,6 +384,15 @@ parse_unwrap_options :: proc(args: []string) -> (params: Unwrap_Params, layout: 
 				return params, layout, "--up takes y or z", false, weights
 			}
 		case "--layout":    layout = next(args, &i)
+		case "--target":
+			// As the GUI's Target buttons; options after it can change single settings.
+			switch next(args, &i) {
+			case "game": params.density, params.material_squares, params.stack_offset = 0, .Off, false
+			case "udim":
+				params.material_squares = .Udim
+				if params.density <= 0 do params.density = 512
+			case: return params, layout, "--target takes game or udim", false, weights
+			}
 		case "--density":
 			d, ok := strconv.parse_f32(next(args, &i))
 			if !ok || d < 0 do return params, layout, "--density takes texels per model unit (0 = off)", false, weights
@@ -524,7 +539,10 @@ selftest :: proc() -> int {
 	chart_edit_selftest(check, &failures)
 	texbake_selftest(check, &failures)
 	lang_selftest(check, &failures)
+	bidi_selftest(check, &failures)
 	layers_selftest(check, &failures)
+	target_selftest(check, &failures)
+	panes_selftest(check, &failures)
 	weld_cracks_selftest(check, &failures)
 	gpu_selftest(check, &failures)
 	hidden_selftest(check, &failures)
