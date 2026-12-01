@@ -3,7 +3,7 @@ package ozone
 // The GUI's layout between sessions: window size, the settings panel's width
 // and the split between the model and UV views, in the user's settings folder
 // (%LOCALAPPDATA%\OzoneUV\gui.ini on Windows, $XDG_CONFIG_HOME or ~/.config on
-// Linux, ~/Library/Application Support on macOS), and the Theme choice. Plain
+// Linux, ~/Library/Application Support on macOS), the Theme choice and the language. Plain
 // "key value" lines.
 
 import "core:fmt"
@@ -17,6 +17,7 @@ Gui_Prefs :: struct {
 	panel_w: f32,
 	split:   f32,
 	theme:   f32, // the Theme choice + 1 (themefile.odin); 0: not stored
+	language: string, // the language's code (lang.odin); "" = English. Temp-allocated when loaded
 }
 
 @(private = "file")
@@ -36,6 +37,7 @@ gui_prefs_load :: proc() -> (p: Gui_Prefs, ok: bool) {
 	for line in strings.split_lines_iterator(&text) {
 		f := strings.fields(line, context.temp_allocator)
 		if len(f) < 2 do continue
+		if f[0] == "language" { p.language = f[1]; continue }
 		v := make([]f32, len(f) - 1, context.temp_allocator)
 		for s, i in f[1:] { x, xok := strconv.parse_f32(s); if !xok do return; v[i] = x }
 		switch f[0] {

@@ -64,10 +64,10 @@ without stacked offset copies).
 
 ## Stacked copies: which tile
 
-- **Setting:** `--stack-tile right|up|down` / Stack > Offset, then U + 1,
-  V + 1 or V - 1.
+- **Setting:** `--stack-tile right|up` / Stack > Offset, then U + 1
+  or V + 1. UDIMs only grow right and up (as in Blender), so there is no V - 1.
 - Right (default, as before): one tile past the last tile column in use.
-  Up: one tile above the last tile row in use. Down: V - 1.
+  Up: one tile above the last tile row in use.
 
 ## Layout PNGs
 

@@ -309,28 +309,35 @@ gui_theme_start :: proc(autotest: bool) -> string {
 		prefs, _ := gui_prefs_load()
 		choice = theme_startup_choice(prefs.theme)
 	}
+	// The language first: the theme's font is loaded with its letters.
+	lang_scan()
+	prefs, _ := gui_prefs_load()
+	lang := autotest ? os.get_env("OZONE_LANG", context.temp_allocator) : prefs.language
+	lang_problem := lang_set(lang)
 	problems := theme_choose(choice)
 	pane_panel_w = theme.panel_width
+	if lang_problem != "" do return problems == "" ? lang_problem : strings.concatenate({problems, "; ", lang_problem}, context.temp_allocator)
 	return problems
 }
 
-// The Theme line of the settings panel (VIEW). "File" is offered when a
-// theme file was found at start.
-panel_theme_choice :: proc(app: ^App, p: ^Panel) {
-	names := theme_file_found || theme_choice == .File ? THEME_NAMES : THEME_NAMES[:2]
-	panel_field(p, "Theme", "Colours and sizes of the interface. Dark and Light are built in; File reads theme.ini (next to OzoneUV.exe, else in %LOCALAPPDATA%\\OzoneUV; keys as in themes/dark.ini).")
-	ch := i32(theme_choice)
-	if panel_choice(p, names, &ch, {
-		"Light text on near-black (the default).",
-		"Dark text on light grey.",
-		"theme.ini: your own colours and sizes (keys left out keep Dark's), read when chosen.",
-	}) {
-		rlgl.DrawRenderBatchActive() // text drawn so far still uses the old font
-		problems := theme_choose(Theme_Choice(ch))
-		rl.UnloadTexture(app.checker)
-		app.checker = make_checker()
-		build_gpu(app)
-		if problems != "" do set_status(app, "Theme: %s", problems)
-		else do set_status(app, "Theme: %s", THEME_NAMES[ch])
-	}
+// Switches the theme (the View menu). "File" is offered when a theme file
+// was found at start.
+theme_switch :: proc(app: ^App, choice: Theme_Choice) {
+	rlgl.DrawRenderBatchActive() // text drawn so far still uses the old font
+	problems := theme_choose(choice)
+	rl.UnloadTexture(app.checker)
+	app.checker = make_checker()
+	build_gpu(app)
+	if problems != "" do set_status(app, "Theme: %s", problems)
+	else do set_status(app, "Theme: %s", tr(THEME_NAMES[choice]))
+}
+
+// Switches the interface language (the Language menu): "" = English, else a
+// code of `langs` (lang.odin).
+lang_switch :: proc(app: ^App, code: string) {
+	rlgl.DrawRenderBatchActive() // text drawn so far still uses the old font
+	problem := lang_set(code)
+	theme_apply() // the font, with the language's letters
+	if problem != "" do set_status(app, "Language: %s", problem)
+	else do set_status(app, "Language: %s", lang_name())
 }

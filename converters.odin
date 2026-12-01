@@ -30,13 +30,18 @@ BLEND_TO_GLB :: `"{blender}" -b "{in}" --python-expr "import bpy; bpy.ops.export
 @(private = "file")
 USD_TO_GLB :: `"{blender}" -b --factory-startup --python-expr "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.wm.usd_import(filepath=r'{in}'); bpy.ops.export_scene.gltf(filepath=r'{out}', export_format='GLB', export_apply=True)"`
 
+// The built-in converters' extensions: globals, as a slice literal inside
+// load_converters would point into its stack frame after it returns.
+@(private = "file") BLEND_EXTS := [?]string{".blend"}
+@(private = "file") USD_EXTS := [?]string{".usd", ".usda", ".usdc", ".usdz"}
+
 // The converters in effect (built-in, then converters.ini) and the Blender
 // executable ("" if none was found).
 load_converters :: proc(allocator := context.temp_allocator) -> (list: [dynamic]Converter, blender: string) {
 	context.allocator = allocator
 	list = make([dynamic]Converter)
-	append(&list, Converter{exts = []string{".blend"}, command = BLEND_TO_GLB})
-	append(&list, Converter{exts = []string{".usd", ".usda", ".usdc", ".usdz"}, command = USD_TO_GLB})
+	append(&list, Converter{exts = BLEND_EXTS[:], command = BLEND_TO_GLB})
+	append(&list, Converter{exts = USD_EXTS[:], command = USD_TO_GLB})
 
 	ini := os.get_env("OZONE_CONVERTERS", allocator)
 	if ini == "" {

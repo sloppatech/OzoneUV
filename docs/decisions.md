@@ -605,3 +605,37 @@ waifu026 (647k triangles): 131 s → 44 s; Lion 19.4 → 9.5 s. Same results.
    are rescored exactly, so the chosen split is unchanged.
 5. Dropping Box Cutter's cuts keeps the counts set before packing (parts,
    plates, hidden, forced cuts, file seams); before, they were cleared.
+
+## Sliders and typed values
+
+- The settings sliders are drawn by OzoneUV (`panel_slider`, theme.odin), not by raygui.
+- raygui's slider lost the drag when its value text changed width, because the bar
+  moved under the mouse. Texel density showed this most.
+- The new slider keeps the drag until the button is released. Its layout depends only
+  on the widest value text, never on the current value.
+- Each slider has a box with its value. A click on the box starts typing a number;
+  Enter or a click elsewhere applies it, Esc cancels. The unit stays visible while
+  typing. Keyboard shortcuts wait until typing ends.
+- Density uses a logarithmic track (0.25 to 65536 px/unit).
+
+## Languages
+
+- The interface texts are the English ones in the source. Other languages are gettext
+  `.po` files in `lang/`, keyed by the English text (lang.odin), so any .po editor and
+  translation site can be used. A missing translation shows the English text.
+- The panel controls and the status line translate their own texts, so most call
+  sites need no change. `tools/potgen` writes the template `lang/ozoneuv.pot` from the
+  same call sites.
+- Fonts: one raylib font is built from several font files (fonts.odin). Each letter comes
+  from the main font (the language's own, the theme's, else monospace) if it has it, else
+  from a system font for its script (CJK, Hangul, Devanagari). Only the letters needed are
+  loaded: ASCII, accented Latin, Cyrillic, the translation's letters and every language's
+  name, so the Language menu shows each name in its own script in any language. raylib reads only plain
+  font files; the first font of a `.ttc` collection is used by moving its table
+  directory to the front (`ttc_first_font`).
+- No text shaping: Devanagari conjuncts and Arabic letters show unjoined, and
+  right-to-left text runs left to right. Command-line messages stay English.
+- `lang/de.po` and `lang/ja.po` are starts with the main labels.
+- Theme, language and the file commands are in a menu bar (File, Theme, Language;
+  menubar.odin). While a menu is open, the panel and views below don't get the mouse
+  and the keyboard shortcuts wait.

@@ -1,12 +1,18 @@
 NEXT:
 - Slider on the rightest pane: Layers (Z-Index) to see what is where
-- Max. 10x10 UDIM (?)
-- We do not need V-1: UDIMs only go left to right and up (see blender)
+- Sliders: undo for settings (Ctrl+Z covers only brush strokes and UV edits), arrow keys / mouse
+  wheel to nudge, double-click to reset to the default
+- Typed values beyond sliders: a custom Size (8K, non-power-of-two), the lightmap resolution in
+  the GUI
+- Languages: text shaping (HarfBuzz) for Devanagari / Arabic, right-to-left layout; plurals
+  (msgid_plural) instead of "chart%s"; tooltips built with fmt.tprintf aren't translated yet;
+  command-line messages; finish de.po / ja.po (community)
+- Housekeeping: push main; remove the old agent worktrees in .claude/worktrees/
 
 
 NEXT(artist's list)
 - try in the GUI (only compiled / autotested so far): G/R/T chart editing with the mouse, Ctrl+click
-  multi-select, Theme buttons, Density / Materials / Strips / Pattern / Lightmap / Drop copies settings
+  multi-select, the menu bar (File, Theme, Language), Density / Materials / Strips / Pattern / Lightmap / Drop copies settings
 - Overlaid symmetric halves: the artist should try Mirror halves (and Pattern: Mirrored seams) on an
   aircraft or a symmetric character
 - reloj fossil's own UV map is a standard to be reached, creating a sensible UV map for diosa-egicia is

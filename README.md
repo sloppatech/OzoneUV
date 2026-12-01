@@ -67,7 +67,7 @@ Grouped as in the panel. Details are in `docs/`.
 | Parts | Separate charts for parts textured on their own (Main: clothes, boots; All: down to buttons) | Off |
 | Stack: Copies | Identical pieces share texture space, lying on top of each other | Off |
 | Stack: Halves | Also split mirror-symmetric pieces into two stacked halves (the texture mirrors) | Off |
-| Stack: Offset | Move stacked copies one tile right (U + 1), up (V + 1) or down (V - 1), outside the squares in use, for bakers | Off, U + 1 |
+| Stack: Offset | Move stacked copies one tile right (U + 1) or up (V + 1), outside the squares in use, for bakers | Off, U + 1 |
 | Hidden faces | Faces lying against another surface: unwrap normally, shrink, or stack them | Normal |
 
 **View**: Checker, Texture, Stretch (blue squashed, red stretched), Charts,
@@ -79,6 +79,7 @@ brush.
 | | |
 |---|---|
 | Space / Enter | Unwrap |
+| Ctrl+O | Open |
 | Ctrl+S | Save |
 | C | Next view |
 | W | Wireframe |
@@ -97,8 +98,12 @@ Chart edits change the last unwrap's UVs, stay inside the square, and are
 what Save writes; the next unwrap starts afresh except for pinned charts.
 Painted seams and pins are kept next to the model as `<model>.ozoneuv` and
 come back when it is opened again. Window and pane sizes and the theme are
-remembered. Colours and sizes come from a theme (VIEW > Theme: Dark, Light,
-or your own `theme.ini`); see `docs/gui.md`.
+remembered. Colours and sizes come from a theme (the Theme menu: Dark, Light,
+or your own `theme.ini`); see `docs/gui.md`. The interface language is chosen
+in the Language menu: English is built in, other languages are `.po` files in
+`lang/` (German and Japanese have a start). `docs/translating.md` says how to
+add or finish one. Every slider has a box with its value: click it to type a
+number (Enter applies it, Esc cancels).
 
 ## The status line
 
@@ -131,7 +136,7 @@ Same settings as the GUI. Common options:
 --density T          fixed texel density: T texels per model unit
 --weight MAT=W       material MAT (name or index) gets W times the texels
 --material-squares own|udim   each material its own square or UDIM tile
---stack-tile right|up|down    where offset stacked copies go
+--stack-tile right|up         where offset stacked copies go
 --straighten [L]     straight, horizontal strips (at most L stretch, default 5)
 --lightmap [RES]     also write a lightmap UV set (default 128 texels)
 --drop-stacked-copies  leave stacked copies out of the file

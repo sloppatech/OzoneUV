@@ -136,7 +136,7 @@ selected_chart :: proc(app: ^App) -> i32 {
 
 set_status :: proc(app: ^App, format: string, args: ..any) {
 	delete(app.status)
-	app.status = fmt.aprintf(format, ..args)
+	app.status = fmt.aprintf(tr(format), ..args) // translated (lang.odin); the arguments as they are
 }
 
 // The UVs currently shown: the last unwrap, else the file's own.
@@ -622,7 +622,7 @@ load_mesh :: proc(app: ^App, path: string) {
 	}
 	painted = fmt.tprintf("%s%s", painted, pins_load(app, path)) // pinned charts, same file
 	build_gpu(app)
-	own := app.has_original ? fmt.tprintf("its own UVs: %s", describe_uvs(app.original)) : "no UVs yet"
+	own := app.has_original ? fmt.tprintf(tr("its own UVs: %s"), describe_uvs(app.original)) : tr("no UVs yet")
 	set_status(app, "%s  %d vertices, %d triangles, %s%s  -  press Unwrap (or Space)",
 		filepath.base(path), len(m.positions), triangle_count(m), own, painted)
 }
@@ -986,7 +986,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			if prefs.split > 0 && prefs.split < 1 do pane_split = prefs.split
 		}
 	}
-	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split, theme = f32(theme_choice) + 1})
+	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split, theme = f32(theme_choice) + 1, language = lang_code})
 	frame, phase := 0, 0
 
 	for !rl.WindowShouldClose() {
@@ -1014,6 +1014,10 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 					for s, i in strings.fields(ps, context.temp_allocator) do if i < 2 { x, _ := strconv.parse_f32(s); v[i] = x }
 					pane_panel_w, pane_split = v[0], v[1]
 				}
+				// OZONE_MENU=i: menu i of the menu bar open (0 File, 1 Theme, 2 Language).
+				if mo := os.get_env("OZONE_MENU", context.temp_allocator); mo != "" { v, _ := strconv.parse_int(mo); menu_show(v) }
+				// OZONE_SCROLL=px: the settings panel scrolled down this far.
+				if sc := os.get_env("OZONE_SCROLL", context.temp_allocator); sc != "" { v, _ := strconv.parse_f32(sc); app.panel_scroll = v }
 				// OZONE_TIPAT="x y": tooltips as if the mouse rested there.
 				if at := os.get_env("OZONE_TIPAT", context.temp_allocator); at != "" {
 					v: [2]f32
@@ -1165,18 +1169,23 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			}
 		}
 
+		// The menu bar first: a click on it, or on an open menu, is not for the panel or the views.
+		menu_busy := menu_frame(&app) // menubar.odin
+		if menu_quit do quit = true
 		ctrl := rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
 		// Chart editing in the UV view (chartedit.odin): G R T Q L; while a G / R / T
 		// edit follows the mouse, the mouse, Space, Enter and Esc belong to it.
 		editing := false
 		// While a number is typed into a slider's box, the keys belong to it.
-		if !ui_typing() {
+		if !ui_typing() && !menu_busy {
 			{
 				_, auv := view_areas()
 				m := rl.GetMousePosition()
+				if ui_mouse_blocked do m = {-1e6, -1e6}
 				editing = chart_edit_frame(&app, auv, m, rl.CheckCollisionPointRec(m, auv), ctrl, false)
 			}
 			if !editing && (rl.IsKeyPressed(.SPACE) || rl.IsKeyPressed(.ENTER)) do start_job(&app)
+			if ctrl && rl.IsKeyPressed(.O) do gui_open(&app)
 			if ctrl && rl.IsKeyPressed(.S) && app.has_result do save_output(&app, default_out_path(app.mesh_path))
 			if !ctrl && rl.IsKeyPressed(.C) { app.view = View((i32(app.view) + 1) % len(View)); build_gpu(&app) }
 			if !ctrl && rl.IsKeyPressed(.W) do app.wire = !app.wire
@@ -1216,6 +1225,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		mouse := rl.GetMousePosition()
 		delta := rl.GetMouseDelta()
 		wheel := rl.GetMouseWheelMove()
+		if ui_mouse_blocked { mouse = {-1e6, -1e6}; wheel = 0 }
 		in3 := rl.CheckCollisionPointRec(mouse, area3)
 		in_uv := rl.CheckCollisionPointRec(mouse, area_uv)
 		brushing := app.brush.mode != .Off && app.has_mesh
@@ -1337,30 +1347,9 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_section(&p, "FILE")
 		strokes_waiting := app.has_mesh && app.marks.version != app.last_marks
 		if panel_button(&p, strokes_waiting ? "Unwrap *" : "Unwrap", "Unwrap the model with the settings below (Space or Enter). Once there is a result, changing a setting unwraps again by itself; brush strokes wait for this button (marked *), so you can paint several first.", app.has_mesh) do start_job(&app)
-		if panel_button(&p, "Open...", "Open a mesh (.obj, .gltf, .glb, .fbx, .dae) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window.") {
-			if paths, ok := open_files_dialog(); ok {
-				if app.job != nil {
-					for p in app.pending_drop do delete(p)
-					delete(app.pending_drop)
-					app.pending_drop = paths[:]
-				} else {
-					load_paths(&app, paths[:])
-					for p in paths do delete(p)
-					delete(paths)
-				}
-			} else if why := dialog_unavailable(); why != "" {
-				set_status(&app, "%s", why)
-			}
-		}
+		if panel_button(&p, "Open...", "Open a mesh (.obj, .gltf, .glb, .fbx, .dae) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window.") do gui_open(&app)
 		if panel_button(&p, "Save", "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats OzoneUV can't write), and, with Layout PNG on, the UV layout as <name>_uv_layout.png (Ctrl+S).", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
-		if panel_button(&p, "Save as...", "Choose where to save the mesh with its new UVs; the layout PNG goes next to it.", app.has_result) {
-			if path, ok := save_file_dialog(default_out_path(app.mesh_path)); ok {
-				save_output(&app, path)
-				delete(path)
-			} else if why := dialog_unavailable(); why != "" {
-				set_status(&app, "%s", why)
-			}
-		}
+		if panel_button(&p, "Save as...", "Choose where to save the mesh with its new UVs; the layout PNG goes next to it.", app.has_result) do gui_save_as(&app)
 
 		panel_check(&p, "Layout PNG", &app.save_png, "Save also writes the UV layout as an image next to the model (<name>_uv_layout.png). Off: only the model file (FBX, OBJ, glTF).")
 		panel_check(&p, "Lightmap UVs", &app.save_lightmap, "Save also writes a second UV set for lightmaps: no overlaps (no stacking), packed for 128 texels with 2 texels between charts. FBX: UV layer 1, glTF: TEXCOORD_1; OBJ holds one set, so it goes into <name>_lightmap.obj. Saving takes as long as one more unwrap.")
@@ -1523,13 +1512,12 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_check(&p, "Copies", &app.params.stack, "Identical pieces (buttons, rivets, copies) and charts of the same outline (a letter's top and bottom) are laid on top of each other, so they are textured once.", ozone)
 		ui_why = ozone ? "needs Copies" : "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_check(&p, "Halves", &app.params.mirror, "Also split mirror-symmetric pieces at their plane, so both halves stack. Their texture is mirrored too: lettering reads backwards on one side.", free && app.params.stack)
-		panel_check(&p, "Offset", &app.params.stack_offset, "Off (default): copies lie exactly on their original, inside the square. On: stacked copies are moved one UV unit (right, up or down: the choice next to it), outside the square; same texels when the texture repeats, and bakers see only one.", ozone && app.params.stack)
+		panel_check(&p, "Offset", &app.params.stack_offset, "Off (default): copies lie exactly on their original, inside the square. On: stacked copies are moved one UV unit (right or up: the choice next to it), outside the square; same texels when the texture repeats, and bakers see only one.", ozone && app.params.stack)
 		{
 			st := i32(app.params.stack_tile)
 			panel_choice(&p, STACK_TILE_NAMES, &st, {
 				"Copies one tile to the right, past the last tile column in use (default).",
 				"Copies one tile up, above the last tile row in use.",
-				"Copies one tile down (V - 1).",
 			}, ozone && app.params.stack && app.params.stack_offset)
 			app.params.stack_tile = Stack_Tile(st)
 		}
@@ -1579,7 +1567,6 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.brush.mode = Brush_Mode(bm)
 		}
 
-		panel_theme_choice(&app, &p) // themefile.odin
 		app.panel_h = panel_end(&p) - (area_p.y - app.panel_scroll)
 		ui_why = ""
 		rl.GuiUnlock()
@@ -1597,41 +1584,41 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		draw_view_uv(&app, area_uv)
 		rl.DrawRectangleLinesEx(area3, 1, ACCENT_DARK)
 		rl.DrawRectangleLinesEx(area_uv, 1, ACCENT_DARK)
-		draw_text(app.has_mesh ? fmt.tprintf("MODEL   %s", filepath.base(app.mesh_path)) : "MODEL", area3.x + 10, area3.y + 8, SMALL_SIZE, ACCENT_MID)
+		draw_text(app.has_mesh ? fmt.tprintf("%s   %s", tr("MODEL"), filepath.base(app.mesh_path)) : tr("MODEL"), area3.x + 10, area3.y + 8, SMALL_SIZE, ACCENT_MID)
 		// What the colours mean, in the views that need it.
 		legend := ""
 		#partial switch app.view {
-		case .Stretch: legend = "blue = squashed   white = even   red = stretched"
-		case .Hidden: legend = "dark = hidden (occluded or facing down): seams are cheap there"
-		case .Lines: legend = "green = valleys and ridges   cyan = colour edges of the texture"
-		case .Field: legend = "crosses: the field seams will follow   brighter = clearly directional curvature"
-		case .Texture: if !app.has_user_tex && len(app.part_tex) == 0 do legend = "drop a texture into the window (onto a chart: that chart only)"
+		case .Stretch: legend = tr("blue = squashed   white = even   red = stretched")
+		case .Hidden: legend = tr("dark = hidden (occluded or facing down): seams are cheap there")
+		case .Lines: legend = tr("green = valleys and ridges   cyan = colour edges of the texture")
+		case .Field: legend = tr("crosses: the field seams will follow   brighter = clearly directional curvature")
+		case .Texture: if !app.has_user_tex && len(app.part_tex) == 0 do legend = tr("drop a texture into the window (onto a chart: that chart only)")
 		}
 		if legend != "" && app.has_mesh do draw_text(legend, area3.x + 10, area3.y + 28, SMALL_SIZE, ACCENT_DIM)
-		if app.has_mesh && app.marks.version != app.last_marks && app.job == nil do draw_text("painted seams waiting: press Unwrap (Space) to apply them", area3.x + 10, area3.y + (legend != "" ? 48 : 28), SMALL_SIZE, theme.painted)
-		uv_title := app.has_result ? "UV" : app.has_original ? "UV  (the file's own)" : "UV"
+		if app.has_mesh && app.marks.version != app.last_marks && app.job == nil do draw_text(tr("painted seams waiting: press Unwrap (Space) to apply them"), area3.x + 10, area3.y + (legend != "" ? 48 : 28), SMALL_SIZE, theme.painted)
+		uv_title := tr(app.has_result ? "UV" : app.has_original ? "UV  (the file's own)" : "UV")
 		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, SMALL_SIZE, ACCENT_MID)
 		// The selected charts: what they carry, and their buttons, at the top of the UV view.
 		chart_edit_header(&app, area_uv) // chartedit.odin
 		if !app.has_mesh {
 			ls := min(f32(220), area3.width * 0.4)
 			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {area3.x + area3.width / 2 - ls / 2, area3.y + area3.height / 2 - ls - 30, ls, ls}, {}, 0, rl.WHITE)
-			draw_text_centred("Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae)", area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
+			draw_text_centred(tr("Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae)"), area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
 		} else {
-			hint := brushing ? "drag: paint   right-drag: orbit   Ctrl+wheel or + -: size   Ctrl+Z: undo   Esc: off" : "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset"
+			hint := tr(brushing ? "drag: paint   right-drag: orbit   Ctrl+wheel or + -: size   Ctrl+Z: undo   Esc: off" : "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset")
 			// Each hint stays inside its own view.
 			rl.BeginScissorMode(i32(area3.x), i32(area3.y), i32(area3.width), i32(area3.height))
 			draw_text(hint, area3.x + 10, area3.y + area3.height - 24, SMALL_SIZE, ACCENT_DIM)
 			rl.EndScissorMode()
 			rl.BeginScissorMode(i32(area_uv.x), i32(area_uv.y), i32(area_uv.width), i32(area_uv.height))
-			uv_hint := app.sel_face >= 0 && app.has_result ? "Ctrl+click: add   G move   R rotate   T scale   Q 90°   L pin   Ctrl+Z undo" : "click: select   Ctrl+click: add   drag: pan   wheel: zoom"
+			uv_hint := tr(app.sel_face >= 0 && app.has_result ? "Ctrl+click: add   G move   R rotate   T scale   Q 90°   L pin   Ctrl+Z undo" : "click: select   Ctrl+click: add   drag: pan   wheel: zoom")
 			draw_text(uv_hint, area_uv.x + 10, area_uv.y + area_uv.height - 24, SMALL_SIZE, ACCENT_DIM)
 			rl.EndScissorMode()
 		}
 		if app.job != nil {
 			rl.DrawRectangleRec(area_uv, {0, 0, 0, 190})
 			cx, cy := area_uv.x + area_uv.width / 2, area_uv.y + area_uv.height / 2
-			draw_text_centred("Unwrapping...", cx, cy - 30, 24, ACCENT)
+			draw_text_centred(tr("Unwrapping..."), cx, cy - 30, 24, ACCENT)
 			p := sync.atomic_load(&unwrap_progress)
 			bw: f32 = 320
 			rl.DrawRectangleLinesEx({cx - bw / 2, cy, bw, 18}, 1, ACCENT_MID)
@@ -1648,6 +1635,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			rl.DrawRectangleRec({sw - ls - 16, sh - foot + 1, ls + 16, foot - 1}, PANEL)
 			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {sw - ls - 8, sh - foot + 4, ls, ls}, {}, 0, rl.WHITE)
 		}
+		menu_draw(&app)
 		ui_tooltip_draw()
 		ui_frame_end()
 		if shot != nil {
@@ -1688,7 +1676,8 @@ pane_gaps :: proc() -> (left, middle: rl.Rectangle) {
 // The settings panel.
 panel_area :: proc() -> rl.Rectangle {
 	sh := f32(rl.GetScreenHeight())
-	return {14, 10, pane_panel_w, sh - FOOT_H - 18}
+	top := menu_bar_h()
+	return {14, top + 10, pane_panel_w, sh - FOOT_H - 18 - top}
 }
 
 // Where the 3D view and the UV view are in the window, right of the panel.
@@ -1697,9 +1686,10 @@ view_areas :: proc() -> (area3, area_uv: rl.Rectangle) {
 	x := 14 + pane_panel_w + 18
 	avail := sw - x - 12
 	w3 := math.floor((avail - 12) * pane_split)
-	h := sh - FOOT_H - 20
-	area3 = {x, 12, w3, h}
-	area_uv = {x + w3 + 12, 12, avail - w3 - 12, h}
+	top := menu_bar_h()
+	h := sh - FOOT_H - 20 - top
+	area3 = {x, top + 12, w3, h}
+	area_uv = {x + w3 + 12, top + 12, avail - w3 - 12, h}
 	return
 }
 
@@ -1739,5 +1729,32 @@ rebuild_mark_lines :: proc(app: ^App) {
 		a := m.positions[m.indices[c]]
 		z := m.positions[m.indices[c - c % 3 + (c + 1) % 3]]
 		append(&app.mark_lines, [2][3]f32{display_pos(app, a), display_pos(app, z)})
+	}
+}
+
+// File > Open... (and the Open button): meshes and textures from a file dialog.
+gui_open :: proc(app: ^App) {
+	if paths, ok := open_files_dialog(); ok {
+		if app.job != nil {
+			for p in app.pending_drop do delete(p)
+			delete(app.pending_drop)
+			app.pending_drop = paths[:]
+		} else {
+			load_paths(app, paths[:])
+			for p in paths do delete(p)
+			delete(paths)
+		}
+	} else if why := dialog_unavailable(); why != "" {
+		set_status(app, "%s", why)
+	}
+}
+
+// File > Save as... (and the Save as button).
+gui_save_as :: proc(app: ^App) {
+	if path, ok := save_file_dialog(default_out_path(app.mesh_path)); ok {
+		save_output(app, path)
+		delete(path)
+	} else if why := dialog_unavailable(); why != "" {
+		set_status(app, "%s", why)
 	}
 }
