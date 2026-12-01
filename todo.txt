@@ -1,9 +1,10 @@
 NEXT:
-- Slider on the rightest pane: Layers (Z-Index) to see what is where
+- If texel density is set, ensure that UV map is filled appropriately / charts are properly resized. 
+
+NEXT:
 - Sliders: undo for settings (Ctrl+Z covers only brush strokes and UV edits), arrow keys / mouse
   wheel to nudge, double-click to reset to the default
-- Typed values beyond sliders: a custom Size (8K, non-power-of-two), the lightmap resolution in
-  the GUI
+- The lightmap resolution in the GUI (only --lightmap on the command line)
 - Languages: text shaping (HarfBuzz) for Devanagari / Arabic, right-to-left layout; plurals
   (msgid_plural) instead of "chart%s"; tooltips built with fmt.tprintf aren't translated yet;
   command-line messages; finish de.po / ja.po (community)

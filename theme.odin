@@ -292,7 +292,42 @@ panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, ti
 		if rl.IsMouseButtonDown(.LEFT) do value^ = slider_from_t(clamp((m.x - track.x) / track.width, 0, 1), lo, hi, step, log)
 		else do slider_drag = 0
 	}
-	// Typing
+	// Track, filled up to the handle; the handle grows under the mouse.
+	hot := enabled && (dragging || (over_track && slider_drag == 0))
+	t := slider_to_t(value^, lo, hi, log)
+	cy := r.y + ROW_H / 2
+	hx := track.x + t * track.width
+	rail := rl.Rectangle{track.x, cy - 2, track.width, 4}
+	if enabled do rl.DrawRectangleRounded(rail, 1, 4, ACCENT_DARK)
+	else do rl.DrawRectangleRoundedLinesEx(rail, 1, 4, 1, ACCENT_DARK)
+	if enabled do rl.DrawRectangleRounded({track.x, cy - 2, hx - track.x + 2, 4}, 1, 4, hot ? ACCENT : ACCENT_MID)
+	rad: f32 = dragging ? 8 : (hot ? 7.5 : 6.5)
+	rl.DrawCircleV({hx, cy}, rad + 2, BLACK)
+	rl.DrawCircleV({hx, cy}, rad, enabled ? (hot ? ACCENT_BRIGHT : ACCENT) : ACCENT_DARK)
+	if enabled do rl.DrawCircleV({hx, cy}, rad * 0.35, PANEL)
+
+	editing := value_box(id, box, value, lo, hi, step, scale, value_text, enabled, m)
+	if !editing do ui_tip(r, strings.concatenate({tr(tip), "\n", tr("Click the number to type one.")}, context.temp_allocator), enabled)
+}
+
+// A box for typing a number, alone on the line (Size's custom size).
+panel_number :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, tip: string, enabled := true, widest := "00000", step: f32 = 0) {
+	id := slider_id(tip)
+	bw := max(text_width(widest), text_width(value_text)) + 16
+	r := panel_place(p, bw)
+	box := rl.Rectangle{r.x, r.y + 2, bw, ROW_H - 4}
+	m := rl.GetMousePosition()
+	if ui_mouse_blocked do m = {-1e6, -1e6}
+	if !enabled && slider_edit.id == id do slider_edit = {}
+	editing := value_box(id, box, value, lo, hi, step, 1, value_text, enabled, m)
+	if !editing do ui_tip(r, strings.concatenate({tr(tip), "\n", tr("Click the number to type one.")}, context.temp_allocator), enabled)
+}
+
+// The value box of a slider or number field: shows value_text; a click
+// starts typing (Enter or a click elsewhere applies, Esc cancels). Returns
+// whether it is being typed into.
+@(private = "file")
+value_box :: proc(id: u64, box: rl.Rectangle, value: ^f32, lo, hi, step, scale: f32, value_text: string, enabled: bool, m: [2]f32) -> bool {
 	over_box := rl.CheckCollisionPointRec(m, box)
 	if enabled && over_box && rl.IsMouseButtonPressed(.LEFT) && slider_edit.id != id {
 		slider_commit()
@@ -320,21 +355,6 @@ panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, ti
 	}
 	editing := slider_edit.id == id
 
-	// Track, filled up to the handle; the handle grows under the mouse.
-	hot := enabled && (dragging || (over_track && slider_drag == 0))
-	t := slider_to_t(value^, lo, hi, log)
-	cy := r.y + ROW_H / 2
-	hx := track.x + t * track.width
-	rail := rl.Rectangle{track.x, cy - 2, track.width, 4}
-	if enabled do rl.DrawRectangleRounded(rail, 1, 4, ACCENT_DARK)
-	else do rl.DrawRectangleRoundedLinesEx(rail, 1, 4, 1, ACCENT_DARK)
-	if enabled do rl.DrawRectangleRounded({track.x, cy - 2, hx - track.x + 2, 4}, 1, 4, hot ? ACCENT : ACCENT_MID)
-	rad: f32 = dragging ? 8 : (hot ? 7.5 : 6.5)
-	rl.DrawCircleV({hx, cy}, rad + 2, BLACK)
-	rl.DrawCircleV({hx, cy}, rad, enabled ? (hot ? ACCENT_BRIGHT : ACCENT) : ACCENT_DARK)
-	if enabled do rl.DrawCircleV({hx, cy}, rad * 0.35, PANEL)
-
-	// Value box
 	hot_box := enabled && over_box && slider_drag == 0
 	rl.DrawRectangleRec(box, editing ? PANEL_HOVER : PANEL)
 	rl.DrawRectangleLinesEx(box, 1, editing ? ACCENT_BRIGHT : (hot_box ? ACCENT_MID : ACCENT_DARK))
@@ -350,7 +370,7 @@ panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, ti
 		draw_text(value_text, box.x + box.width - 8 - text_width(value_text), ty, FONT_SIZE, enabled ? (hot_box ? ACCENT_BRIGHT : ACCENT) : ACCENT_DIM)
 	}
 	if hot_box && !editing do rl.SetMouseCursor(.IBEAM)
-	if !editing do ui_tip(r, strings.concatenate({tr(tip), "\n", tr("Click the number to type one.")}, context.temp_allocator), enabled)
+	return editing
 }
 
 @(private = "file")

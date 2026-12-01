@@ -8,7 +8,7 @@ package ozone
 // editor); lang/ozoneuv.pot lists every text, made by tools/potgen.
 //
 // tr(english) looks a text up. The panel's controls (panel_field, _check,
-// _button, _choice, _section, _note, _slider, ui_tip, set_status) call it
+// _button, _choice, _section, _note, _slider, _number, ui_tip, set_status) call it
 // themselves, so most texts need no tr() where they are written. A text
 // without a translation (or a fuzzy one) stays English.
 //

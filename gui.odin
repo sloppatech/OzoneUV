@@ -97,6 +97,11 @@ App :: struct {
 	panel_h:       f32, // and how tall its content was last frame
 	seam_lines:    [dynamic][2][3]f32, // display space
 	outline:       [dynamic][2][2]f32, // chart borders in UV space
+	outline_dim:   [dynamic][2][2]f32, // with a layer shown: the other layers' chart borders
+	layer_of:      []i32, // per chart its layer (layers.odin)
+	layer_count:   int,
+	layer:         i32, // the layer shown in front, -1: all
+	layer_drag:    bool, // the Layers slider is being dragged
 	yaw, pitch:    f32,
 	dist:          f32,
 	target:        [3]f32,
@@ -234,6 +239,7 @@ build_gpu :: proc(app: ^App) {
 	}
 	clear(&app.seam_lines)
 	clear(&app.outline)
+	clear(&app.outline_dim)
 	clear(&app.sel_outline)
 	clear(&app.sel_lines)
 	clear(&app.poly_wire3d)
@@ -241,6 +247,11 @@ build_gpu :: proc(app: ^App) {
 	if !app.has_mesh do return
 	m := &app.mesh
 	r, has_uv := displayed(app)
+	// Layers: charts that don't overlap each other share one (layers.odin).
+	delete(app.layer_of)
+	app.layer_of, app.layer_count = nil, 0
+	if has_uv do app.layer_of, app.layer_count = chart_layers(m^, r^)
+	if app.layer_count >= 2 && app.layer >= i32(app.layer_count) do app.layer = -1 // kept while there are no layers (unwrapping), so it survives a re-unwrap
 	if app.view == .Hidden && (app.vis == nil || app.vis_up != app.params.up) {
 		delete(app.vis)
 		app.vis = seam_visibility(m^, up_vector(app.params.up))
@@ -274,7 +285,8 @@ build_gpu :: proc(app: ^App) {
 		if count == 0 do continue
 		g3, guv := make_mesh(3 * count), make_mesh(3 * count)
 		gi := 0
-		for t in 0 ..< nf do if app.face_tex[t] == tex {
+		// With a layer shown, its triangles come last: drawn over the other layers.
+		for front in ([]bool{false, true}) do for t in 0 ..< nf do if app.face_tex[t] == tex && in_layer(app, r, has_uv, t) == front {
 			for k in 0 ..< 3 { build_corner(app, r, has_uv, &g3, &guv, 3 * t + k, gi, sel); gi += 1 }
 		}
 		rl.UploadMesh(&g3, false)
@@ -311,12 +323,14 @@ build_gpu :: proc(app: ^App) {
 	}
 	// Chart borders: atlas edges used by one triangle only.
 	count := make(map[[2]u32]int, context.temp_allocator)
+	front := make(map[[2]u32]bool, context.temp_allocator) // with a layer shown: the edge belongs to it
 	for t in 0 ..< triangle_count(m^) do for k in 0 ..< 3 {
 		e := [2]u32{r.uv_index[3 * t + k], r.uv_index[3 * t + (k + 1) % 3]}
 		if e[0] > e[1] do e[0], e[1] = e[1], e[0]
 		count[e] += 1
+		if in_layer(app, r, has_uv, t) do front[e] = true
 	}
-	for e, k in count do if k == 1 do append(&app.outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
+	for e, k in count do if k == 1 do append(front[e] ? &app.outline : &app.outline_dim, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
 	// The selected charts' borders, drawn brighter.
 	if sel != nil {
 		for t in 0 ..< nf do if ch := r.face_chart[t]; ch >= 0 && sel[ch] do for k in 0 ..< 3 {
@@ -393,6 +407,8 @@ build_corner :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, g3_, guv_: ^rl.
 		if sel != nil && has_uv && r.face_chart[t] >= 0 && sel[r.face_chart[t]] && app.view != .Checker && app.view != .Texture {
 			col = {u8(f32(col.r) * 0.6 + 102), u8(f32(col.g) * 0.6 + 80), u8(f32(col.b) * 0.6 + 20), 255}
 		}
+		// With a layer shown, the other layers' triangles are dark, in both views.
+		if !in_layer(app, r, has_uv, t) do col = {u8(f32(col.r) * 0.2), u8(f32(col.g) * 0.2), u8(f32(col.b) * 0.25), 255}
 		for k in 0 ..< 3 {
 			g3.vertices[3 * gi + k] = p[k]
 			g3.normals[3 * gi + k] = nrm[k]
@@ -689,19 +705,8 @@ poll_job :: proc(app: ^App) {
 	app.has_result = true
 	pinned := chart_edit_new_result(app) // pinned charts back in place (chartedit.odin)
 	build_gpu(app)
-	before := app.has_original ? fmt.tprintf("   (file's own UVs: %s)", describe_uvs(app.original)) : ""
-	again := app.result.repacked ? "  (packed again, seams kept)" : ""
-	if app.result.kept_charts > 0 do again = fmt.tprintf("  (%d of %d charts kept their place)", app.result.kept_charts, app.result.chart_count)
-	again = fmt.tprintf("%s%s", again, pinned)
-	if app.result.pack_cuts > 0 do again = fmt.tprintf("%s  (%d cuts to pack tighter)", again, app.result.pack_cuts)
-	if app.result.stacked > 0 do again = fmt.tprintf("%s  (%d charts stacked)", again, app.result.stacked)
-	if app.result.hidden > 0 do again = fmt.tprintf("%s  (%d hidden charts)", again, app.result.hidden)
-	if fs := app.result.file_seams; fs.uv_edges + fs.hard_edges > 0 do again = fmt.tprintf("%s  (seams from the file: %d UV, %d hard edges)", again, fs.uv_edges, fs.hard_edges)
-	if app.result.file_seams.flat_shaded do again = fmt.tprintf("%s  (hard edges ignored: the file is flat-shaded)", again)
-	if app.result.plates > 0 do again = fmt.tprintf("%s  (%d thin plate%s)", again, app.result.plates, app.result.plates == 1 ? "" : "s")
-	if app.result.straightened > 0 do again = fmt.tprintf("%s  (%d strip%s straightened)", again, app.result.straightened, app.result.straightened == 1 ? "" : "s")
-	if app.result.forced_cuts > 0 do again = fmt.tprintf("%s  (%d piece%s needed a seam to lie flat)", again, app.result.forced_cuts, app.result.forced_cuts == 1 ? "" : "s")
-	set_status(app, "%s%s%s  -  Ctrl+S: save", describe_result(app.result), again, before)
+	// The numbers stay in the result line (resultbar.odin); the status line says it's done.
+	set_status(app, "Unwrapped in %.2fs%s  -  the line above has the numbers (hover one for what it means)  -  Ctrl+S: save", app.result.ms / 1000, pinned)
 	// Settings changed meanwhile: run again. Brush strokes wait for Unwrap (the artist paints several first).
 	if app.rerun || app.params != app.last_params do start_job(app)
 }
@@ -922,6 +927,7 @@ draw_view_uv :: proc(app: ^App, area: rl.Rectangle) {
 		poly_wire := len(app.poly_wire_uv) > 0
 		for g in app.gpu do draw_mesh_with(app, g.guv, g.tex, {0, 0, 1}, 1, app.wire && !poly_wire)
 		if app.wire && poly_wire do for e in app.poly_wire_uv do rl.DrawLine3D({e[0].x, e[0].y, 0.3}, {e[1].x, e[1].y, 0.3}, theme.wire)
+		for e in app.outline_dim do rl.DrawLine3D({e[0].x, e[0].y, 0.5}, {e[1].x, e[1].y, 0.5}, ACCENT_DARK)
 		for e in app.outline do rl.DrawLine3D({e[0].x, e[0].y, 0.5}, {e[1].x, e[1].y, 0.5}, SEAM)
 		for e in app.sel_outline do rl.DrawLine3D({e[0].x, e[0].y, 0.6}, {e[1].x, e[1].y, 0.6}, theme.selection)
 		chart_edit_draw_uv(app, 2 * half.x / area.width) // pinned charts (chartedit.odin)
@@ -946,7 +952,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	defer delete(theme_problems)
 	defer theme_unload()
 
-	app := App{params = DEFAULT_UNWRAP, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true, straighten_limit = STRAIGHTEN_LIMIT}
+	app := App{params = DEFAULT_UNWRAP, layer = -1, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true, straighten_limit = STRAIGHTEN_LIMIT}
 	frame_model(&app)
 	app.checker = make_checker()
 	// The logo: window icon, and drawn in the empty model view and the status bar.
@@ -1016,6 +1022,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				}
 				// OZONE_MENU=i: menu i of the menu bar open (0 File, 1 Theme, 2 Language).
 				if mo := os.get_env("OZONE_MENU", context.temp_allocator); mo != "" { v, _ := strconv.parse_int(mo); menu_show(v) }
+				// OZONE_LAYER=n: layer n of the UV layout shown in front (layers.odin).
+				if ly := os.get_env("OZONE_LAYER", context.temp_allocator); ly != "" { v, _ := strconv.parse_int(ly); app.layer = i32(v) }
 				// OZONE_SCROLL=px: the settings panel scrolled down this far.
 				if sc := os.get_env("OZONE_SCROLL", context.temp_allocator); sc != "" { v, _ := strconv.parse_f32(sc); app.panel_scroll = v }
 				// OZONE_TIPAT="x y": tooltips as if the mouse rested there.
@@ -1218,7 +1226,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 
 		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 		pane_panel_w = clamp(pane_panel_w, 330, max(sw - 14 - 18 - 12 - 12 - 2 * 260, 330)) // the window may have shrunk
-		foot := FOOT_H
+		foot := STATUS_H
 		area3, area_uv := view_areas()
 
 		// Mouse in the views: orbit / pan / zoom.
@@ -1226,6 +1234,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		delta := rl.GetMouseDelta()
 		wheel := rl.GetMouseWheelMove()
 		if ui_mouse_blocked { mouse = {-1e6, -1e6}; wheel = 0 }
+		// The Layers slider in the UV view (layers.odin) takes the mouse over it.
+		if layer_slider_input(&app, area_uv, mouse, wheel) { mouse = {-1e6, -1e6}; wheel = 0 }
 		in3 := rl.CheckCollisionPointRec(mouse, area3)
 		in_uv := rl.CheckCollisionPointRec(mouse, area_uv)
 		brushing := app.brush.mode != .Off && app.has_mesh
@@ -1357,10 +1367,13 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_section(&p, "UNWRAP")
 		panel_field(&p, "Size", "The texture size the charts are packed for. Padding and the packing grid are in texels of this size.")
 		{
-			sel: i32 = 2
+			sel: i32 = -1 // a custom size: no button lit
 			for v, i in RESOLUTIONS do if v == app.params.resolution do sel = i32(i)
-			panel_choice(&p, RESOLUTION_NAMES, &sel)
-			app.params.resolution = RESOLUTIONS[sel]
+			if panel_choice(&p, RESOLUTION_NAMES, &sel) do app.params.resolution = RESOLUTIONS[sel]
+			// Any other size, typed (64..16384, as --res; need not be a power of two).
+			size := f32(app.params.resolution)
+			panel_number(&p, &size, 64, 16384, fmt.tprintf("%d px", app.params.resolution), "Any texture size from 64 to 16384 texels, also sizes that aren't a power of two (3000, 8K = 8192). The layout PNG and the baked chart texture stop at 4096.", widest = "16384 px", step = 1)
+			app.params.resolution = int(size)
 		}
 		panel_field(&p, "Padding", "Empty texels between charts, so filtering and smaller mip levels don't bleed one chart into the next. About 4 px suits 2K; more for textures that are viewed from far away.")
 		{
@@ -1600,6 +1613,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		draw_text(uv_title, area_uv.x + 10, area_uv.y + 8, SMALL_SIZE, ACCENT_MID)
 		// The selected charts: what they carry, and their buttons, at the top of the UV view.
 		chart_edit_header(&app, area_uv) // chartedit.odin
+		layer_slider_draw(&app, area_uv)
 		if !app.has_mesh {
 			ls := min(f32(220), area3.width * 0.4)
 			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {area3.x + area3.width / 2 - ls / 2, area3.y + area3.height / 2 - ls - 30, ls, ls}, {}, 0, rl.WHITE)
@@ -1626,6 +1640,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 
 		// Status bar
+		result_bar_draw(&app, {0, sh - FOOT_H, sw, RESULT_H}) // the last unwrap's numbers, with tooltips
 		rl.DrawRectangleRec({0, sh - foot, sw, foot}, PANEL)
 		rl.DrawRectangleRec({0, sh - foot, sw, 1}, ACCENT_DARK)
 		draw_text(app.status, 14, sh - foot + (foot - FONT_SIZE) / 2, FONT_SIZE, ACCENT)
@@ -1658,7 +1673,8 @@ pick_drop_target :: proc(app: ^App, pos: [2]f32) {
 }
 
 PANEL_W :: f32(410) // the settings panel's default width
-FOOT_H :: f32(34)  // the status bar
+STATUS_H :: f32(34) // the status line
+FOOT_H :: STATUS_H + RESULT_H // with the result line above it (resultbar.odin)
 SPLIT :: f32(0.55) // default share of the 3D view in the width right of the panel
 
 // Resizable panes: dragged at the gaps between them (double-click resets).
@@ -1757,4 +1773,12 @@ gui_save_as :: proc(app: ^App) {
 	} else if why := dialog_unavailable(); why != "" {
 		set_status(app, "%s", why)
 	}
+}
+
+// Whether triangle t is drawn in front: always, unless a layer is shown and
+// the triangle's chart lies on another one.
+in_layer :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, t: int) -> bool {
+	if app.layer < 0 || app.layer_count < 2 || !has_uv || t >= len(r.face_chart) do return true
+	ch := r.face_chart[t]
+	return ch >= 0 && int(ch) < len(app.layer_of) && app.layer_of[ch] == app.layer
 }

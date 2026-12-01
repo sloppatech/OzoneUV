@@ -17,7 +17,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 
-CALLS :: []string{"tr", "panel_field", "panel_check", "panel_button", "panel_choice", "panel_section", "panel_note", "panel_slider", "ui_tip", "set_status"}
+CALLS :: []string{"tr", "panel_field", "panel_check", "panel_button", "panel_choice", "panel_section", "panel_note", "panel_slider", "panel_number", "ui_tip", "set_status", "result_item"}
 
 Entry :: struct { text: string, refs: [dynamic]string }
 
