@@ -327,7 +327,7 @@ edit_begin :: proc(app: ^App, mode: Edit_Mode, mouse_uv: [2]f32) {
 	e.last_mouse = mouse_uv
 	e.mode = mode
 	edit_push_undo(app)
-	set_status(app, "%s: move the mouse  -  left click or Enter: keep   right click or Esc: cancel%s", EDIT_NAMES[mode], mode == .Rotate ? "   Ctrl: 15° steps" : "")
+	set_status(app, "%s: move the mouse  -  left click or Enter: keep   right click or Esc: cancel%s", tr(EDIT_NAMES[mode]), mode == .Rotate ? "   Ctrl: 15° steps" : "")
 }
 
 EDIT_NAMES := [Edit_Mode]string{.None = "", .Move = "Move (G)", .Rotate = "Rotate (R)", .Scale = "Scale (T)"}
@@ -371,13 +371,13 @@ edit_end :: proc(app: ^App, keep: bool) {
 		if len(e.undo) > 0 { delete(pop(&e.undo)) }
 		for i := len(e.order) - 1; i >= 0; i -= 1 do if e.order[i] == .Edit { ordered_remove(&e.order, i); break }
 		build_gpu(app)
-		set_status(app, "%s cancelled", EDIT_NAMES[mode])
+		set_status(app, "%s cancelled", tr(EDIT_NAMES[mode]))
 		return
 	}
 	refresh_pins_of_selection(app, false)
 	measure_after_edit(app)
 	n, _ := selection_size(app)
-	set_status(app, "%s: %d chart%s  -  Ctrl+Z undoes it; L pins, so the next unwrap keeps them there", EDIT_NAMES[mode], n, n == 1 ? "" : "s")
+	set_status(app, "%s: %d chart%s  -  Ctrl+Z undoes it; L pins, so the next unwrap keeps them there", tr(EDIT_NAMES[mode]), n, n == 1 ? "" : "s")
 }
 
 // Turns the selection by a quarter (dir +1: counter-clockwise).
@@ -628,11 +628,11 @@ chart_edit_header :: proc(app: ^App, area_uv: rl.Rectangle) {
 		if own == "" && !mixed do own = name
 		else if name != own do mixed = true
 	}
-	tex := mixed ? "several textures" : own != "" ? own : "the model's texture"
+	tex := mixed ? tr("several textures") : own != "" ? own : tr("the model's texture")
 	pinned := 0
 	if app.has_result do for s, ch in sel do if s && pin_of_chart(app, &app.result, i32(ch)) >= 0 do pinned += 1
-	pin_note := pinned == 0 ? "" : pinned == charts ? "  pinned" : fmt.tprintf("  %d pinned", pinned)
-	title := charts == 1 ? fmt.tprintf("chart %d  (%d triangles)  %s%s", r.face_chart[app.sel_face], faces, tex, pin_note) : fmt.tprintf("%d charts  (%d triangles)  %s%s", charts, faces, tex, pin_note)
+	pin_note := pinned == 0 ? "" : pinned == charts ? fmt.tprintf("  %s", tr("pinned")) : fmt.tprintf(tr("  %d pinned"), pinned)
+	title := charts == 1 ? fmt.tprintf(tr("chart %d  (%d triangles)  %s%s"), r.face_chart[app.sel_face], faces, tex, pin_note) : fmt.tprintf(tr("%d charts  (%d triangles)  %s%s"), charts, faces, tex, pin_note)
 	draw_text(title, area_uv.x + 10, area_uv.y + 28, SMALL_SIZE, ACCENT)
 	sp := panel_begin(area_uv.x + 10, area_uv.y + 48, area_uv.width - 20, 0)
 	sp.used = true

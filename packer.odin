@@ -1112,12 +1112,11 @@ cached_shape :: proc(sc: ^Shape_Cache, c: Uv_Charts, info: Chart_Info, ci: int, 
 	sc.bytes += size_of(Run) * (len(kept.runs) + len(kept.raw)) + 64
 	return kept
 }
-// Where an offset stacked copy goes: past the tiles in use (U + 1 or V + 1),
-// or one tile down.
+// Where an offset stacked copy goes: past the tiles in use (U + 1 or V + 1).
+// UDIMs only grow right and up, as in Blender: no V - 1.
 stack_shift :: proc(t: Stack_Tile, tiles_u, tiles_v: int) -> [2]f32 {
 	switch t {
 	case .Up:    return {0, f32(tiles_v)}
-	case .Down:  return {0, -1}
 	case .Right:
 	}
 	return {f32(tiles_u), 0}

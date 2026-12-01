@@ -61,9 +61,8 @@ MATERIAL_SQUARES_NAMES := []string{"Shared", "Own square", "UDIM"}
 Stack_Tile :: enum i32 {
 	Right, // U + 1 (past the last tile column used)
 	Up,    // V + 1 (above the last tile row used)
-	Down,  // V - 1
 }
-STACK_TILE_NAMES := []string{"U + 1", "V + 1", "V - 1"}
+STACK_TILE_NAMES := []string{"U + 1", "V + 1"}
 
 // The texel weight of a face: its material's (1 when not set).
 face_weight :: #force_inline proc(m: Mesh, params: Unwrap_Params, f: int) -> f64 {

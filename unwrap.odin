@@ -54,7 +54,7 @@ Unwrap_Params :: struct {
 	density:    f32,              // texels per model unit at `resolution`; 0 = the largest that fits one square
 	material_weight: [MAX_MATERIAL_WEIGHTS]f32, // per material: texel area factor (0 = 1, normal)
 	material_squares: Material_Squares, // each material packed on its own: own 0-1 square, or UDIM tiles side by side
-	stack_tile: Stack_Tile,       // with stack_offset: where copies go (U + 1, V + 1, V - 1)
+	stack_tile: Stack_Tile,       // with stack_offset: where copies go (U + 1, V + 1)
 	straighten: f32,         // > 0: strips (walls, bevels, rims cut open) laid straight if that adds at most this much stretch (0.05 = 5%) (straighten.odin)
 	darts: bool,             // a dart (slit) instead of a split where that is enough and cheaper (cut.odin)
 	sym_seams: bool,         // mirror-symmetric pieces get mirrored seams (symseams.odin); the plane itself stays open

@@ -11,6 +11,7 @@ import "core:fmt"
 import "core:math"
 import "core:strconv"
 import "core:strings"
+import "core:unicode/utf8"
 import rl "vendor:raylib"
 
 // Palette: the current theme's colours (themefile.odin; the built-in Dark
@@ -38,6 +39,7 @@ ui_font: rl.Font
 ui_font_loaded: bool
 @(private = "file") font_loaded_size: f32
 @(private = "file") font_loaded_name: string
+@(private = "file") font_loaded_lang: int
 
 @(private = "file")
 col :: proc(c: rl.Color) -> i32 { return i32(rl.ColorToInt(c)) }
@@ -57,19 +59,20 @@ theme_set :: proc(t: Theme) {
 }
 
 theme_apply :: proc() {
-	// A crisp monospace system font if there is one (or the theme's); the
-	// built-in pixel font otherwise. ASCII plus the few symbols the status line uses.
-	if !ui_font_loaded || font_loaded_size != FONT_SIZE || font_loaded_name != theme.font {
+	// A crisp monospace system font if there is one (or the theme's, or the
+	// language's), with letters it lacks from other system fonts (fonts.odin);
+	// the built-in pixel font otherwise.
+	if !ui_font_loaded || font_loaded_size != FONT_SIZE || font_loaded_name != theme.font || font_loaded_lang != lang_version {
+		font_loaded_lang = lang_version
 		if ui_font_loaded do rl.UnloadFont(ui_font)
 		ui_font_loaded = false
 		delete(font_loaded_name)
 		font_loaded_name = strings.clone(theme.font)
 		font_loaded_size = FONT_SIZE
-		codepoints: [dynamic]rune
-		defer delete(codepoints)
-		for r in rune(32) ..= 126 do append(&codepoints, r)
-		append(&codepoints, '°', '×', '…', '→', '–') // ° × … → –
 		names := make([dynamic]string, context.temp_allocator)
+		// The language's own font, then the theme's, then a monospace system font;
+		// letters they lack come from system fonts for their script (fonts.odin).
+		if lang_font != "" do append(&names, lang_font)
 		if theme.font != "" do append(&names, theme.font)
 		when ODIN_OS == .Windows {
 			append(&names, "C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consolab.ttf", "C:/Windows/Fonts/consola.ttf")
@@ -79,15 +82,10 @@ theme_apply :: proc() {
 			append(&names, "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
 				"/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf")
 		}
-		for name in names {
-			if !rl.FileExists(strings.clone_to_cstring(name, context.temp_allocator)) do continue
-			f := rl.LoadFontEx(strings.clone_to_cstring(name, context.temp_allocator), i32(FONT_SIZE * 2), raw_data(codepoints), i32(len(codepoints)))
-			if f.glyphCount > 0 {
-				ui_font = f
-				ui_font_loaded = true
-				rl.SetTextureFilter(ui_font.texture, .BILINEAR)
-				break
-			}
+		if f, ok := build_ui_font(names[:], ui_fallback_fonts(), ui_letters(), i32(FONT_SIZE * 2)); ok {
+			ui_font = f
+			ui_font_loaded = true
+			rl.SetTextureFilter(ui_font.texture, .BILINEAR)
 		}
 		if !ui_font_loaded do ui_font = rl.GetFontDefault()
 		rl.GuiSetFont(ui_font)
@@ -166,7 +164,8 @@ panel_newline :: proc(p: ^Panel) {
 }
 
 // A section heading with a rule.
-panel_section :: proc(p: ^Panel, title: string) {
+panel_section :: proc(p: ^Panel, english_title: string) {
+	title := tr(english_title)
 	panel_newline(p)
 	if p.y > 0 do p.y += 2
 	draw_text(title, p.x0, p.y + 1, SMALL_SIZE, ACCENT_MID)
@@ -176,10 +175,14 @@ panel_section :: proc(p: ^Panel, title: string) {
 }
 
 // A setting's name in the label column; the controls for it follow.
-panel_field :: proc(p: ^Panel, label: string, tip: string, enabled := true) {
+panel_field :: proc(p: ^Panel, english_label: string, tip: string, enabled := true) {
+	label := tr(english_label)
 	panel_newline(p)
-	ly := p.y + (ROW_H - FONT_SIZE) / 2
-	draw_text(label, p.x0, ly, FONT_SIZE, enabled ? ACCENT : ACCENT_DIM)
+	// A long name (a translation) shrinks to fit the label column, down to the small size.
+	size := FONT_SIZE
+	for size > SMALL_SIZE && text_width(label, size) > p.col - p.x0 - 6 do size -= 1
+	ly := p.y + (ROW_H - size) / 2
+	draw_text(label, p.x0, ly, size, enabled ? ACCENT : ACCENT_DIM)
 	ui_tip({p.x0, p.y, p.col - p.x0 - 6, ROW_H}, tip, enabled)
 	p.x = p.col
 	p.used = true
@@ -203,7 +206,8 @@ panel_place :: proc(p: ^Panel, w: f32) -> rl.Rectangle {
 	return r
 }
 
-panel_button :: proc(p: ^Panel, label: string, tip: string, enabled := true, w: f32 = 0) -> bool {
+panel_button :: proc(p: ^Panel, english_label: string, tip: string, enabled := true, w: f32 = 0) -> bool {
+	label := tr(english_label)
 	bw := w > 0 ? w : text_width(label) + 28
 	r := panel_place(p, bw)
 	if !enabled do rl.GuiDisable()
@@ -218,7 +222,7 @@ panel_button :: proc(p: ^Panel, label: string, tip: string, enabled := true, w: 
 panel_choice :: proc(p: ^Panel, labels: []string, active: ^i32, tips: []string = nil, enabled := true) -> bool {
 	PAD :: 16
 	total: f32 = -3
-	for l in labels do total += text_width(l) + PAD + 3
+	for l in labels do total += text_width(tr(l)) + PAD + 3
 	right := p.x0 + p.w
 	// The whole group on this line if it fits, else from the control column on
 	// the next; options that still don't fit wrap one by one.
@@ -226,7 +230,8 @@ panel_choice :: proc(p: ^Panel, labels: []string, active: ^i32, tips: []string =
 	p.used = true
 	before := active^
 	if !enabled do rl.GuiDisable()
-	for l, i in labels {
+	for english, i in labels {
+		l := tr(english)
 		bw := text_width(l) + PAD
 		if p.x + bw > right + 0.5 && p.x > p.col + 0.5 { p.y += ROW_STEP; p.x = p.col }
 		on := active^ == i32(i)
@@ -241,7 +246,8 @@ panel_choice :: proc(p: ^Panel, labels: []string, active: ^i32, tips: []string =
 	return active^ != before
 }
 
-panel_check :: proc(p: ^Panel, label: string, value: ^bool, tip: string, enabled := true) {
+panel_check :: proc(p: ^Panel, english_label: string, value: ^bool, tip: string, enabled := true) {
+	label := tr(english_label)
 	box: f32 = 20
 	r := panel_place(p, box + 8 + text_width(label) + 6)
 	if !enabled do rl.GuiDisable()
@@ -269,6 +275,7 @@ panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, ti
 	track := rl.Rectangle{r.x + 8, r.y, w - 16, ROW_H} // the handle stays inside r
 	box := rl.Rectangle{r.x + w + 8, r.y + 2, bw, ROW_H - 4}
 	m := rl.GetMousePosition()
+	if ui_mouse_blocked do m = {-1e6, -1e6}
 
 	if !enabled {
 		if slider_drag == id do slider_drag = 0
@@ -343,7 +350,7 @@ panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, ti
 		draw_text(value_text, box.x + box.width - 8 - text_width(value_text), ty, FONT_SIZE, enabled ? (hot_box ? ACCENT_BRIGHT : ACCENT) : ACCENT_DIM)
 	}
 	if hot_box && !editing do rl.SetMouseCursor(.IBEAM)
-	if !editing do ui_tip(r, strings.concatenate({tip, "\nClick the number to type one."}, context.temp_allocator), enabled)
+	if !editing do ui_tip(r, strings.concatenate({tr(tip), "\n", tr("Click the number to type one.")}, context.temp_allocator), enabled)
 }
 
 @(private = "file")
@@ -384,6 +391,10 @@ slider_commit :: proc() {
 	e.value^ = clamp(v, e.lo, e.hi)
 }
 
+// True while the mouse is over the menu bar or an open menu (menubar.odin):
+// the panel and the views below don't react to it.
+ui_mouse_blocked: bool
+
 // True while a number is typed into a slider's box: keyboard shortcuts wait.
 ui_typing :: proc() -> bool { return slider_edit.id != 0 }
 
@@ -406,7 +417,7 @@ slider_id :: proc(tip: string) -> u64 {
 // A line of text (smaller, wraps at the panel width).
 panel_note :: proc(p: ^Panel, text: string, color := ACCENT_DIM) {
 	panel_newline(p)
-	lines := wrap_text(text, p.w, SMALL_SIZE)
+	lines := wrap_text(tr(text), p.w, SMALL_SIZE)
 	for l in lines {
 		draw_text(l, p.x0, p.y, SMALL_SIZE, color)
 		p.y += SMALL_SIZE + 3
@@ -442,9 +453,10 @@ ui_why: string
 
 ui_tip :: proc(r: rl.Rectangle, text: string, enabled := true) {
 	if text == "" do return
+	if ui_mouse_blocked do return
 	if !rl.CheckCollisionPointRec(tip_mouse(), r) do return
-	tip_now = text
-	if !enabled && ui_why != "" do tip_now = strings.concatenate({text, "\n(Off: ", ui_why, ")"}, context.temp_allocator)
+	tip_now = tr(text)
+	if !enabled && ui_why != "" do tip_now = strings.concatenate({tip_now, "\n(", tr("Off"), ": ", tr(ui_why), ")"}, context.temp_allocator)
 }
 
 // Call once per frame, after everything else is drawn.
@@ -479,18 +491,29 @@ ui_tooltip_draw :: proc() {
 }
 
 // Splits text into lines at most `max_w` wide (at spaces; "\n" breaks).
-wrap_text :: proc(text: string, max_w: f32, size: f32) -> []string {
+// A word wider than a line (Chinese and Japanese have no spaces) breaks between letters.
+wrap_text :: proc(text: string, max_w: f32, size: f32, measure: proc(text: string, size: f32) -> f32 = text_width) -> []string {
 	out := make([dynamic]string, context.temp_allocator)
 	for para in strings.split(text, "\n", context.temp_allocator) {
 		line := ""
 		for word in strings.fields(para, context.temp_allocator) {
+			word := word
 			try := line == "" ? word : strings.concatenate({line, " ", word}, context.temp_allocator)
-			if line != "" && text_width(try, size) > max_w {
-				append(&out, line)
-				line = word
-			} else {
-				line = try
+			if measure(try, size) <= max_w { line = try; continue }
+			if line != "" { append(&out, line); line = "" }
+			// The word alone: as many letters per line as fit.
+			for measure(word, size) > max_w {
+				cut := 0 // the longest start that fits
+				for _, i in word {
+					if i == 0 do continue
+					if measure(word[:i], size) > max_w do break
+					cut = i
+				}
+				if cut == 0 { _, n := utf8.decode_rune_in_string(word); cut = n } // at least one letter
+				append(&out, word[:cut])
+				word = word[cut:]
 			}
+			line = word
 		}
 		append(&out, line)
 	}

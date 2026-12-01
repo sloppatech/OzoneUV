@@ -11,4 +11,7 @@ if exist release\OzoneUV.pdb del release\OzoneUV.pdb
 copy /y LICENSE release\LICENSE.txt >nul
 copy /y THIRD_PARTY_NOTICES.md release\THIRD_PARTY_NOTICES.md >nul
 copy /y converters.ini release\converters.ini >nul
+if not exist release\lang mkdir release\lang
+copy /y lang\*.po release\lang\ >nul
+copy /y lang\ozoneuv.pot release\lang\ >nul
 echo Built release\OzoneUV.exe

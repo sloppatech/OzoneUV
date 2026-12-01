@@ -22,6 +22,8 @@ if [ "$1" = "release" ]; then
 	cp LICENSE release/LICENSE.txt
 	cp THIRD_PARTY_NOTICES.md release/THIRD_PARTY_NOTICES.md
 	cp converters.ini release/converters.ini
+	mkdir -p release/lang
+	cp lang/*.po lang/ozoneuv.pot release/lang/
 	echo "Built release/OzoneUV"
 else
 	mkdir -p out

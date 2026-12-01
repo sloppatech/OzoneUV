@@ -87,7 +87,7 @@ Follow
 Stacking
   --stack              identical pieces share UV space (copies on the original)
   --stack-offset       the same, copies moved by U + 1 (outside the square)
-  --stack-tile T       right (default, U + 1) | up (V + 1) | down (V - 1):
+  --stack-tile T       right (default, U + 1) | up (V + 1):
                        where offset copies go
   --mirror             also split symmetric pieces into halves that stack
   --hidden H           normal (default) | shrink | stack: faces lying against
@@ -398,9 +398,8 @@ parse_unwrap_options :: proc(args: []string) -> (params: Unwrap_Params, layout: 
 			switch next(args, &i) {
 			case "right": params.stack_tile = .Right
 			case "up":    params.stack_tile = .Up
-			case "down":  params.stack_tile = .Down
 			case:
-				return params, layout, "--stack-tile takes right, up or down", false, weights
+				return params, layout, "--stack-tile takes right or up", false, weights
 			}
 		case:
 			return params, layout, fmt.tprintf("unknown option %s", args[i]), true, weights
@@ -524,6 +523,7 @@ selftest :: proc() -> int {
 	theme_selftest(check, &failures)
 	chart_edit_selftest(check, &failures)
 	texbake_selftest(check, &failures)
+	lang_selftest(check, &failures)
 	weld_cracks_selftest(check, &failures)
 	gpu_selftest(check, &failures)
 	hidden_selftest(check, &failures)

@@ -4,7 +4,7 @@
 
 The interface's colours and sizes come from a theme. Dark (the default) and
 Light are built into the program; their files are `themes/dark.ini` and
-`themes/light.ini` in the repository. VIEW > Theme switches between them; the
+`themes/light.ini` in the repository. the Theme menu switches between them; the
 choice is kept in `gui.ini` (`%LOCALAPPDATA%\OzoneUV`).
 
 Your own theme is a file named `theme.ini`, looked for in this order:
