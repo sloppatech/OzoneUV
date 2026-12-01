@@ -193,7 +193,7 @@ make_checker :: proc() -> rl.Texture2D {
 		v := theme.checker_dark + (theme.checker_bright - theme.checker_dark) * f32(j) / (CELLS - 1)
 		if (i + j) % 2 == 1 do v *= 0.72
 		col := hsv_to_rgb(f32(i) / CELLS, theme.checker_saturation, v)
-		if x % (SIZE / CELLS) == 0 || y % (SIZE / CELLS) == 0 do col = transmute([4]u8)theme.checker_line
+		if x % (SIZE / CELLS) == 0 || y % (SIZE / CELLS) == 0 do col = ([4]u8)(theme.checker_line)
 		copy(px[4 * (y * SIZE + x):][:4], col[:])
 	}
 	tex := rl.LoadTextureFromImage(rl.Image{raw_data(px), SIZE, SIZE, 1, .UNCOMPRESSED_R8G8B8A8})
@@ -1169,35 +1169,38 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		// Chart editing in the UV view (chartedit.odin): G R T Q L; while a G / R / T
 		// edit follows the mouse, the mouse, Space, Enter and Esc belong to it.
 		editing := false
-		{
-			_, auv := view_areas()
-			m := rl.GetMousePosition()
-			editing = chart_edit_frame(&app, auv, m, rl.CheckCollisionPointRec(m, auv), ctrl, false)
-		}
-		if !editing && (rl.IsKeyPressed(.SPACE) || rl.IsKeyPressed(.ENTER)) do start_job(&app)
-		if ctrl && rl.IsKeyPressed(.S) && app.has_result do save_output(&app, default_out_path(app.mesh_path))
-		if !ctrl && rl.IsKeyPressed(.C) { app.view = View((i32(app.view) + 1) % len(View)); build_gpu(&app) }
-		if !ctrl && rl.IsKeyPressed(.W) do app.wire = !app.wire
-		if !ctrl && rl.IsKeyPressed(.F) do frame_model(&app)
-		// Seam brush: S cut, P keep, E erase, Esc off, [ ] size, Ctrl+Z undo.
-		if !ctrl && rl.IsKeyPressed(.S) do app.brush.mode = .Cut
-		if !ctrl && rl.IsKeyPressed(.P) do app.brush.mode = .Keep
-		if !ctrl && rl.IsKeyPressed(.E) do app.brush.mode = .Erase
-		if !editing && rl.IsKeyPressed(.ESCAPE) {
-			// Esc: brush off first, then the selection.
-			if app.brush.mode != .Off do app.brush.mode = .Off
-			else if app.sel_face >= 0 { select_none(&app); build_gpu(&app); set_status(&app, "No chart selected") }
-		}
-		if rl.IsKeyPressed(.DELETE) || rl.IsKeyPressed(.BACKSPACE) do clear_chart_texture(&app)
-		// Brush size: the characters typed, not key positions, so it works on any keyboard
-		// layout (on a German one [ ] need AltGr; + and - are plain keys there, numpad too).
-		for ch := rl.GetCharPressed(); ch != 0; ch = rl.GetCharPressed() {
-			switch ch {
-			case '-', '[': app.brush.radius = max(app.brush.radius * 0.8, 0.002)
-			case '+', ']': app.brush.radius = min(app.brush.radius * 1.25, 0.3)
+		// While a number is typed into a slider's box, the keys belong to it.
+		if !ui_typing() {
+			{
+				_, auv := view_areas()
+				m := rl.GetMousePosition()
+				editing = chart_edit_frame(&app, auv, m, rl.CheckCollisionPointRec(m, auv), ctrl, false)
 			}
+			if !editing && (rl.IsKeyPressed(.SPACE) || rl.IsKeyPressed(.ENTER)) do start_job(&app)
+			if ctrl && rl.IsKeyPressed(.S) && app.has_result do save_output(&app, default_out_path(app.mesh_path))
+			if !ctrl && rl.IsKeyPressed(.C) { app.view = View((i32(app.view) + 1) % len(View)); build_gpu(&app) }
+			if !ctrl && rl.IsKeyPressed(.W) do app.wire = !app.wire
+			if !ctrl && rl.IsKeyPressed(.F) do frame_model(&app)
+			// Seam brush: S cut, P keep, E erase, Esc off, [ ] size, Ctrl+Z undo.
+			if !ctrl && rl.IsKeyPressed(.S) do app.brush.mode = .Cut
+			if !ctrl && rl.IsKeyPressed(.P) do app.brush.mode = .Keep
+			if !ctrl && rl.IsKeyPressed(.E) do app.brush.mode = .Erase
+			if !editing && rl.IsKeyPressed(.ESCAPE) {
+				// Esc: brush off first, then the selection.
+				if app.brush.mode != .Off do app.brush.mode = .Off
+				else if app.sel_face >= 0 { select_none(&app); build_gpu(&app); set_status(&app, "No chart selected") }
+			}
+			if rl.IsKeyPressed(.DELETE) || rl.IsKeyPressed(.BACKSPACE) do clear_chart_texture(&app)
+			// Brush size: the characters typed, not key positions, so it works on any keyboard
+			// layout (on a German one [ ] need AltGr; + and - are plain keys there, numpad too).
+			for ch := rl.GetCharPressed(); ch != 0; ch = rl.GetCharPressed() {
+				switch ch {
+				case '-', '[': app.brush.radius = max(app.brush.radius * 0.8, 0.002)
+				case '+', ']': app.brush.radius = min(app.brush.radius * 1.25, 0.3)
+				}
+			}
+			if ctrl && rl.IsKeyPressed(.Z) && !editing do undo_last(&app) // brush strokes and UV edits, newest first
 		}
-		if ctrl && rl.IsKeyPressed(.Z) && !editing do undo_last(&app) // brush strokes and UV edits, newest first
 
 		// Re-run automatically once a control is released.
 		// Brush strokes don't count: they wait for Unwrap (Space), so several can be painted first.
@@ -1373,7 +1376,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_field(&p, "Padding", "Empty texels between charts, so filtering and smaller mip levels don't bleed one chart into the next. About 4 px suits 2K; more for textures that are viewed from far away.")
 		{
 			pad := f32(app.params.padding)
-			panel_slider(&p, &pad, 0, 16, fmt.tprintf("%d px", app.params.padding), "Empty texels between charts.")
+			panel_slider(&p, &pad, 0, 16, fmt.tprintf("%d px", app.params.padding), "Empty texels between charts.", widest = "16 px", step = 1)
 			app.params.padding = int(math.round(pad))
 		}
 		ui_why = "needs OzoneUV seams and packer"
@@ -1386,9 +1389,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			if fixed && !was do app.params.density = round_density(app.has_result && app.result.texel_density > 0 ? app.result.texel_density : 512)
 			if !fixed do app.params.density = 0
 			if fixed {
-				e := math.log2(app.params.density)
-				panel_slider(&p, &e, -2, 16, fmt.tprintf("%.4g px/unit", app.params.density), "Texels per model unit at this size (log scale).", own_packer)
-				app.params.density = round_density(math.pow(2, e))
+				panel_slider(&p, &app.params.density, 0.25, 65536, fmt.tprintf("%.4g px/unit", app.params.density), "Texels per model unit at this size (log scale).", own_packer, widest = "65536 px/unit", log = true)
+				app.params.density = round_density(app.params.density)
 			}
 		}
 		ui_why = "the model has fewer than two materials"
@@ -1428,7 +1430,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			on := app.params.straighten > 0
 			panel_check(&p, "Straighten", &on, "Lay strips straight where that adds at most the stretch below; the others keep their arc.", ozone)
 			ui_why = ozone ? "needs Straighten" : ui_why
-			panel_slider(&p, &app.straighten_limit, 0.01, 0.2, fmt.tprintf("%.0f%% stretch", app.straighten_limit * 100), "The most stretch straightening may add (a strip's width over twice its arc radius). 5% is hard to see.", ozone && on)
+			panel_slider(&p, &app.straighten_limit, 0.01, 0.2, fmt.tprintf("%.0f%%", app.straighten_limit * 100), "The most stretch straightening may add (a strip's width over twice its arc radius). 5% is hard to see.", ozone && on, widest = "20%", step = 0.01, scale = 100)
 			app.straighten_limit = math.round(app.straighten_limit * 100) / 100
 			app.params.straighten = on ? app.straighten_limit : 0
 		}
@@ -1559,7 +1561,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		}
 		ui_why = "only for the Checker and Texture views"
 		panel_field(&p, "Tiles", "How often the checker or texture repeats across the UV square.", app.view == .Checker || app.view == .Texture)
-		panel_slider(&p, &app.tiles, 1, 8, fmt.tprintf("%dx", int(app.tiles)), "How often the checker or texture repeats.", app.view == .Checker || app.view == .Texture)
+		panel_slider(&p, &app.tiles, 1, 8, fmt.tprintf("%dx", int(app.tiles)), "How often the checker or texture repeats.", app.view == .Checker || app.view == .Texture, widest = "8x", step = 1)
 		app.tiles = math.round(app.tiles)
 		panel_field(&p, "Overlay", "Lines drawn over the views.")
 		panel_check(&p, "Wireframe", &app.wire, "Show the triangles (W).")
@@ -1647,6 +1649,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {sw - ls - 8, sh - foot + 4, ls, ls}, {}, 0, rl.WHITE)
 		}
 		ui_tooltip_draw()
+		ui_frame_end()
 		if shot != nil {
 			rlgl.DrawRenderBatchActive()
 			rl.TakeScreenshot(shot)

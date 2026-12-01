@@ -131,8 +131,8 @@ theme_keys := [?]Theme_Key{
 }
 
 // A colour: #RRGGBB, #RRGGBBAA, or 3 or 4 numbers 0..255 (spaces or commas).
-parse_theme_color :: proc(s: string) -> (c: rl.Color, ok: bool) {
-	s := strings.trim_space(s)
+parse_theme_color :: proc(text: string) -> (c: rl.Color, ok: bool) {
+	s := strings.trim_space(text)
 	if strings.has_prefix(s, "#") {
 		h := s[1:]
 		if len(h) != 6 && len(h) != 8 do return
@@ -256,8 +256,8 @@ theme_heat_color :: proc(h: f32) -> [4]u8 {
 	DEAD :: 0.0286 // log2(1.02)
 	FULL :: 0.585 // log2(1.5)
 	t := clamp((abs(h) - DEAD) / (FULL - DEAD), 0, 1)
-	a := transmute([4]u8)theme.stretch_even
-	b := transmute([4]u8)(h >= 0 ? theme.stretch_stretched : theme.stretch_squashed)
+	a := theme.stretch_even
+	b := h >= 0 ? theme.stretch_stretched : theme.stretch_squashed
 	out: [4]u8
 	for k in 0 ..< 4 do out[k] = u8(math.round(f32(a[k]) + (f32(b[k]) - f32(a[k])) * t))
 	return out

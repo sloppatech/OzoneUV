@@ -57,8 +57,8 @@ chart_corners :: proc(r: Unwrap_Result, allocator := context.temp_allocator) -> 
 		for i in 0 ..< n do acc[i + 1] = acc[i] + linalg.length(loop[(i + 1) % n] - loop[i])
 		total := acc[n]
 		if total <= 0 do continue
-		at :: proc(loop: [][2]f64, acc: []f64, total, s: f64) -> [2]f64 {
-			s := math.mod(s, total)
+		at :: proc(loop: [][2]f64, acc: []f64, total, s_in: f64) -> [2]f64 {
+			s := math.mod(s_in, total)
 			if s < 0 do s += total
 			// binary search for the segment
 			lo, hi := 0, len(loop) - 1

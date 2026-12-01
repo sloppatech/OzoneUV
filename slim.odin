@@ -385,7 +385,7 @@ slim_flatten :: proc(m: Mesh, verts: []u32, faces: []i32, init: [][2]f32, max_it
 		if !cholesky_factor(&ch, sa.matrix_) do break
 		cholesky_solve(&ch, rhs, x)
 		for i in 0 ..< n do dir[i] = {x[2 * i], x[2 * i + 1]} - uv[i]
-		if fixed != nil do for i in 0 ..< n do for k in 0 ..< 2 do if fixed[2 * i + k] do dir[i][k] = 0
+		if fixed != nil do for i in 0 ..< n do for c in 0 ..< 2 do if fixed[2 * i + c] do dir[i][c] = 0
 
 		// Line search: stop short of the first flip, then halve until better.
 		step := min(1.0, 0.9 * max_step(c, uv, dir))

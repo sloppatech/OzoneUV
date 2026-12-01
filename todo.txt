@@ -1,5 +1,8 @@
-POTENTIAL RESEARCH USE:
-https://onlinelibrary.wiley.com/doi/10.1111/cgf.142615
+NEXT:
+- Slider on the rightest pane: Layers (Z-Index) to see what is where
+- Max. 10x10 UDIM (?)
+- We do not need V-1: UDIMs only go left to right and up (see blender)
+
 
 NEXT(artist's list)
 - try in the GUI (only compiled / autotested so far): G/R/T chart editing with the mouse, Ctrl+click
