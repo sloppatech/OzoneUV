@@ -616,7 +616,9 @@ waifu026 (647k triangles): 131 s → 44 s; Lion 19.4 → 9.5 s. Same results.
 - Each slider has a box with its value. A click on the box starts typing a number;
   Enter or a click elsewhere applies it, Esc cancels. The unit stays visible while
   typing. Keyboard shortcuts wait until typing ends.
-- Density uses a logarithmic track (0.25 to 65536 px/unit).
+- Density uses a logarithmic track (0.25 to 65536 px/unit) that steps through powers
+  of two; a typed density is kept exactly, and switching Fixed on takes the nearest
+  power of two of the current result.
 
 ## Languages
 
@@ -633,9 +635,21 @@ waifu026 (647k triangles): 131 s → 44 s; Lion 19.4 → 9.5 s. Same results.
   name, so the Language menu shows each name in its own script in any language. raylib reads only plain
   font files; the first font of a `.ttc` collection is used by moving its table
   directory to the front (`ttc_first_font`).
-- No text shaping: Devanagari conjuncts and Arabic letters show unjoined, and
-  right-to-left text runs left to right. Command-line messages stay English.
-- `lang/de.po` and `lang/ja.po` are starts with the main labels.
+- Right-to-left text (bidi.odin): translations and language names are converted once,
+  when read, into display order: a simplified Unicode bidi algorithm (paragraph
+  direction from the first strong letter, right-to-left runs reversed, numbers and Latin
+  inside them kept left to right, neutrals take the surrounding direction, brackets
+  mirrored) and Arabic shaping with the presentation forms (U+FB50..U+FEFF, lam-alef
+  ligatures, vowel marks transparent). Converting at load time, not when drawing, makes
+  raygui's own button labels right too; wrap_text fills right-to-left lines from the
+  right. Arabic and Hebrew fonts (Segoe UI, Arial, Tahoma; Geeza Pro / Arial Hebrew on
+  macOS; Noto / DejaVu on Linux) are in the fallbacks, and fonts with most scripts come
+  last for any letter still missing (Vietnamese accents). Devanagari is still unshaped;
+  command-line messages stay English.
+- Finnish (lang/fi.po) is complete; a translated status may leave out an argument by
+  numbering the others (%[0]d), the fmt note for the unused one is dropped. Starter files
+  with the main labels: German, Japanese, Chinese (simplified),
+  Vietnamese, Arabic, Hebrew, Ukrainian, Russian, French, Spanish.
 - Theme, language and the file commands are in a menu bar (File, Theme, Language;
   menubar.odin). While a menu is open, the panel and views below don't get the mouse
   and the keyboard shortcuts wait.
@@ -664,3 +678,60 @@ waifu026 (647k triangles): 131 s → 44 s; Lion 19.4 → 9.5 s. Same results.
   worth a look (stretch over 1.05, over 10% on more than a tenth of the surface, packed
   under 50%) are drawn in the seam colour. The status line below keeps passing messages,
   so selecting a chart or picking a layer no longer hides the result.
+
+## Fixed density: oversized charts and empty space
+
+- A chart larger than one tile at the fixed density no longer stops the unwrap: it
+  gets a tile of its own, scaled down to the largest size that fits; the result line
+  counts these ("Shrunk"). Charts that might be too large (their longer side alone
+  exceeds a tile) are tried alone up front, so no packing round is wasted on them.
+- With everything on one tile, the smallest power-of-two size that holds all charts at
+  that density is found by packing again at smaller sizes ("Fits in"; a click sets Size).
+- Tiles whose remaining charts cover more than the tile by area skip the 42 shuffled
+  packing variants (they can't place everything anyway): the gazebo at 512 px/unit,
+  11 tiles, went from 11 s to 4.8 s.
+
+## UDIM tiles
+
+- Numbering as Mari introduced it: 1001 at the 0..1 square, ten tiles to the right
+  (1001..1010), then the next row up (1011...); no tiles left of or below 1001, at most
+  10 x 10 (udim.odin, chartedit.odin `tile_of`).
+- The UV view draws every tile the charts lie in, each with its number; it frames them
+  all when an unwrap uses more tiles than before. A click on a tile's number selects all
+  charts on it, so tiles work as selection sets, on the model too.
+- Chart edits keep charts inside the tile their centre lies in (before, every edit
+  clamped them into 1001), so G moves a chart to another tile by dragging it across the
+  border. Ctrl+arrow keys (or the Tile buttons above a selection) move the selection one
+  tile over at the same place; where it would overlap charts there, it is packed into
+  that tile's free space. Re-pack selection packs within the selection's tile.
+- Saving writes one layout image (and one baked texture) per tile in use, named
+  <name>.1001.png, <name>.1002.png ... With one tile the names stay as before.
+- Target (GUI row, `--target`): Game asset = no fixed density, materials share the
+  square, stacked copies stay inside it (one UV map in 0-1, what game engines use).
+  UDIM (VFX) = a fixed density (twice the current one as a power of two, about four
+  tiles, unless one is set; 512 on the command line) and each material in its own tiles.
+  A button is lit while the settings match it (UDIM: any fixed density).
+- Later: text is kept in reading order everywhere and converted when drawn
+  (draw_text, text_width, and the labels our widgets hand to raygui), so file names
+  and filled-in values in Arabic or Hebrew show right too, and lines are broken in
+  reading order before each is reordered (the usual bidi order of work).
+- Mirrored layout for right-to-left languages (ui_rtl, from the code or
+  X-OzoneUV-Direction): the window (panel right, views left of it), the panel's
+  controls (each place reflected within the panel, labels right-aligned, check
+  boxes with the box on the right, sliders running right to left), the menu bar,
+  result line and status line. The views' own contents (model, UV square, the
+  Layers slider, tile numbers) keep their orientation.
+
+## Pane order and mirroring
+
+- The three panes (settings panel, model view, UV view) can be in any order
+  (panes.odin): ← → buttons in each view's title row and the Layout menu (which also
+  moves the panel) swap a pane with its neighbour. The panel keeps its width; the two
+  views share the rest (pane_split = the share of the first). Dragging a gap next to
+  the panel sets its width, between the views their split; a double click resets.
+- Layout > Mirror layout: Automatic (mirrored for a right-to-left language), Left to
+  right, or Right to left, for anyone. Mirrored, the panes are shown in reverse order
+  and the panel's controls, menu bar, result line and status line are laid out from the
+  right. Moves act on the order as shown.
+- Both are kept in gui.ini (mirror, panes), as are the language (its saving had been
+  left out by mistake) and the theme.

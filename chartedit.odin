@@ -56,10 +56,27 @@ chart_edit_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, 
 	// Clamp: a selection moved out comes back inside.
 	verts := selection_vertices(&app)
 	for v in verts do app.result.uvs[v] += {0.7, -0.4}
-	clamp_into_square(app.result.uvs, verts)
+	tile := clamp_into_square(app.result.uvs, verts)
 	inside := true
-	for v in verts do if app.result.uvs[v].x < 0 || app.result.uvs[v].x > 1 || app.result.uvs[v].y < 0 || app.result.uvs[v].y > 1 do inside = false
-	check(failures, inside, "a selection moved outside is clamped back into the square")
+	t0 := [2]f32{f32(tile.x), f32(tile.y)}
+	for v in verts do if app.result.uvs[v].x < t0.x || app.result.uvs[v].x > t0.x + 1 || app.result.uvs[v].y < t0.y || app.result.uvs[v].y > t0.y + 1 do inside = false
+	check(failures, inside && tile.y == 0, "a selection moved outside is clamped into one UDIM tile (%d), not below the first row", tile_udim(tile))
+	// Back into 1001 for the tests below.
+	for v in verts do app.result.uvs[v] -= t0
+	clamp_into_square(app.result.uvs, verts)
+	// One tile to the right (Ctrl+Right): the same place in 1002; Ctrl+Z brings it back.
+	before := make([][2]f32, len(verts), context.temp_allocator)
+	for v, i in verts do before[i] = app.result.uvs[v]
+	edit_to_tile(&app, {1, 0})
+	in_1002 := true
+	for v, i in verts do if abs(app.result.uvs[v].x - (before[i].x + 1)) > 1e-5 || abs(app.result.uvs[v].y - before[i].y) > 1e-5 do in_1002 = false
+	undo_last(&app)
+	restored := true
+	for v, i in verts do if app.result.uvs[v] != before[i] do restored = false
+	edit_to_tile(&app, {0, -1}) // below 1001: refused
+	stays := true
+	for v, i in verts do if app.result.uvs[v] != before[i] do stays = false
+	check(failures, in_1002 && restored && stays, "Ctrl+Right moves the selection to 1002 at the same place (%v), Ctrl+Z brings it back (%v), below 1001 is refused (%v)", in_1002, restored, stays)
 	// Re-pack the selection: no overlap with the others, all inside, same size.
 	sel := chart_selection(&app)
 	area_before := selection_uv_area(&app.result, sel)
@@ -241,9 +258,20 @@ bounds_of :: proc(uvs: [][2]f32, verts: []u32) -> (lo, hi: [2]f32) {
 	return
 }
 
-// Moves `verts` back into the square (and shrinks them about their centre
-// first if they no longer fit).
-clamp_into_square :: proc(uvs: [][2]f32, verts: []u32) {
+// The UDIM tile a UV point lies in, as (column, row): 10 columns (1001..1010
+// in the first row), rows upwards, 10 rows at most; never left of or below 1001.
+tile_of :: proc(p: [2]f32) -> [2]int {
+	return {clamp(int(math.floor(p.x)), 0, 9), clamp(int(math.floor(p.y)), 0, 9)}
+}
+
+// The UDIM number of a tile (1001 + column + 10 * row).
+tile_udim :: proc(t: [2]int) -> int { return 1001 + t.x + 10 * t.y }
+
+// Moves `verts` back into the UDIM tile their centre lies in (1001, the 0..1
+// square, for most layouts), shrinking them about their centre first if they
+// no longer fit one tile. A chart dragged across a tile border goes to that
+// tile; a chart never lies across two. Returns the tile.
+clamp_into_square :: proc(uvs: [][2]f32, verts: []u32) -> (tile: [2]int) {
 	if len(verts) == 0 do return
 	lo, hi := bounds_of(uvs, verts)
 	size := hi - lo
@@ -252,14 +280,17 @@ clamp_into_square :: proc(uvs: [][2]f32, verts: []u32) {
 		for v in verts do uvs[v] = c + (uvs[v] - c) / s
 		lo, hi = bounds_of(uvs, verts)
 	}
+	tile = tile_of((lo + hi) / 2)
+	t0 := [2]f32{f32(tile.x), f32(tile.y)}
 	shift: [2]f32
 	for k in 0 ..< 2 {
-		if lo[k] < 0 do shift[k] = -lo[k]
-		else if hi[k] > 1 do shift[k] = 1 - hi[k]
+		if lo[k] < t0[k] do shift[k] = t0[k] - lo[k]
+		else if hi[k] > t0[k] + 1 do shift[k] = t0[k] + 1 - hi[k]
 	}
 	if shift != {} do for v in verts do uvs[v] += shift
 	// Rounding can leave a hair outside.
-	for v in verts do uvs[v] = {clamp(uvs[v].x, 0, 1), clamp(uvs[v].y, 0, 1)}
+	for v in verts do uvs[v] = {clamp(uvs[v].x, t0.x, t0.x + 1), clamp(uvs[v].y, t0.y, t0.y + 1)}
+	return
 }
 
 // ---------------------------------------------------------------------------
@@ -405,7 +436,10 @@ repack_selection :: proc(app: ^App) {
 	sel := chart_selection(app)
 	if sel == nil || !app.has_result do return
 	edit_push_undo(app)
-	moved, ok := pack_into_free_space(&app.result, sel, app.params.resolution, app.params.padding, app.params.rotate)
+	// Into the free space of the UDIM tile the selection lies in (1001 for most layouts).
+	lo, hi := bounds_of(app.result.uvs, selection_vertices(app))
+	tile := tile_of((lo + hi) / 2)
+	moved, ok := pack_into_free_space(&app.result, sel, app.params.resolution, app.params.padding, app.params.rotate, tile)
 	if !ok {
 		delete(pop(&app.edit.undo))
 		for i := len(app.edit.order) - 1; i >= 0; i -= 1 do if app.edit.order[i] == .Edit { ordered_remove(&app.edit.order, i); break }
@@ -441,6 +475,13 @@ chart_edit_frame :: proc(app: ^App, area_uv: rl.Rectangle, mouse: [2]f32, in_uv,
 		if rl.IsMouseButtonPressed(.LEFT) || rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || rl.IsKeyPressed(.SPACE) do edit_end(app, true)
 		else if rl.IsMouseButtonPressed(.RIGHT) || rl.IsKeyPressed(.ESCAPE) do edit_end(app, false)
 		return true
+	}
+	// Ctrl+arrow keys: the selection one UDIM tile over.
+	if ctrl && !typing && app.has_result && app.sel_face >= 0 {
+		if rl.IsKeyPressed(.LEFT) do edit_to_tile(app, {-1, 0})
+		if rl.IsKeyPressed(.RIGHT) do edit_to_tile(app, {1, 0})
+		if rl.IsKeyPressed(.UP) do edit_to_tile(app, {0, 1})
+		if rl.IsKeyPressed(.DOWN) do edit_to_tile(app, {0, -1})
 	}
 	if ctrl || typing || !app.has_result do return false
 	shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
@@ -646,7 +687,52 @@ chart_edit_header :: proc(app: ^App, area_uv: rl.Rectangle) {
 	ui_why = "unwrap first: edits change OzoneUV's result"
 	if panel_button(&sp, "90°", "Turn the selection a quarter counter-clockwise (Q; Shift+Q clockwise).", app.has_result) do edit_rotate90(app, 1)
 	if panel_button(&sp, pinned == charts && charts > 0 ? "Unpin" : "Pin", "Pin the selected charts (L): the next unwrap puts them back exactly here if their faces are unchanged, and moves other charts out of their way. Kept in <model>.ozoneuv.", app.has_result) do pin_toggle(app)
-	if panel_button(&sp, "Re-pack selection", "Pack only the selected charts into the free space, at their current size; all other charts stay where they are.", app.has_result) do repack_selection(app)
+	if panel_button(&sp, "Re-pack selection", "Pack only the selected charts into the free space of their UDIM tile, at their current size; all other charts stay where they are.", app.has_result) do repack_selection(app)
+	// UDIM tiles: the selection one tile over (Ctrl+arrow keys).
+	if panel_button(&sp, "← Tile", "Move the selected charts one UDIM tile to the left (Ctrl+Left), at the same size; into the free space there if they would overlap charts. Not left of 1001.", app.has_result) do edit_to_tile(app, {-1, 0})
+	if panel_button(&sp, "Tile →", "Move the selected charts one UDIM tile to the right (Ctrl+Right): 1001 -> 1002 ... up to 1010, ten in a row.", app.has_result) do edit_to_tile(app, {1, 0})
+	if panel_button(&sp, "Tile ↑", "Move the selected charts one UDIM tile up (Ctrl+Up): 1001 -> 1011.", app.has_result) do edit_to_tile(app, {0, 1})
+	if panel_button(&sp, "Tile ↓", "Move the selected charts one UDIM tile down (Ctrl+Down). Not below the first row (1001..1010).", app.has_result) do edit_to_tile(app, {0, -1})
 	ui_why = ""
 	app.edit.header = {sp.x0, area_uv.y + 48, sp.w, sp.y + ROW_H - (area_uv.y + 48)}
+}
+
+// Moves the selected charts one UDIM tile over (d: column / row steps), at the
+// same place within the tile; where they then overlap charts of that tile,
+// they are packed into its free space instead. Never left of or below 1001,
+// at most 10 x 10 tiles (UDIMs grow right and up).
+edit_to_tile :: proc(app: ^App, d: [2]int) {
+	sel := chart_selection(app)
+	verts := selection_vertices(app)
+	if sel == nil || len(verts) == 0 || !app.has_result do return
+	uvs := app.result.uvs
+	lo, hi := bounds_of(uvs, verts)
+	from := tile_of((lo + hi) / 2)
+	to := [2]int{clamp(from.x + d.x, 0, 9), clamp(from.y + d.y, 0, 9)}
+	if to == from {
+		set_status(app, "Tile %d is at the edge: UDIM tiles start at 1001 and go 10 to the right and 10 up", tile_udim(from))
+		return
+	}
+	edit_push_undo(app)
+	shift := [2]f32{f32(to.x - from.x), f32(to.y - from.y)}
+	for v in verts do uvs[v] += shift
+	fixed := make([]bool, len(sel), context.temp_allocator)
+	for s, i in sel do fixed[i] = !s
+	hits := charts_overlapping(app.result, fixed, app.params.resolution, app.params.padding, to)
+	overlap := false
+	for h, i in hits do if h && i < len(sel) && sel[i] do overlap = true
+	packed := false
+	if overlap {
+		_, ok := pack_into_free_space(&app.result, sel, app.params.resolution, app.params.padding, app.params.rotate, to)
+		packed = ok
+	}
+	refresh_pins_of_selection(app, false)
+	measure_after_edit(app)
+	build_gpu(app)
+	n, _ := selection_size(app)
+	switch {
+	case !overlap: set_status(app, "Moved %d chart%s to tile %d  -  Ctrl+Z undoes it", n, n == 1 ? "" : "s", tile_udim(to))
+	case packed: set_status(app, "Moved %d chart%s to tile %d, into its free space  -  Ctrl+Z undoes it", n, n == 1 ? "" : "s", tile_udim(to))
+	case: set_status(app, "Moved %d chart%s to tile %d: they overlap charts there (no free space big enough; T scales them down)  -  Ctrl+Z undoes it", n, n == 1 ? "" : "s", tile_udim(to))
+	}
 }

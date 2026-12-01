@@ -16,6 +16,8 @@ package ozone
 //   "Language: ja\n"                  the code (also the file's name: ja.po)
 //   "X-OzoneUV-Name: 日本語\n"          the name in the Language menu
 //   "X-OzoneUV-Font: C:/Windows/Fonts/meiryo.ttc\n"   a font with its letters
+//   "X-OzoneUV-Direction: rtl\n"     right to left, laid out mirrored (else
+//                                     known by the code: ar, he, fa, ur...)
 // Without a font of its own, a language whose letters the interface font
 // lacks (Chinese, Japanese, Korean, Devanagari...) gets a system font that
 // has them (lang_fonts). raylib draws each letter on its own: scripts that
@@ -39,6 +41,8 @@ lang_code: string // the language in use; "" = English
 lang_font: string // the language's own font (X-OzoneUV-Font), "" = none
 lang_runes: [dynamic]rune // the letters its translations use beyond ASCII (for the font)
 lang_version: int // changes when the language does (the font is reloaded)
+lang_rtl: bool // the language is written right to left (Layout > Mirror layout: Automatic mirrors it)
+ui_rtl: bool // the layout is mirrored now (panes.odin: ui_mirror_update)
 @(private = "file") lang_table: map[string]string
 @(private = "file") lang_arena: [dynamic]string // owned strings of the table
 
@@ -75,6 +79,7 @@ lang_scan :: proc() {
 			dup := false
 			for l in langs do if l.code == code do dup = true
 			if dup || code == "en" do continue
+			// The name as written (put into display order when drawn: bidi.odin).
 			append(&langs, Lang_Info{strings.clone(code), strings.clone(h.name != "" ? h.name : code), strings.clone(f.fullpath)})
 		}
 	}
@@ -96,6 +101,15 @@ lang_set :: proc(code: string) -> (problem: string) {
 	h, n := lang_load_po(string(data))
 	if n == 0 do return fmt.tprintf("%s has no translations", filepath.base(path))
 	lang_code = strings.clone(h.code != "" ? h.code : code)
+	// Right to left: as the file says (X-OzoneUV-Direction: rtl / ltr), else by the language code.
+	switch h.dir {
+	case "rtl": lang_rtl = true
+	case "ltr": lang_rtl = false
+	case:
+		base := strings.to_lower(lang_code, context.temp_allocator)
+		if i := strings.index_any(base, "_-"); i >= 0 do base = base[:i]
+		switch base { case "ar", "he", "iw", "fa", "ur", "yi", "ps", "ckb", "dv", "sd", "ug": lang_rtl = true }
+	}
 	lang_font = strings.clone(h.font)
 	return ""
 }
@@ -109,6 +123,7 @@ lang_clear :: proc() {
 	clear(&lang_runes)
 	delete(lang_code); lang_code = ""
 	delete(lang_font); lang_font = ""
+	lang_rtl = false
 }
 
 // The current language's name on its button ("English" for English).
@@ -122,7 +137,7 @@ lang_name :: proc() -> string {
 // lines, # comments ("#, fuzzy" marks an entry that isn't used yet).
 // Plural entries use msgstr[0]; msgctxt is ignored.
 
-Po_Header :: struct { code, name, font: string } // temp-allocated
+Po_Header :: struct { code, name, font, dir: string } // temp-allocated
 
 @(private = "file")
 Po_Entry :: struct { id, str: string, fuzzy, plural: bool }
@@ -218,6 +233,7 @@ po_header :: proc(text: string) -> (h: Po_Header) {
 			case "Language": h.code = v
 			case "X-OzoneUV-Name": h.name = v
 			case "X-OzoneUV-Font": h.font = v
+			case "X-OzoneUV-Direction": h.dir = strings.to_lower(v, context.temp_allocator)
 			}
 		}
 	}, &h)
@@ -230,11 +246,12 @@ lang_load_po :: proc(text: string) -> (h: Po_Header, n: int) {
 	h = po_header(text)
 	po_parse(text, proc(e: Po_Entry, user: rawptr) {
 		if e.id == "" || e.str == "" || e.fuzzy do return
-		id, str := strings.clone(e.id), strings.clone(e.str)
+		id, str := strings.clone(e.id), strings.clone(e.str) // in reading order; display order when drawn (bidi.odin)
 		append(&lang_arena, id, str)
 		lang_table[id] = str
 		(^int)(user)^ += 1
 		for r in str do if r > 126 && !slice.contains(lang_runes[:], r) do append(&lang_runes, r)
+		for r in display_text(str) do if r > 126 && !slice.contains(lang_runes[:], r) do append(&lang_runes, r) // the shaped Arabic forms too
 	}, &n)
 	return
 }
@@ -244,10 +261,12 @@ lang_load_po :: proc(text: string) -> (h: Po_Header, n: int) {
 // (which the interface font has), most likely first. `code`: the language,
 // to prefer its fonts where scripts share letters (Chinese / Japanese).
 script_fonts :: proc(runes: []rune, code_in: string, allocator := context.temp_allocator) -> []string {
-	cjk, hangul, kana, deva := false, false, false, false
+	cjk, hangul, kana, deva, arab, hebr := false, false, false, false, false, false
 	for r in runes {
 		switch r {
 		case 0x0900 ..= 0x097F: deva = true
+		case 0x0600 ..= 0x06FF, 0x0750 ..= 0x077F, 0xFB50 ..= 0xFDFF, 0xFE70 ..= 0xFEFF: arab = true // with the shaped forms (bidi.odin)
+		case 0x0590 ..= 0x05FF, 0xFB1D ..= 0xFB4F: hebr = true
 		case 0x3040 ..= 0x30FF: kana = true
 		case 0xAC00 ..= 0xD7AF, 0x1100 ..= 0x11FF, 0x3130 ..= 0x318F: hangul = true
 		case 0x2E80 ..= 0x2FFF, 0x3000 ..= 0x303F, 0x3400 ..= 0x9FFF, 0xF900 ..= 0xFAFF, 0xFF00 ..= 0xFFEF: cjk = true
@@ -259,16 +278,22 @@ script_fonts :: proc(runes: []rune, code_in: string, allocator := context.temp_a
 	out := make([dynamic]string, allocator)
 	when ODIN_OS == .Windows {
 		F :: "C:/Windows/Fonts/"
+		if arab do append(&out, F + "segoeui.ttf", F + "arial.ttf", F + "tahoma.ttf")
+		if hebr do append(&out, F + "segoeui.ttf", F + "arial.ttf", F + "tahoma.ttf")
 		if deva do append(&out, F + "Nirmala.ttf", F + "mangal.ttf")
 		if ko do append(&out, F + "malgun.ttf", F + "gulim.ttc")
 		if ja do append(&out, F + "YuGothM.ttc", F + "meiryo.ttc", F + "msgothic.ttc")
 		if cjk || ja || ko do append(&out, F + "msyh.ttc", F + "simhei.ttf", F + "simsun.ttc")
 	} else when ODIN_OS == .Darwin {
+		if arab do append(&out, "/System/Library/Fonts/GeezaPro.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf")
+		if hebr do append(&out, "/System/Library/Fonts/ArialHB.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf")
 		if deva do append(&out, "/System/Library/Fonts/Kohinoor.ttc", "/System/Library/Fonts/Supplemental/DevanagariMT.ttc")
 		if ko do append(&out, "/System/Library/Fonts/AppleSDGothicNeo.ttc")
 		if ja do append(&out, "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc")
 		if cjk || ja || ko do append(&out, "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Light.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc")
 	} else {
+		if arab do append(&out, "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf")
+		if hebr do append(&out, "/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf")
 		if deva do append(&out, "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", "/usr/share/fonts/noto/NotoSansDevanagari-Regular.ttf")
 		if cjk || ja || ko do append(&out,
 			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
@@ -332,6 +357,13 @@ msgstr ""
 	check(failures, slice.contains(lang_runes[:], 'ö') && !slice.contains(lang_runes[:], 'G'), "the letters beyond ASCII are collected for the font")
 	lines := wrap_text("这是一个没有空格的很长的句子这是一个没有空格的很长的句子", 100, 16, proc(t: string, s: f32) -> f32 { return f32(utf8.rune_count_in_string(t)) * s })
 	check(failures, len(lines) > 1, "text without spaces wraps between letters (%d lines)", len(lines))
+	// A translation that picks its arguments by number and leaves the English plural "s" out.
+	lang_clear()
+	_, _ = lang_load_po("msgid \"Turned %d chart%s\"\nmsgstr \"Käännetty: %[0]d\"\n")
+	app: App
+	set_status(&app, "Turned %d chart%s", 3, "s")
+	check(failures, app.status == "Käännetty: 3", "a translated status may leave out an argument (the plural s): %q", app.status)
+	delete(app.status)
 	lang_clear()
 	check(failures, look("Size") == "Size", "English again")
 }

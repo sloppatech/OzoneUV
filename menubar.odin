@@ -1,6 +1,6 @@
 package ozone
 
-// The menu bar at the top of the window: File, Theme, Language. A click on a
+// The menu bar at the top of the window: File, Theme, Language, Layout. A click on a
 // title opens its menu; while one is open, moving over another title opens
 // that one. A click on an item runs it, a click elsewhere or Esc closes the
 // menu. While the mouse is over the bar or an open menu, the panel and the
@@ -14,7 +14,7 @@ import "core:math"
 import rl "vendor:raylib"
 
 @(private = "file")
-Menu_Action :: enum { None, Open, Save, Save_As, Quit, Theme, Language, Add_Language }
+Menu_Action :: enum { None, Open, Save, Save_As, Quit, Theme, Language, Add_Language, Mirror, Pane_Move, Pane_Reset, Pane_Arrows }
 
 @(private = "file")
 Menu_Item :: struct {
@@ -22,6 +22,7 @@ Menu_Item :: struct {
 	action:          Menu_Action,
 	arg:             int,
 	enabled, checked, radio: bool,
+	check:           bool, // an on / off item (a tick when checked)
 	separator:       bool, // a line, not an item
 	raw:             bool, // the label is a name of its own (a language), not translated
 }
@@ -55,10 +56,24 @@ menus :: proc(app: ^App) -> []Menu {
 	append(&languages, Menu_Item{label = "English", action = .Language, arg = 0, enabled = true, radio = true, checked = lang_code == "", raw = true})
 	for l, i in langs do append(&languages, Menu_Item{label = l.name, action = .Language, arg = i + 1, enabled = true, radio = true, checked = lang_code == l.code, raw = true})
 	append(&languages, Menu_Item{separator = true}, Menu_Item{label = "Add a language...", action = .Add_Language, enabled = true})
-	out := make([]Menu, 3, context.temp_allocator)
+	// Layout: mirroring (for anyone; automatic for right-to-left languages) and the panes' order (panes.odin).
+	layout := make([dynamic]Menu_Item, context.temp_allocator)
+	MIRROR_LABELS := [Mirror_Mode]string{.Auto = "Mirror layout: automatic (by language)", .Off = "Left to right", .On = "Right to left (mirrored)"}
+	for mm in Mirror_Mode do append(&layout, Menu_Item{label = MIRROR_LABELS[mm], action = .Mirror, arg = int(mm), enabled = true, radio = true, checked = mirror_mode == mm})
+	append(&layout, Menu_Item{separator = true})
+	MOVE_LABELS := [Pane][2]string{.Panel = {"Move settings panel left", "Move settings panel right"}, .Model = {"Move model view left", "Move model view right"}, .UV = {"Move UV view left", "Move UV view right"}}
+	shown := shown_panes()
+	for p in Pane do for side in 0 ..< 2 {
+		at_end := side == 0 ? shown[0] == p : shown[2] == p
+		append(&layout, Menu_Item{label = MOVE_LABELS[p][side], action = .Pane_Move, arg = 2 * int(p) + side, enabled = !at_end})
+	}
+	append(&layout, Menu_Item{label = "Default pane order", action = .Pane_Reset, enabled = pane_order != DEFAULT_PANES})
+	append(&layout, Menu_Item{separator = true}, Menu_Item{label = "Hide movement arrows", action = .Pane_Arrows, enabled = true, check = true, checked = pane_arrows_hidden})
+	out := make([]Menu, 4, context.temp_allocator)
 	out[0] = {title = "File", items = file[:]}
 	out[1] = {title = "Theme", items = themes[:]}
 	out[2] = {title = "Language", items = languages[:]}
+	out[3] = {title = "Layout", items = layout[:]}
 	return out
 }
 
@@ -71,7 +86,7 @@ title_rects :: proc(ms: []Menu) -> []rl.Rectangle {
 	x: f32 = 6
 	for m, i in ms {
 		w := text_width(tr(m.title)) + 20
-		out[i] = {x, 0, w, menu_bar_h()}
+		out[i] = window_mirror({x, 0, w, menu_bar_h()}) // from the right in a right-to-left language
 		x += w
 	}
 	return out
@@ -88,10 +103,11 @@ dropdown :: proc(ms: []Menu, titles: []rl.Rectangle, i: int) -> (box: rl.Rectang
 	y := menu_bar_h() + 4
 	for it, k in ms[i].items {
 		h := it.separator ? SEPARATOR_H : ROW_H
-		rows[k] = {titles[i].x + 1, y, w - 2, h}
+		bx := ui_rtl ? titles[i].x + titles[i].width - w : titles[i].x // under its title, aligned to the reading side
+		rows[k] = {bx + 1, y, w - 2, h}
 		y += h
 	}
-	box = {titles[i].x, menu_bar_h(), w, y - menu_bar_h() + 4}
+	box = {ui_rtl ? titles[i].x + titles[i].width - w : titles[i].x, menu_bar_h(), w, y - menu_bar_h() + 4}
 	return
 }
 
@@ -141,6 +157,10 @@ menu_frame :: proc(app: ^App) -> (busy: bool) {
 		case .Language:
 			code := it.arg == 0 ? "" : langs[it.arg - 1].code
 			if code != lang_code do lang_switch(app, code)
+		case .Mirror: mirror_mode = Mirror_Mode(it.arg); ui_mirror_update()
+		case .Pane_Move: pane_move(Pane(it.arg / 2), it.arg % 2 == 0 ? -1 : 1)
+		case .Pane_Reset: pane_order = DEFAULT_PANES
+		case .Pane_Arrows: pane_arrows_hidden = !pane_arrows_hidden
 		case .Add_Language:
 			set_status(app, "%s", tr("A new language: copy lang/ozoneuv.pot to lang/<code>.po next to OzoneUV.exe, translate it, restart. docs/translating.md has the details."))
 		}
@@ -179,12 +199,20 @@ menu_draw :: proc(app: ^App) {
 		if hot do rl.DrawRectangleRec(r, PANEL_HOVER)
 		color := !it.enabled ? ACCENT_DIM : hot ? ACCENT_BRIGHT : ACCENT
 		cy := r.y + r.height / 2
-		if it.radio {
-			rl.DrawCircleLinesV({r.x + 16, cy}, 5, it.enabled ? ACCENT_MID : ACCENT_DARK)
-			if it.checked do rl.DrawCircleV({r.x + 16, cy}, 3, color)
+		if it.check {
+			dx := ui_rtl ? r.x + r.width - 16 : r.x + 16
+			rl.DrawRectangleLinesEx({dx - 5, cy - 5, 10, 10}, 1, it.enabled ? ACCENT_MID : ACCENT_DARK)
+			if it.checked do rl.DrawRectangleRec({dx - 3, cy - 3, 6, 6}, color)
 		}
-		draw_text(item_label(it), r.x + 30, cy - FONT_SIZE / 2, FONT_SIZE, color)
-		if it.shortcut != "" do draw_text(it.shortcut, r.x + r.width - 12 - text_width(it.shortcut), cy - FONT_SIZE / 2, FONT_SIZE, ACCENT_DIM)
+		if it.radio {
+			dx := ui_rtl ? r.x + r.width - 16 : r.x + 16
+			rl.DrawCircleLinesV({dx, cy}, 5, it.enabled ? ACCENT_MID : ACCENT_DARK)
+			if it.checked do rl.DrawCircleV({dx, cy}, 3, color)
+		}
+		// Mirrored in a right-to-left language: the mark and the label on the right, the shortcut on the left.
+		label := item_label(it)
+		draw_text(label, ui_rtl ? r.x + r.width - 30 - text_width(label) : r.x + 30, cy - FONT_SIZE / 2, FONT_SIZE, color)
+		if it.shortcut != "" do draw_text(it.shortcut, ui_rtl ? r.x + 12 : r.x + r.width - 12 - text_width(it.shortcut), cy - FONT_SIZE / 2, FONT_SIZE, ACCENT_DIM)
 	}
 }
 

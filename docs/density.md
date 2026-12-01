@@ -17,13 +17,22 @@ without stacked offset copies).
   UDIM tile to the right: 1002, 1003, ... (ten per row, at most 100 tiles).
 - **How a tile is filled:** largest charts first. The six plain strategies
   (three sort orders x two placement rules) and, up to 300 charts, the 42
-  seeded variants are tried in turn; the first that places every remaining
-  chart wins, else the one that placed the most chart area. The rest goes on
-  to the next tile.
-- **Errors:** a chart larger than one tile at T ("lower the density or raise
-  the size"); more than 100 tiles.
+  seeded variants are tried in turn (the seeded ones only while the charts
+  left could all fit this tile by area); the first that places every
+  remaining chart wins, else the one that placed the most chart area. The rest
+  goes on to the next tile.
+- **Charts larger than a tile:** a chart that doesn't fit an empty tile at T on
+  its own gets a tile of its own after the others, scaled down to the largest
+  size that fits it (found by halving). Only these charts lose density; the
+  result counts them ("Shrunk"). A seam across them, a lower density or a
+  larger size keeps the density.
+- **Fits in:** when everything lies on one tile, the charts are packed again at
+  half the size, a quarter and so on; the smallest power of two that holds them
+  all at T is reported (`fits_size`). In the GUI a click on "Fits in" sets
+  Size to it.
+- **Errors:** more than 100 tiles.
 - **GUI:** turning Fixed on takes the current result's density (rounded to
-  three digits), so the next prop can be unwrapped at the same density. The
+  the nearest power of two; the slider steps through powers of two), so the next prop can be unwrapped at the same density. The
   slider is logarithmic (0.25 to 65536 px/unit). The status line shows the
   density and the number of tiles.
 - **Not used with it:** cuts to pack tighter (Box Cutter) and the stable
@@ -71,9 +80,13 @@ without stacked offset copies).
 
 ## Layout PNGs
 
-With more than one tile, `--layout X.png` writes tile 1001 to `X.png` and the
-other tiles to `X.1002.png`, `X.1003.png`, ... With own squares per material
-all materials are drawn into the same image.
+With more than one tile, `--layout X.png` (and Save in the GUI) writes one
+image per tile in use, numbered: `X.1001.png`, `X.1002.png`, ... (the sequence
+Mari, Substance Painter, Blender's `<UDIM>` token and renderers read). With one
+tile it is just `X.png`. The tiles are the ones the charts lie in when saving,
+so charts moved to other tiles in the GUI count. Textures baked from charts
+(texbake.odin) follow the same naming. With own squares per material all
+materials are drawn into the same image.
 
 ## Check (`OZONE_TILECHECK=1`, and the selftest)
 
@@ -95,7 +108,7 @@ its group's largest chart.
 | Poulpe | `--density 60` | 1 | 0 | 0 | 99.9% within 2% | 52% | 27 s |
 | Poulpe | `--density 100` | 2 (1001, 1002) | 0 | 0 | 99.9% within 2% | 72% | 33 s; two runs give identical files |
 | Poulpe | `--density 90 --material-squares udim` | 4 | 0 | 0 | 99.9% within 2% | 29% | 26 s |
-| Poulpe | `--density 150` | error: one chart is larger than a 2048 tile | | | | | |
+| Poulpe | `--density 150` | (before: an error, one chart larger than a 2048 tile; now that chart is shrunk onto a tile of its own) | | | | | |
 
 - The 0.1% of Poulpe's surface off by more than 2% is the same with the
   default packing: a few charts whose flattened area differs from their 3D

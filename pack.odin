@@ -425,31 +425,33 @@ check_tiles :: proc(m: Mesh, r: Unwrap_Result, params: Unwrap_Params) -> (out: T
 	out.even = total > 0 ? in_band / total : 1
 	return
 }
-// The layout PNG per UDIM tile: tile 1001 at `path`, the others next to it
-// as <name>.1002.png and so on. Only tile 1001 when one tile is used.
+// The layout PNG per UDIM tile. One tile in use: just `path`. More: every
+// tile as <name>.<UDIM>.png (<name>.1001.png, <name>.1002.png...), the
+// numbered sequence Mari, Substance, Blender (<UDIM>) and renderers read.
+// The tiles are those the charts lie in now (edits can move charts).
 save_tile_layouts :: proc(m: Mesh, r: Unwrap_Result, size: int, path: string) -> (ok: bool, written: int) {
-	if !save_layout_png(m, r, size, path) do return false, 0
-	written = 1
-	if r.tiles_u * r.tiles_v <= 1 do return true, written
+	rr := r
+	_, used := chart_tiles(&rr)
+	if len(used) <= 1 {
+		if !save_layout_png(m, r, size, path) do return false, 0
+		return true, 1
+	}
 	shifted := r
 	shifted.uvs = make([][2]f32, len(r.uvs))
 	defer delete(shifted.uvs)
-	ext := filepath.ext(path)
-	stem := path[:len(path) - len(ext)]
-	for k in 1 ..< r.tiles_u * r.tiles_v {
-		t := udim_tile(k)
-		if t.x >= r.tiles_u do continue
-		any := false
-		for uv, i in r.uvs {
-			shifted.uvs[i] = uv - {f32(t.x), f32(t.y)}
-			if int(math.floor(uv.x)) == t.x && int(math.floor(uv.y)) == t.y do any = true
-		}
-		if !any do continue
-		p := fmt.tprintf("%s.%d%s", stem, udim_number(k), ext)
+	for t in used {
+		for uv, i in r.uvs do shifted.uvs[i] = uv - {f32(t.x), f32(t.y)}
+		p := udim_path(path, tile_udim(t))
 		if !save_layout_png(m, shifted, size, p) do return false, written
 		written += 1
 	}
 	return true, written
+}
+
+// <name>.<UDIM><ext> for <name><ext>.
+udim_path :: proc(path: string, udim: int) -> string {
+	ext := filepath.ext(path)
+	return fmt.tprintf("%s.%d%s", path[:len(path) - len(ext)], udim, ext)
 }
 // Distortion measured against each chart's intended density. With texel
 // weights, or one square per material, charts are meant to differ in scale,

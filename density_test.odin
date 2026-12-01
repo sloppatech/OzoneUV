@@ -41,6 +41,7 @@ density_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, arg
 		check(failures, err == "" && r.tiles == 1 && abs(lo / 40 - 1) < 1e-3 && abs(hi / 40 - 1) < 1e-3 && tc.outside == 0 && tc.overlaps == 0,
 			"fixed density 40 px/unit: %.3f..%.3f px/unit, %d tile(s), %d outside, %d shared texels, packed %.0f%% (room left) %s",
 			lo, hi, r.tiles, tc.outside, tc.overlaps, r.utilization * 100, err)
+		check(failures, r.fits_size > 0 && r.fits_size < q.resolution, "room to spare: the charts fit a %d texel texture at this density (Size %d)", r.fits_size, q.resolution)
 	}
 	{
 		// Too dense for one square: spills into 1002 (and on), same density.
@@ -53,10 +54,25 @@ density_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, arg
 		check(failures, err == "" && r.tiles > 1 && r.tiles_v == 1 && abs(lo / 150 - 1) < 1e-3 && abs(hi / 150 - 1) < 1e-3 && tc.outside == 0 && tc.overlaps == 0,
 			"fixed density 150 px/unit: %.3f..%.3f px/unit over %d UDIM tiles (1001..%d), %d outside, %d shared texels %s",
 			lo, hi, r.tiles, udim_number(r.tiles - 1), tc.outside, tc.overlaps, err)
-		q.density = 2000
+		// The tiles the charts lie in, and the file names of a UDIM sequence.
+		_, used := chart_tiles(&r)
+		seq := len(used) == r.tiles && tile_udim(used[0]) == 1001 && tile_udim(used[len(used) - 1]) == 1000 + r.tiles
+		check(failures, seq && udim_path("x/cube_layout.png", 1002) == "x/cube_layout.1002.png", "UDIM tiles in use: %d (1001..%d), named <name>.1002.png", len(used), tile_udim(used[len(used) - 1]))
+		// Charts larger than a tile: each alone on a tile, scaled down to fill it.
+		q.density = 2000 // 4000 texels per side of a 512 tile
 		r2, err2 := unwrap(cube, q)
 		defer unwrap_result_destroy(&r2)
-		check(failures, err2 != "", "a chart larger than a tile is an error: %q", err2)
+		lo2, hi2 := chart_density(cube, r2, q.resolution)
+		tc2 := check_tiles(cube, r2, q)
+		check(failures, err2 == "" && r2.shrunk > 0 && r2.tiles >= r2.shrunk && hi2 < 2000 && lo2 > 0.4 * 512 / 2 && tc2.outside == 0 && tc2.overlaps == 0,
+			"charts larger than a tile: %d shrunk onto tiles of their own, %.1f..%.1f px/unit (a face fills most of its tile), %d tiles, %d outside, %d shared texels %s",
+			r2.shrunk, lo2, hi2, r2.tiles, tc2.outside, tc2.overlaps, err2)
+		// Far beyond: a face would be millions of texels across. Never rasterised at
+		// that size (it crashed: the mask couldn't be allocated); shrunk the same way.
+		q.density = 1e6
+		r3, err3 := unwrap(cube, q)
+		defer unwrap_result_destroy(&r3)
+		check(failures, err3 == "" && r3.shrunk == r2.shrunk, "density 1e6 px/unit: %d charts shrunk onto tiles of their own, no crash %s", r3.shrunk, err3)
 	}
 
 	// Two materials: the top face (y = 1) is material 1, the rest material 0.
