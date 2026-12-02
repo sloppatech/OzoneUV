@@ -147,6 +147,14 @@ gets no material.
 
 ## Autotest switches (`--autotest OUT.png [MODEL] [TEXTURE]`)
 
+- `OZONE_GTIMING=1`: after the unwrap, G on the largest chart, moved over 20
+  frames and placed; prints the time to pick it up, per frame and to place it
+  (`gtiming:` line). G / R / T update only the moving corners' UVs on the GPU
+  each frame (`gpu_move_selection`); the views are rebuilt when it starts and
+  when it is placed.
+- `OZONE_GSTRESS=<n>`: after the unwrap, n G / R / T edits on random charts
+  (sometimes two), each dropped on a random place among the tiles in use and
+  placed, some followed by Ctrl+arrows; prints each step.
 - `OZONE_SPINNER=<seconds>`: the busy overlay over the UV view with the ozone
   radical (spinner.odin) at that moment of its turn, without an unwrap running.
 - `OZONE_NOUNWRAP=1`: screenshot of the model as loaded, no unwrap.

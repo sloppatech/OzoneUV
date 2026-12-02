@@ -105,6 +105,7 @@ App :: struct {
 	layer:         i32, // the layer shown in front, -1: all
 	uv_extent:     [2]int, // UDIM tile columns / rows the UV view was last framed for (udim.odin)
 	layer_drag:    bool, // the Layers slider is being dragged
+	corner_slot:   [][2]i32, // per corner: its GPU part and vertex there (build_gpu), so G / R / T can update just the moving ones
 	yaw, pitch:    f32,
 	dist:          f32,
 	target:        [3]f32,
@@ -293,6 +294,7 @@ build_gpu :: proc(app: ^App) {
 		for &x in app.face_tex do x = -1
 	}
 	sel := chart_selection(app) // per chart (chartedit.odin), nil: none
+	if len(app.corner_slot) != len(m.indices) { delete(app.corner_slot); app.corner_slot = make([][2]i32, len(m.indices)) }
 	for tex in -1 ..< i32(len(app.part_tex)) {
 		count := 0
 		for x in app.face_tex do if x == tex do count += 1
@@ -301,7 +303,11 @@ build_gpu :: proc(app: ^App) {
 		gi := 0
 		// With a layer shown, its triangles come last: drawn over the other layers.
 		for front in ([]bool{false, true}) do for t in 0 ..< nf do if app.face_tex[t] == tex && in_layer(app, r, has_uv, t) == front {
-			for k in 0 ..< 3 { build_corner(app, r, has_uv, &g3, &guv, 3 * t + k, gi, sel); gi += 1 }
+			for k in 0 ..< 3 {
+				build_corner(app, r, has_uv, &g3, &guv, 3 * t + k, gi, sel)
+				if 3 * t + k < len(app.corner_slot) do app.corner_slot[3 * t + k] = {i32(len(app.gpu)), i32(gi)}
+				gi += 1
+			}
 		}
 		rl.UploadMesh(&g3, false)
 		rl.UploadMesh(&guv, false)
@@ -344,13 +350,26 @@ build_gpu :: proc(app: ^App) {
 		count[e] += 1
 		if in_layer(app, r, has_uv, t) do front[e] = true
 	}
-	for e, k in count do if k == 1 do append(front[e] ? &app.outline : &app.outline_dim, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
+	// While G / R / T moves the selection, its borders are left out here: they
+	// follow the mouse as sel_outline (gpu_move_selection).
+	moving: map[[2]u32]bool
+	if app.edit.mode != .None && sel != nil {
+		moving = make(map[[2]u32]bool, 256, context.temp_allocator)
+		for t in 0 ..< nf do if ch := r.face_chart[t]; ch >= 0 && sel[ch] do for k in 0 ..< 3 {
+			e := [2]u32{r.uv_index[3 * t + k], r.uv_index[3 * t + (k + 1) % 3]}
+			if e[0] > e[1] do e[0], e[1] = e[1], e[0]
+			moving[e] = true
+		}
+	}
+	for e, k in count do if k == 1 && !(e in moving) do append(front[e] ? &app.outline : &app.outline_dim, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
 	// The selected charts' borders, drawn brighter.
+	clear(&app.edit.sel_edges)
 	if sel != nil {
 		for t in 0 ..< nf do if ch := r.face_chart[t]; ch >= 0 && sel[ch] do for k in 0 ..< 3 {
 			e := [2]u32{r.uv_index[3 * t + k], r.uv_index[3 * t + (k + 1) % 3]}
 			if e[0] > e[1] do e[0], e[1] = e[1], e[0]
 			if count[e] == 1 {
+				append(&app.edit.sel_edges, e)
 				append(&app.sel_outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
 				a, b := m.positions[m.indices[3 * t + k]], m.positions[m.indices[3 * t + (k + 1) % 3]]
 				append(&app.sel_lines, [2][3]f32{display_pos(app, a), display_pos(app, b)})
@@ -1141,6 +1160,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 				}
 				// OZONE_SAVE=<model path>: Save there (with any chart textures baked).
 				if sp := os.get_env("OZONE_SAVE", context.temp_allocator); sp != "" { save_output(&app, sp); fmt.printfln("autotest: %s", app.status) }
+				if os.get_env("OZONE_GTIMING", context.temp_allocator) != "" do edit_timing_test(&app, 20) // G on the largest chart, timed (chartedit.odin)
+				if gs := os.get_env("OZONE_GSTRESS", context.temp_allocator); gs != "" { n, _ := strconv.parse_int(gs); edit_stress_test(&app, n) }
 				// OZONE_EDITTEST=1: two charts selected (Ctrl+click), turned, re-packed, pinned (chartedit.odin).
 				if os.get_env("OZONE_EDITTEST", context.temp_allocator) != "" {
 					r := &app.result
@@ -1859,3 +1880,33 @@ in_layer :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, t: int) -> bool {
 	return ch >= 0 && int(ch) < len(app.layer_of) && app.layer_of[ch] == app.layer
 }
 
+
+// During G / R / T, each frame: the moving corners' new UVs into the GPU
+// meshes (positions in the UV view, texture coordinates in both views) and
+// the selection's outline; nothing else changes. build_gpu rebuilt every
+// triangle, which took ~100 ms a frame on a 160k-triangle model.
+gpu_move_selection :: proc(app: ^App) {
+	if !rl.IsWindowReady() || !app.gpu_ready || !app.has_result do return
+	r := &app.result
+	touched := make([]bool, len(app.gpu), context.temp_allocator)
+	for c in app.edit.corners {
+		if c >= len(app.corner_slot) do continue
+		slot := app.corner_slot[c]
+		if slot.x < 0 || int(slot.x) >= len(app.gpu) do continue
+		g := &app.gpu[slot.x]
+		gi := int(slot.y)
+		uv := r.uvs[r.uv_index[c]]
+		g.guv.vertices[3 * gi], g.guv.vertices[3 * gi + 1] = uv.x, uv.y
+		g.guv.texcoords[2 * gi], g.guv.texcoords[2 * gi + 1] = uv.x, 1 - uv.y
+		g.g3.texcoords[2 * gi], g.g3.texcoords[2 * gi + 1] = uv.x, 1 - uv.y
+		touched[slot.x] = true
+	}
+	for &g, i in app.gpu do if touched[i] {
+		n := g.guv.vertexCount
+		rl.UpdateMeshBuffer(g.guv, 0, g.guv.vertices, n * 3 * size_of(f32), 0) // positions
+		rl.UpdateMeshBuffer(g.guv, 1, g.guv.texcoords, n * 2 * size_of(f32), 0) // texture coordinates
+		rl.UpdateMeshBuffer(g.g3, 1, g.g3.texcoords, n * 2 * size_of(f32), 0)
+	}
+	clear(&app.sel_outline)
+	for e in app.edit.sel_edges do append(&app.sel_outline, [2][2]f32{r.uvs[e[0]], r.uvs[e[1]]})
+}

@@ -108,8 +108,8 @@ anywhere else needs `tr(...)` where it is drawn.
   font's GPOS anchors, drawn from the system's Devanagari font (Nirmala UI,
   Kohinoor, Noto Sans Devanagari). Other Indic scripts (Bengali, Tamil...) are
   not shaped yet.
-- Complete: Finnish (`lang/fi.po`). Started (the main labels): German, Japanese, Chinese (simplified), Sanskrit,
-  Vietnamese, Arabic, Hebrew, Ukrainian, Russian, French, Spanish, and as a
-  joke reconstructed Proto-Germanic (`gem`, *Þiudiskaz).
+- Complete: Finnish (`lang/fi.po`) and, as a joke, reconstructed Proto-Germanic
+  (`lang/gem.po`, *Þiudiskaz). Started (the main labels): German, Japanese, Chinese (simplified), Sanskrit,
+  Vietnamese, Arabic, Hebrew, Ukrainian, Russian, French, Spanish.
 - Command-line messages (`OzoneUV --help`, errors in a terminal) stay
   English.

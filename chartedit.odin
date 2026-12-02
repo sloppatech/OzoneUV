@@ -26,6 +26,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:slice"
 import "core:strings"
+import "core:time"
 import rl "vendor:raylib"
 
 // Selection, clamping, packing into free space and pins, without a window.
@@ -168,6 +169,8 @@ Chart_Edit :: struct {
 	last_mouse: [2]f32,
 	pins:      [dynamic]Chart_Pin,
 	header:    rl.Rectangle, // where the selection's buttons are in the UV view (last frame); clicks there don't select
+	corners:   []int,              // during G / R / T: the corners whose UVs move (their GPU slots are updated, not rebuilt)
+	sel_edges: [dynamic][2]u32,    // the selection's border edges (UV vertex ids), for its outline during G / R / T
 }
 
 chart_edit_destroy :: proc(e: ^Chart_Edit) {
@@ -175,7 +178,7 @@ chart_edit_destroy :: proc(e: ^Chart_Edit) {
 	for u in e.undo do delete(u)
 	delete(e.undo)
 	delete(e.order)
-	delete(e.verts); delete(e.before)
+	delete(e.verts); delete(e.before); delete(e.corners); delete(e.sel_edges)
 	for &p in e.pins do chart_pin_destroy(&p)
 	delete(e.pins)
 	e^ = {}
@@ -360,6 +363,16 @@ edit_begin :: proc(app: ^App, mode: Edit_Mode, mouse_uv: [2]f32) {
 	e.last_mouse = mouse_uv
 	e.mode = mode
 	edit_push_undo(app)
+	// The corners that move: each frame only their UVs go to the GPU
+	// (gpu_move_selection, gui.odin); the views are built once now, with the
+	// selection's outline apart, and again when the edit ends.
+	moving := make([]bool, len(app.result.uvs), context.temp_allocator)
+	for v in verts do moving[v] = true
+	corners := make([dynamic]int, 0, 3 * len(verts))
+	for u, c in app.result.uv_index do if moving[u] do append(&corners, c)
+	delete(e.corners)
+	e.corners = corners[:]
+	build_gpu(app)
 	set_status(app, "%s: move the mouse  -  left click or Enter: keep   right click or Esc: cancel%s", tr(EDIT_NAMES[mode]), mode == .Rotate ? "   Ctrl: 15° steps" : "")
 }
 
@@ -390,7 +403,7 @@ edit_update :: proc(app: ^App, mouse_uv: [2]f32, snap: bool) {
 		for v, i in e.verts do uvs[v] = e.pivot + (e.before[i] - e.pivot) * s
 	}
 	clamp_into_square(uvs, e.verts)
-	build_gpu(app)
+	gpu_move_selection(app) // only the moving corners (a full build_gpu per frame was too slow on large models)
 }
 
 @(private = "file")
@@ -879,4 +892,73 @@ udim_close_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, 
 	t1 := tile_of(r.uvs[3])
 	// 1001, 1003, 1012 in use: renumbered 1001, 1002, 1003.
 	check(failures, closed == 2 && t2 == {1, 0} && t1 == {2, 0}, "gapless numbering: 1003 becomes 1002 (%v), 1012 becomes 1003 (%v); %d tiles moved", t2, t1, closed)
+}
+
+// Autotest OZONE_GTIMING=1: picks up the largest chart with G, moves it over
+// `frames` frames (as a drag does, building the view each frame), places it
+// (left click) and prints how long each part took.
+edit_timing_test :: proc(app: ^App, frames: int) {
+	r := &app.result
+	count := make([]int, r.chart_count + 1, context.temp_allocator)
+	for ch in r.face_chart do if ch >= 0 do count[ch] += 1
+	big := 0
+	for c, i in count do if c > count[big] do big = i
+	face := -1
+	for ch, f in r.face_chart do if int(ch) == big { face = f; break }
+	select_face(app, face, false)
+	lo, hi := bounds_of(r.uvs, selection_vertices(app))
+	start := (lo + hi) / 2
+	t0 := time.tick_now()
+	edit_begin(app, .Move, start)
+	t1 := time.tick_now()
+	for k in 0 ..< frames do edit_update(app, start + {0.3 * f32(k) / f32(max(frames, 1)), 0.1}, false)
+	t2 := time.tick_now()
+	edit_end(app, true)
+	t3 := time.tick_now()
+	ms :: proc(a, b: time.Tick) -> f64 { return time.duration_milliseconds(time.tick_diff(a, b)) }
+	fmt.printfln("gtiming: density %.4g, %d triangles, %d charts, %d tiles; begin %.1f ms, per frame %.1f ms, place %.1f ms; %s",
+		r.texel_density, triangle_count(app.mesh), r.chart_count, r.tiles, ms(t0, t1), ms(t1, t2) / f64(max(frames, 1)), ms(t2, t3), app.status)
+}
+
+// Autotest OZONE_GSTRESS=<n>: n G / R / T edits on random charts, each moved
+// onto a random place among the tiles in use (often onto other charts) and
+// placed, as clicks would (sometimes also Ctrl+arrows); prints each step,
+// to find crashes. docs/gui.md.
+edit_stress_test :: proc(app: ^App, n: int) {
+	rng: u64 = 0x1234567
+	rnd :: proc(s: ^u64) -> f32 { s^ = s^ * 6364136223846793005 + 1442695040888963407; return f32(s^ >> 40) / f32(1 << 24) }
+	for step in 0 ..< n {
+		r := &app.result
+		if r.chart_count == 0 do return
+		ch := int(rnd(&rng) * f32(r.chart_count)) % max(r.chart_count, 1)
+		face := -1
+		for c, f in r.face_chart do if int(c) == ch { face = f; break }
+		if face < 0 do continue
+		select_face(app, face, false)
+		if rnd(&rng) < 0.3 { // a second chart, as Ctrl+click
+			ch2 := int(rnd(&rng) * f32(r.chart_count)) % max(r.chart_count, 1)
+			for c, f in r.face_chart do if int(c) == ch2 { select_face(app, f, true); break }
+		}
+		verts := selection_vertices(app)
+		if len(verts) == 0 do continue
+		lo, hi := bounds_of(r.uvs, verts)
+		start := (lo + hi) / 2
+		_, used := chart_tiles(r)
+		t := used[int(rnd(&rng) * f32(len(used))) % len(used)]
+		target := [2]f32{f32(t.x) + rnd(&rng), f32(t.y) + rnd(&rng)}
+		mode := Edit_Mode.Move
+		k := rnd(&rng)
+		if k > 0.8 do mode = .Rotate
+		else if k > 0.65 do mode = .Scale
+		fmt.printfln("gstress %d: %v chart %d (+%d) to tile %d", step, mode, ch, len(app.edit.sel_more), tile_udim(t))
+		edit_begin(app, mode, start)
+		for f in 1 ..= 5 do edit_update(app, start + (target - start) * f32(f) / 5, false)
+		edit_end(app, true)
+		fmt.println("  placed:", app.status)
+		if rnd(&rng) < 0.15 { // Ctrl+arrows too
+			edit_to_tile(app, {rnd(&rng) < 0.5 ? 1 : -1, 0})
+			fmt.printfln("gstress %d: to tile: %s", step, app.status)
+		}
+	}
+	fmt.println("gstress: done")
 }

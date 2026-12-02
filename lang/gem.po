@@ -1,4 +1,8 @@
-# OzoneUV: Proto-Germanic, reconstructed (a joke, and a start). docs/translating.md says how to add more.
+# OzoneUV: Proto-Germanic, reconstructed (complete; a joke, but every text is
+# translated). Words after the reconstructions in Kroonen's Etymological
+# Dictionary of Proto-Germanic and Orel's Handbook, loosely; new words are
+# compounds (augadurō "eye-door" = window, webakurną "weave-grain" = texel).
+# Texts with an English plural ending pick their values by number (%[0]d).
 msgid ""
 msgstr ""
 "Project-Id-Version: OzoneUV\n"
@@ -17,6 +21,150 @@ msgstr "Fawai"
 msgid "More"
 msgstr "Maizō"
 
+msgid "Cut"
+msgstr "Skeraną"
+
+msgid "Keep"
+msgstr "Haldaną"
+
+msgid "Erase"
+msgstr "Fargnīdaną"
+
+msgid "UV edit undone"
+msgstr "UV-wandijungō undōn"
+
+msgid "%s: move the mouse  -  left click or Enter: keep   right click or Esc: cancel%s"
+msgstr "%s: wagje mūs  -  winstrō knukaz aiþþau Enter: haldan   tehswō knukaz aiþþau Esc: lētan%s"
+
+msgid "   Ctrl: 15° steps"
+msgstr "   Ctrl: 15° stapnōz"
+
+msgid "Move (G)"
+msgstr "Farjaną (G)"
+
+msgid "Rotate (R)"
+msgstr "Hwerbaną (R)"
+
+msgid "Scale (T)"
+msgstr "Mētaną (T)"
+
+msgid "%s cancelled"
+msgstr "%s lētan"
+
+msgid "%s: %d chart%s; %d other chart%s moved out of the way  -  Ctrl+Z undoes it"
+msgstr "%[0]s: %[1]d stukkō; %[3]d anþarō stukkō wīkun ūt af wegai  -  Ctrl+Z undōþ"
+
+msgid "%s: %d chart%s; they overlap %d other chart%s (no free space for them in this tile or a new one)  -  Ctrl+Z undoes it"
+msgstr "%[0]s: %[1]d stukkō; ligjand ana %[3]d anþarōm stukkōm (nis rūmą in þesai tigulai nih niujai)  -  Ctrl+Z undōþ"
+
+msgid "%s: %d chart%s  -  Ctrl+Z undoes it; L pins, so the next unwrap keeps them there"
+msgstr "%[0]s: %[1]d stukkō  -  Ctrl+Z undōþ; L nagliþ, swa þat anþar unwindungō haldiþ izō hēr"
+
+msgid "Turned %d chart%s by 90°  -  Ctrl+Z undoes it"
+msgstr "%[0]d stukkō hwerbidō bi 90°  -  Ctrl+Z undōþ"
+
+msgid "Re-pack: the selection doesn't fit into the free space (scale it down with T, or unwrap again)"
+msgstr "Afturfullijungō: kuzanai stukkō ni passōnd in tumą rūmą (mētē minnizō mid T, aiþþau unwindē aftra)"
+
+msgid "Re-packed %d chart%s into the free space; the others stayed  -  Ctrl+Z undoes it"
+msgstr "%[0]d stukkō afturfullidō in tumą rūmą; anþarō bilibun  -  Ctrl+Z undōþ"
+
+msgid "Unpinned %d chart%s"
+msgstr "%[0]d stukkō unnagliþō"
+
+msgid "Pinned %d chart%s: the next unwrap keeps them here (while their faces stay the same)"
+msgstr "%[0]d stukkō nagliþō: anþar unwindungō haldiþ izō hēr (swa lang swē izō andwlitjō bilībanþ)"
+
+msgid "several textures"
+msgstr "managō webō"
+
+msgid "the model's texture"
+msgstr "webą līkas"
+
+msgid "pinned"
+msgstr "nagliþaz"
+
+msgid "  %d pinned"
+msgstr "  %d nagliþai"
+
+msgid "chart %d  (%d triangles)  %s%s"
+msgstr "stukką %d  (%d þrihurnōz)  %s%s"
+
+msgid "%d charts  (%d triangles)  %s%s"
+msgstr "%d stukkō  (%d þrihurnōz)  %s%s"
+
+msgid "Remove texture"
+msgstr "Nimaną webą"
+
+msgid "Show the model's texture on the selected charts again (Del)."
+msgstr "Augijaną webą līkas ana kuzanaim stukkōm aftra (Del)."
+
+msgid "Select none"
+msgstr "Kiusaną ni"
+
+msgid "Clear the selection (Esc, or click empty space). A texture dropped anywhere but onto a chart then goes on the whole model."
+msgstr "Lētaną kuzunþ (Esc, aiþþau knukē tumą rūmą). Webą werpanaz ana anþarą stad, ni ana stukką, gangiþ þan ana allą līką."
+
+msgid "unwrap first: edits change OzoneUV's result"
+msgstr "unwindē fruma: wandijungōz wandjand endą OzoneUV"
+
+msgid "Turn the selection a quarter counter-clockwise (Q; Shift+Q clockwise)."
+msgstr "Hwerbaną kuzunþ fiurþungą widra sunnōn (Q; Shift+Q mid sunnōn)."
+
+msgid "Unpin"
+msgstr "Unnaglijaną"
+
+msgid "Pin"
+msgstr "Naglijaną"
+
+msgid "Pin the selected charts (L): the next unwrap puts them back exactly here if their faces are unchanged, and moves other charts out of their way. Kept in <model>.ozoneuv."
+msgstr "Naglijaną kuzanaz stukkō (L): anþar unwindungō satjiþ izō aftra hēr, jabai izō andwlitjō sind samō, jah wīkiþ anþarōz stukkōz ūt af wegai. Haldanaz in <model>.ozoneuv."
+
+msgid "Re-pack selection"
+msgstr "Afturfullijaną kuzunþ"
+
+msgid "Pack only the selected charts into the free space of their UDIM tile, at their current size; all other charts stay where they are."
+msgstr "Fullijaną ainōn kuzanaz stukkō in tumą rūmą izō UDIM-tigulas, in izō mikilīn nū; allai anþarai stukkōz bilībanþ."
+
+msgid "← Tile"
+msgstr "← Tigulaz"
+
+msgid "Move the selected charts one UDIM tile to the left (Ctrl+Left), at the same size; into the free space there if they would overlap charts. Not left of 1001."
+msgstr "Farjaną kuzanaz stukkō ainą tigulą winstrō (Ctrl+Left), in samōn mikilīn; in tumą rūmą þar, jabai ligjand ana anþarōm. Ni winstrō fram 1001."
+
+msgid "Tile →"
+msgstr "Tigulaz →"
+
+msgid "Move the selected charts one UDIM tile to the right (Ctrl+Right): 1001 -> 1002 ... up to 1010, ten in a row."
+msgstr "Farjaną kuzanaz stukkō ainą tigulą tehswō (Ctrl+Right): 1001 -> 1002 ... und 1010, tehun in rōwō."
+
+msgid "Tile ↑"
+msgstr "Tigulaz ↑"
+
+msgid "Move the selected charts one UDIM tile up (Ctrl+Up): 1001 -> 1011."
+msgstr "Farjaną kuzanaz stukkō ainą tigulą upp (Ctrl+Up): 1001 -> 1011."
+
+msgid "Tile ↓"
+msgstr "Tigulaz ↓"
+
+msgid "Move the selected charts one UDIM tile down (Ctrl+Down). Not below the first row (1001..1010)."
+msgstr "Farjaną kuzanaz stukkō ainą tigulą niþ (Ctrl+Down). Ni undar frumistōn rōwōn (1001..1010)."
+
+msgid "Tile %d is at the edge: UDIM tiles start at 1001 and go 10 to the right and 10 up"
+msgstr "Tigulaz %d ist at endai: UDIM-tigulōz anagenþ at 1001 jah gangand tehun tehswō jah tehun upp"
+
+msgid "Moved %d chart%s to tile %d  -  Ctrl+Z undoes it"
+msgstr "%[0]d stukkō farjidō ana tigulą %[2]d  -  Ctrl+Z undōþ"
+
+msgid "Moved %d chart%s to tile %d; %d chart%s there moved out of the way  -  Ctrl+Z undoes it"
+msgstr "%[0]d stukkō farjidō ana tigulą %[2]d; %[3]d stukkō þar wīkun ūt af wegai  -  Ctrl+Z undōþ"
+
+msgid "Moved %d chart%s to tile %d, into its free space  -  Ctrl+Z undoes it"
+msgstr "%[0]d stukkō farjidō ana tigulą %[2]d, in tumą rūmą izōs  -  Ctrl+Z undōþ"
+
+msgid "Moved %d chart%s to tile %d: they overlap charts there (no free space big enough; T scales them down)  -  Ctrl+Z undoes it"
+msgstr "%[0]d stukkō farjidō ana tigulą %[2]d: ligjand ana anþarōm stukkōm þar (nis rūmą nōg mikilą; T mētiþ izō minnizō)  -  Ctrl+Z undōþ"
+
 msgid "Checker"
 msgstr "Taflą"
 
@@ -24,142 +172,685 @@ msgid "Texture"
 msgstr "Webą"
 
 msgid "Stretch"
-msgstr "Strakjaną"
+msgstr "Strakkiþō"
 
 msgid "Charts"
 msgstr "Stukkō"
 
+msgid "Hidden"
+msgstr "Hulidaz"
+
+msgid "Lines"
+msgstr "Līnōz"
+
+msgid "Field"
+msgstr "Akraz"
+
+msgid "1K"
+msgstr "1K"
+
+msgid "2K"
+msgstr "2K"
+
+msgid "4K"
+msgstr "4K"
+
+msgid "Could not load texture %s"
+msgstr "Ni maht webą %s ladōn"
+
+msgid "Texture %s (%dx%d) on %d chart%s (%d triangles)  -  Del removes it; drop onto empty space for the whole model; Save bakes it into <name>_uv_texture.png"
+msgstr "Webą %[0]s (%[1]dx%[2]d) ana %[3]d stukkōm (%[5]d þrihurnōz)  -  Del nimiþ ina; werpe ana tumą rūmą fur allą līką; Nazjaną bakiþ ina in <name>_uv_texture.png"
+
+msgid "Texture %s (%dx%d) on the model  -  Tiles sets how often it repeats"
+msgstr "Webą %s (%dx%d) ana līkai  -  Tigulōz satjand, hwē ufta ita aftragangiþ"
+
+msgid "The selected charts show the model's texture again"
+msgstr "Kuzanai stukkōz augijand webą līkas aftra"
+
+msgid "No chart selected  -  a dropped texture goes on the whole model"
+msgstr "Nis stukką kuzanaz  -  werpanaz webą gangiþ ana allą līką"
+
+msgid "%d charts selected (%d triangles)  -  Ctrl+click adds or removes one; a dropped texture and Del apply to all; G R T Q edit them in the UV view"
+msgstr "%d stukkō kuzanai (%d þrihurnōz)  -  Ctrl+knukaz aukiþ aiþþau nimiþ ainą; werpanaz webą jah Del hwarbōnd ana allai; G R T Q wandjand izō in UV-sihtai"
+
+msgid "Chart %d selected (%d triangles, texture %s)  -  drop a texture to replace it, Del removes it"
+msgstr "Stukką %d kuzanaz (%d þrihurnōz, webą %s)  -  werpe webą, ina skiftijan; Del nimiþ ina"
+
+msgid "Chart %d selected (%d triangles)  -  drop a texture to put it on this chart only; Ctrl+click selects more"
+msgstr "Stukką %d kuzanaz (%d þrihurnōz)  -  werpe webą, ina ana þesą stukką ainą satjan; Ctrl+knukaz kiusiþ maizō"
+
+msgid "Could not load %s (%s)"
+msgstr "Ni maht %s ladōn (%s)"
+
+msgid "its own UVs: %s"
+msgstr "sīnōz aiganōz UV: %s"
+
+msgid "no UVs yet"
+msgstr "nis UV hiną"
+
+msgid "%s  %d vertices, %d triangles, %s%s  -  press Unwrap (or Space)"
+msgstr "%s  %d hurnōz, %d þrihurnōz, %s%s  -  þrukkē Unwindaną (aiþþau Space)"
+
+msgid "Unwrap failed: %s"
+msgstr "Unwindungō missalukkaida: %s"
+
+msgid "Unwrapped in %.2fs%s  -  the line above has the numbers (hover one for what it means)  -  Ctrl+S: save"
+msgstr "Unwundanaz in %.2fs%s  -  līnō ufar habaiþ talō (hwīlē ana ainai, ita kunnan)  -  Ctrl+S: nazjaną"
+
+msgid "FAILED: lightmap UVs: %s"
+msgstr "MISSALUKKŌ: liuhtamēlą-UV: %s"
+
+msgid "Saved %s%s"
+msgstr "Nazidaz %s%s"
+
+msgid "FAILED to save %s"
+msgstr "MISSALUKKŌ, %s ni nazidaz"
+
+msgid "Saved %s and %d UDIM tile layouts (%s ...)%s"
+msgstr "Nazidaz %s jah %d UDIM-tigulō bilīþō (%s ...)%s"
+
+msgid "Saved %s and %s%s"
+msgstr "Nazidaz %s jah %s%s"
+
+msgid "Drop a mesh (.obj, .gltf, .glb) into the window - or a texture to preview on it"
+msgstr "Werpe netją (.obj, .gltf, .glb) in augadurō - aiþþau webą, ina ana izai sehwan"
+
+msgid "Theme: %s"
+msgstr "Farwō: %s"
+
+msgid "Will load %s when the current unwrap finishes"
+msgstr "%s wairþiþ ladōdaz, sunsē unwindungō nū endōþ"
+
+msgid "No chart selected"
+msgstr "Nis stukką kuzanaz"
+
+msgid "off with Only my seams (SEAMS, Extra seams)"
+msgstr "ni mid Ainōn mīnai saumōz (SAUMŌZ, Maizai saum.)"
+
+msgid "needs OzoneUV seams (SEAMS, Cut by)"
+msgstr "þarf saumanz OzoneUV (SAUMŌZ, Skurdiz fram)"
+
+msgid "load a mesh first"
+msgstr "ladē fruma netją"
+
 msgid "FILE"
 msgstr "BŌKŌ"
+
+msgid "Unwrap *"
+msgstr "Unwindaną *"
 
 msgid "Unwrap"
 msgstr "Unwindaną"
 
+msgid "Unwrap the model with the settings below (Space or Enter). With Auto unwrap on, changing a setting unwraps again by itself; brush strokes always wait for this button (marked * when something is waiting), so you can paint several first."
+msgstr "Unwindaną līką mid satjungōm undar (Space aiþþau Enter). Mid Silbō unwindaną, wandijungō satjungōs unwindiþ aftra silbō; burstistrikōz bīdand simlē þesą knappą (merkidaz * sunsē hwat bīdiþ), swa þu maht managō fruma farwijan."
+
 msgid "Open..."
 msgstr "Upanōną..."
+
+msgid "Open a mesh (.obj, .gltf, .glb, .fbx, .dae, .abc) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window."
+msgstr "Upanōną netją (.obj, .gltf, .glb, .fbx, .dae, .abc) aiþþau webą (.png, .jpg, .tga, .bmp). Þu maht ok bōkōs in augadurō werpan."
 
 msgid "Save"
 msgstr "Nazjaną"
 
+msgid "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats OzoneUV can't write), and, with Layout PNG on, the UV layout as <name>_uv_layout.png (Ctrl+S)."
+msgstr "Nazjaną netją mid niujaim UV nēhw frumistai, swē <name>_uv in samōn wīsai (GLB fur wīsōz þōz OzoneUV ni maht wrītan), jah, mid Lagabiliþą, UV-lagą swē <name>_uv_layout.png (Ctrl+S)."
+
 msgid "Save as..."
 msgstr "Nazjaną swē..."
+
+msgid "Choose where to save the mesh with its new UVs; the layout PNG goes next to it."
+msgstr "Kiusē, hwar netją mid niujaim UV nazjaną skal; lagabiliþą gangiþ nēhw izai."
 
 msgid "Auto unwrap"
 msgstr "Silbō unwindaną"
 
+msgid "On (default): a changed setting unwraps again by itself. Off: changes wait for Unwrap (Space), for large models or to change several settings first."
+msgstr "Jā (sidu): wandijidō satjungō unwindiþ aftra silbō. Ni: wandijungōz bīdand Unwindaną (Space), fur mikilō līkō aiþþau managōs satjungōz fruma."
+
 msgid "Layout image"
 msgstr "Lagabiliþą"
+
+msgid "Save also writes the UV layout as an image next to the model (<name>_uv_layout.png, or .tif / .exr as Images says; one per UDIM tile). Off: only the model file (FBX, OBJ, glTF)."
+msgstr "Nazjaną wrītiþ ok UV-lagą swē biliþą nēhw līkai (<name>_uv_layout.png, aiþþau .tif / .exr swē Biliþō sagēþ; ainą fur hwarjanōh UDIM-tigulą). Ni: ainōn bōkō līkas (FBX, OBJ, glTF)."
+
+msgid "Lightmap UVs"
+msgstr "Liuhtamēlą-UV"
+
+msgid "Save also writes a second UV set for lightmaps: no overlaps (no stacking), packed for 128 texels with 2 texels between charts. FBX: UV layer 1, glTF: TEXCOORD_1; OBJ holds one set, so it goes into <name>_lightmap.obj. Saving takes as long as one more unwrap."
+msgstr "Nazjaną wrītiþ ok anþarą UV-satą fur liuhtamēlō: nis ufarligją (nis stakkaz), fullidaz fur 128 webakurnō mid 2 webakurnōm miþ stukkōm. FBX: UV-lagą 1, glTF: TEXCOORD_1; OBJ habaiþ ainą satą, swa gangiþ ita in <name>_lightmap.obj. Nazjaną taujiþ swē ainą unwindungō maiz."
+
+msgid "Drop copies"
+msgstr "Twinnōz werpaną"
+
+msgid "Save leaves out the faces of stacked copies (Copies, hidden faces stacked), e.g. for a bake mesh where only the originals should be baked."
+msgstr "Nazjaną lētiþ andwlitjō stakkidaizō twinnō ūt (Twinnōz, hulidō andwlitjō stakkidō), swē fur bakanetją, þarei ainōn frumistōz bakanaz wairþan skulun."
 
 msgid "Images"
 msgstr "Biliþō"
 
+msgid "The format of the images Save writes (UV layouts, baked chart textures): PNG (8 bit), TIFF with 16 bits per channel, or OpenEXR (half float, linear colour), as many studio publish checks want. Baked textures for glTF stay PNG (glTF materials name only PNG and JPEG)."
+msgstr "Wīsō biliþō þō Nazjaną wrītiþ (UV-lagō, bakanaz stukkawebō): PNG (8 bitō), TIFF mid 16 bitōm hwarjamma strauma, aiþþau OpenEXR (halbs flutandz, rihtiz farwō), swē managai smiþjō sōkjand. Bakanaz webō fur glTF bilībanþ PNG (glTF-timbrō namnjand ainōn PNG jah JPEG)."
+
+msgid "8-bit PNG (default)."
+msgstr "8-bitō PNG (sidu)."
+
+msgid "16-bit RGBA TIFF, uncompressed."
+msgstr "16-bitō RGBA TIFF, unþrungan."
+
+msgid "OpenEXR, half float RGBA, uncompressed, linear colour."
+msgstr "OpenEXR, halbs flutandz RGBA, unþrungan, rihtiz farwō."
+
 msgid "UNWRAP"
 msgstr "UNWINDUNGŌ"
+
+msgid "needs OzoneUV seams and packer"
+msgstr "þarf saumanz jah fullijand OzoneUV"
 
 msgid "Target"
 msgstr "Markō"
 
+msgid "What the UVs are for. Game asset: one UV map, every chart in the 0-1 square (one texture set; what game engines expect). UDIM (VFX): a fixed texel density, so the charts spill over tiles 1001, 1002... for more texels where needed; each material in its own tiles. The settings below stay editable."
+msgstr "Hwa UV sind fur. Spilaskattaz: ainą UV-kartō, hwarjaz stukką in 0-1 fiurhurnai (ainą webasatą; þat spilasmiþjōz wēnjand). UDIM (VFX): fastō webakurnaþikkiþō, swa stukkōz flutand ufar tigulanz 1001, 1002... fur maizō webakurnō þarei þarf; hwarją timbrą in sīnaim tigulōm. Satjungōz undar bilībanþ wandjanlīkōz."
+
+msgid "One UV map: all charts in the 0-1 square (materials share it, stacked copies stay inside). As large as fits, or a fixed density (Density) that is lowered only where the charts wouldn't fit."
+msgstr "Ainą UV-kartō: allai stukkōz in 0-1 fiurhurnai (timbrō dailjand izą, stakkidai twinnōz bilībanþ inna). Swē mikilai swē passōnd, aiþþau fastō þikkiþō (Þikkiþō), lagidō ainōn þarei stukkōz ni passōdēdun."
+
+msgid "UDIM tiles for VFX: a fixed texel density (twice the current one, a power of two, unless one is set), charts spill into 1002, 1003...; each material in its own tiles."
+msgstr "UDIM-tigulōz fur VFX: fastō webakurnaþikkiþō (twaihaft þizōs nū, twaimaht, nibai ainō satidō ist), stukkōz flutand in 1002, 1003...; hwarją timbrą in sīnaim tigulōm."
+
 msgid "Size"
 msgstr "Mikilī"
+
+msgid "The texture size the charts are packed for. Padding and the packing grid are in texels of this size."
+msgstr "Webamikilī, fur þō stukkōz fullidai wairþand. Rūmą jah fullijungōnetją sind in webakurnōm þizōs mikilīn."
+
+msgid "Any texture size from 64 to 16384 texels, also sizes that aren't a power of two (3000, 8K = 8192). The layout PNG and the baked chart texture stop at 4096."
+msgstr "Hwarjō webamikilī fram 64 und 16384 webakurnō, ok mikilīz nis twaimahtiz (3000, 8K = 8192). Lagabiliþą jah bakanaz stukkawebą standand at 4096."
 
 msgid "Padding"
 msgstr "Rūmą"
 
+msgid "Empty texels between charts, so filtering and smaller mip levels don't bleed one chart into the next. About 4 px suits 2K; more for textures that are viewed from far away."
+msgstr "Tumai webakurnō miþ stukkōm, swa sihtungō jah minnizōz mip-lagōz ni hlaupand ainą stukką in anþarą. Ubar 4 px passōþ 2K; maizō fur webō, þōz fairrana sehwanai wairþand."
+
 msgid "Empty texels between charts."
-msgstr "Tumą rūmą miþ stukkōm."
+msgstr "Tumai webakurnō miþ stukkōm."
 
 msgid "Density"
 msgstr "Þikkiþō"
 
+msgid "Fixed texel density: texels per model unit at this size, instead of the largest that fits. Props unwrapped separately then match. Target UDIM: charts that don't fit spill into tiles to the right (1002, 1003...); Game asset: everything stays in the square, at a lower density where it wouldn't fit (the result line says so). From 4 to 65536. Turning it on takes the current result's density, rounded to a power of two."
+msgstr "Fastō webakurnaþikkiþō: webakurnō hwarjamma līkamētą in þesai mikilī, ni mikilistō þō passōþ. Sundrō unwundanai skattōz passōnd þan. Markō UDIM: stukkōz þōz ni passōnd flutand in tigulanz tehswō (1002, 1003...); Spilaskattaz: allą bilībiþ in fiurhurnai, mid minnizōn þikkiþōn þarei ni passōdē (endalīnō sagēþ). Fram 4 und 65536. Kweikijandz nimiþ þikkiþō endas nū, rundidō ana twaimaht."
+
 msgid "Fixed"
 msgstr "Fastaz"
 
+msgid "Off (default): charts are as large as fits one square. On: this many texels per model unit (per metre in a metre-scale file)."
+msgstr "Ni (sidu): stukkōz sind swē mikilai swē ainai fiurhurnai passōþ. Jā: swā managai webakurnō hwarjamma līkamētą (hwarjamma mētrą in bōkōn mētramēlas)."
+
+msgid "Texels per model unit at this size. The slider steps through powers of two (32, 64, 128...); a typed number is kept as it is."
+msgstr "Webakurnō hwarjamma līkamētą in þesai mikilī. Skalkaz stapjiþ þairh twaimahtiz (32, 64, 128...); wrītanō talō bilībiþ swē ist."
+
+msgid "the model has fewer than two materials"
+msgstr "līką habaiþ minnizō þan twa timbrō"
+
 msgid "Materials"
-msgstr "Timbrą"
+msgstr "Timbrō"
+
+msgid "Each material packed on its own, for one texture per material: its own 0-1 square (they overlap in UV), or its own UDIM tile side by side (1001, 1002...)."
+msgstr "Hwarją timbrą fullidą sundrō, fur ainą webą hwarjamma timbra: sīnō 0-1 fiurhurnō (ligjand ana sis in UV), aiþþau sīnaz UDIM-tigulaz sīþu bi sīþu (1001, 1002...)."
+
+msgid "All materials share the square (default)."
+msgstr "Allą timbrō dailjand fiurhurnōn (sidu)."
+
+msgid "Each material fills its own 0-1 square: separate textures, overlapping UVs."
+msgstr "Hwarją timbrą fulliþ sīnō 0-1 fiurhurnō: sundrigai webō, ufarligjandai UV."
+
+msgid "Each material in its own UDIM tile, side by side."
+msgstr "Hwarją timbrą in sīnamma UDIM-tigulai, sīþu bi sīþu."
+
+msgid "Seams/stretch"
+msgstr "Saum/strakk"
+
+msgid "Left: fewer, longer seams, charts may stretch more. Right: less stretch, more and smaller charts."
+msgstr "Winstrō: fawai, langai saumōz, stukkōz magun maiz strakkjan. Tehswō: minnizō strakkiþō, maizōs jah minnizōs stukkōz."
+
+msgid "0 = fewest seams, 1 = least stretch."
+msgstr "0 = fawistai saumōz, 1 = minnistō strakkiþō."
+
+msgid "How the packer may place charts."
+msgstr "Hwē fullijandz stukkōz satjan maþ."
 
 msgid "Rotate"
 msgstr "Hwerbaną"
 
+msgid "Let the packer turn charts (any angle that packs tighter). Off: every chart keeps the direction it was flattened in."
+msgstr "Lēt fullijand stukkōz hwerban (hwarjanōh wīhą þanzei þrangwis fulliþ). Ni: hwarjaz stukką haldiþ wegą, in þammei flatjaz warþ."
+
+msgid "needs Rotate"
+msgstr "þarf Hwerbaną"
+
 msgid "Upright"
 msgstr "Uprihtaz"
+
+msgid "Turn charts so the model's up points up in the UV map: for bricks, wood grain, text. Charts lying flat (tops, bottoms) still turn freely."
+msgstr "Hwerbaną stukkōz swa þat upp līkas wīsiþ upp in UV-kartōn: fur tiglōz, wuduhārą, rūnōz. Stukkōz flatai ligjandai (ufanō, botmōz) hwerband frījai."
 
 msgid "Strips"
 msgstr "Rēmōz"
 
+msgid "Long thin charts (walls, bevels, rims cut open, pipes) are laid out straight, as rectangles, and packed horizontal, for trim sheets and tiling textures. Only where it adds little stretch: a strip from a leaning wall unrolls as an arc. OzoneUV seams."
+msgstr "Langai þunnai stukkōz (walluz, skraganōz, rimōz uppskarnai, rōrjō) wairþand rihtai lagidai, swē fiurhurnōz, jah fullidai þwerhai, fur trimbredą jah aftragangandō webō. Ainōn þarei litilą strakkiþō aukiþ: rēmō af hallandamma wallu unwindiþ swē bugą. Saumōz OzoneUV."
+
 msgid "Straighten"
 msgstr "Rihtijaną"
+
+msgid "Lay strips straight where that adds at most the stretch below; the others keep their arc."
+msgstr "Lagjaną rēmōz rihtai þarei þat aukiþ maist strakkiþō undar; anþarōz haldand bugą sīnanō."
+
+msgid "needs Straighten"
+msgstr "þarf Rihtijaną"
+
+msgid "The most stretch straightening may add (a strip's width over twice its arc radius). 5% is hard to see."
+msgstr "Maist strakkiþō þō rihtijungō aukan maþ (braidī rēmōs ufar twaihaftai bugaradjō). 5% ist harduz sehwan."
 
 msgid "SEAMS"
 msgstr "SAUMŌZ"
 
 msgid "Cut by"
-msgstr "Skurdiz"
+msgstr "Skurdiz fram"
+
+msgid "Who decides where the seams go."
+msgstr "Hwaz dōmiþ, hwar saumōz gangand."
+
+msgid "xatlas as published: grows charts face by face. For comparison."
+msgstr "xatlas swē birahtidaz: wahsjiþ stukkōz andwlitją after andwlitją. Fur gaþmētungō."
+
+msgid "xatlas, grown incrementally: faster, nearly the same charts."
+msgstr "xatlas, wahsjandz stapnum: sniumizō, nēhw samōz stukkōz."
+
+msgid "OzoneUV's own cutter: few seams, placed in creases and hidden places, round objects one seam or two halves; flattened with SLIM. Needed for most options below."
+msgstr "Skeraną OzoneUV: fawai saumōz, satidai in falþōz jah hulidōz stadiz, rundai līkō ainą saumą aiþþau twōs halbōz; flatjaz mid SLIM. Þarf fur managōz kuzungōz undar."
+
+msgid "Extra seams"
+msgstr "Maizai saum."
+
+msgid "Whether OzoneUV may add seams of its own. With None, only the seams you painted with the brush, and the file's UV seams and hard edges if taken (From the file), cut the model."
+msgstr "Hwaþer OzoneUV saumanz sīnanz aukan maþ. Mid Ni, ainōn saumōz þōz þu mid burstai farwidēs, jah UV-saumōz jah harduz ekkōz bōkōs jabai numanai (Ūt bōkōs), skeraną līką."
+
+msgid "None, only mine"
+msgstr "Ni, ainōn mīnai"
+
+msgid "Unwrap with exactly the seams you placed: painted ones, and the file's (From the file). No seams for stretch, packing, parts, plates or halves. A piece that can't lie flat at all (closed like a ball, a ring with two open ends, a handle) still gets the one cut it needs; the status bar counts them."
+msgstr "Unwindaną mid sundrō þaim saumōm þanzei þu satidēs: farwidai, jah bōkōs (Ūt bōkōs). Nis saumōz fur strakkiþō, fullijungō, dailiz, blaþō aiþþau halbōz. Stukką þatei flat ligjan ni maht (lukanaz swē ballus, hringaz mid twaim upanaim endōm, handuz) nimiþ ainą skurdą þanzei þarf; standastaba talijiþ izanz."
 
 msgid "Pack cuts"
-msgstr "Skurdiz"
+msgstr "Fatskurdiz"
+
+msgid "Cut charts that hold the packing back (Box Cutter, Limper et al. 2018): long or L-shaped charts are split where it packs tighter. OzoneUV seams only."
+msgstr "Skeraną stukkōz þōz fullijungō hindrjand (Box Cutter, Limper et al. 2018): langai aiþþau L-skapanai stukkōz wairþand skarnai þarei þrangwis fulliþ. Ainōn saumōz OzoneUV."
+
+msgid "No extra cuts."
+msgstr "Nis anþarai skurdiz."
+
+msgid "Cuts that pack tighter, adding at most 30% seam length (default)."
+msgstr "Skurdiz þai þrangwis fullijand, aukandai maist 30% saumalangiþō (sidu)."
+
+msgid "More cuts, adding at most 50% seam length."
+msgstr "Maizai skurdiz, aukandai maist 50% saumalangiþō."
 
 msgid "Hide seams"
-msgstr "Hūdijaną saumanz"
+msgstr "Saumahulja"
+
+msgid "How hard seams are pulled into places that are rarely seen: occluded, facing down, in creases. 0 = ignore visibility."
+msgstr "Hwē harduba saumōz tugun wairþand in stadiz seldan sehwanaz: hulidai, niþ sehwandai, in falþōm. 0 = sehwanlīkiþō ni rōkjan."
+
+msgid "0 = ignore where seams are seen, 1 = hide them as much as possible."
+msgstr "0 = ni rōkjan hwar saumōz sehwanai wairþand, 1 = hūdijan izanz swē maist."
 
 msgid "Up"
 msgstr "Upp"
+
+msgid "Which axis points up in the file: Y (glTF, most tools) or Z (Blender, 3ds Max exports). Hiding seams underneath and Upright use it."
+msgstr "Hwilīk ahsuz upp wīsiþ in bōkōn: Y (glTF, managai tōlōz) aiþþau Z (Blender, 3ds Max). Hūdijungō saumō niþ jah Uprihtaz brūkjand ina."
+
+msgid "Y is up (glTF, Maya, most game engines)."
+msgstr "Y ist upp (glTF, Maya, managai spilasmiþjōz)."
+
+msgid "Z is up (Blender, 3ds Max, CAD)."
+msgstr "Z ist upp (Blender, 3ds Max, CAD)."
+
+msgid "Thin plates"
+msgstr "Þunnō blaþō"
+
+msgid "Thin flat pieces (a can's pull tab, a card, a blade, a coin) get three charts: front, back, and the strip around the edge. Front and back then have the same outline."
+msgstr "Þunnai flatai stukkōz (tungō dōsōs, kartō, blaþą, skattaz) nimand þrīz stukkanz: fram, aftan, jah rēmō umbi ekkō. Fram jah aftan habaind þan samą umbiwriht."
+
+msgid "Front, back, edge"
+msgstr "Fram, aftan, ekkō"
+
+msgid "Cut thin plates where their faces turn from front or back to the edge (over 45°). More seams on models with many plates (gears), but front and back match. Frames of mitred bars (a window or picture frame) are also cut at their joints, so each bar is a chart of its own."
+msgstr "Skeraną þunnō blaþō þarei andwlitjō hwerband fram framą aiþþau aftanai ana ekkō (ufar 45°). Maizai saumōz ana līkōm mid managaim blaþōm (hwehwlōz), iþ fram jah aftan passōnd. Ramōz gamōtidaizō stabō (augadurōs aiþþau biliþas rama) wairþand ok skarnai at liþum, swa hwarjaz stabaz ist stukką sīnaz."
+
+msgid "Pattern"
+msgstr "Furabiliþą"
+
+msgid "Seams as a pattern maker places them."
+msgstr "Saumōz swē snīþandz izanz satjiþ."
+
+msgid "Darts"
+msgstr "Hlitōz"
+
+msgid "Where a chart is too stretched, first try a slit (a dart) from its edge towards the stretched place, as in sewing, instead of cutting the chart in two. Kept only if it is enough and shorter than the cut. Fewer charts on organic models; on hard-surface models charts can come out larger and more stretched."
+msgstr "Þarei stukką til strakkidaz ist, fruma fraisōn hlitą fram ekkōn wiþra strakkidamma stadai, swē in sauma, ni skeraną stukką in twa. Haldanaz ainōn jabai nōg ist jah skurzizō þan skurdiz. Fawizō stukkōz ana kwikwaim līkōm; ana hardaim līkōm stukkōz magun mikilizō jah strakkidōzō wairþan."
+
+msgid "Mirrored seams"
+msgstr "Spiglaþai saumōz"
+
+msgid "On mirror-symmetric pieces, the seams of one half are mirrored onto the other (the halves are not stacked; for that use Stack: Halves). Cuts twice, so it takes longer."
+msgstr "Ana spiglasamaim stukkōm, saumōz ainaizōs halbōs wairþand spiglaþai ana anþarō (halbōz ni stakkidō; þarfu brūkē Stakkaz: Halbōz). Skeriþ twiskō, swa langizō taujiþ."
+
+msgid "From the file"
+msgstr "Ūt bōkōs"
+
+msgid "Seams that are already in the file become seams here too. OzoneUV still adds seams where a chart would stretch too much, unless Extra seams is None."
+msgstr "Saumōz þai jū in bōkōn sind wairþand saumōz hēr ok. OzoneUV aukiþ saumanz þarei stukką til strakkjan wildē, nibai Maizai saum. ist Ni."
+
+msgid "the file has no UVs"
+msgstr "bōkō habaiþ ni UV"
+
+msgid "UV seams"
+msgstr "UV-saumōz"
+
+msgid "Keep the file's own UV seams (from a previous unwrap, by an artist or another tool) as seams."
+msgstr "Haldaną bōkōs aiganōz UV-saumanz (fram frumistai unwindungōi, fram smiþai aiþþau anþarai tōlai) swē saumanz."
+
+msgid "Hard edges"
+msgstr "Harduz ekkōz"
+
+msgid "Edges where the file's normals are split (hard edges, smoothing groups) become seams, so a baked normal map shows no line along them. Ignored for flat-shaded files, where every edge is hard."
+msgstr "Ekkōz þarei nurmalōz bōkōs skaidanai sind (harduz ekkōz, slaiþjungōhanzōz) wairþand saumōz, swa bakanaz nurmalakartō augijiþ ni līnō bi izai. Ni rōkiþ fur flatskadwidōz bōkōs, þarei hwarjō ekkō hardu ist."
+
+msgid "the file has only triangles"
+msgstr "bōkō habaiþ ainōn þrihurnanz"
+
+msgid "Keep quads"
+msgstr "Haldaną fiþwōrhurnanz"
+
+msgid "The file's quads and polygons stay whole: no seam runs along their diagonals, the wireframe shows polygon edges, and OBJ / FBX are saved with the polygons. Off: seams may cut through them (sometimes packs tighter), and cut polygons are saved as triangles."
+msgstr "Fiþwōrhurnōz jah managahurnōz bōkōs bilībanþ hailai: nis saumaz gangiþ bi þwerhalīnōm izō, wīranetją augijiþ managahurnōekkōz, jah OBJ / FBX wairþand nazidai mid managahurnōm. Ni: saumōz magun þairh izanz skeran (sumal þrangwis fulliþ), jah skarnai managahurnōz wairþand nazidai swē þrihurnōz."
+
+msgid "OzoneUV seams always flatten with SLIM"
+msgstr "saumōz OzoneUV flatjand simlē mid SLIM"
+
+msgid "Flatten"
+msgstr "Flatjaną"
+
+msgid "How xatlas's charts are flattened. OzoneUV seams always use SLIM."
+msgstr "Hwē stukkōz xatlas flatidai wairþand. Saumōz OzoneUV brūkjand simlē SLIM."
+
+msgid "xatlas's own flattening."
+msgstr "Flatjungō xatlas sīnō."
+
+msgid "OzoneUV's LSCM (conformal): angles kept, areas may vary."
+msgstr "LSCM OzoneUV (gamōtandz): wīhōz haldanai, rūmō magun wandjan."
+
+msgid "LSCM followed by SLIM: the least stretch, a little slower."
+msgstr "LSCM, þan SLIM: minnistō strakkiþō, litilą slāwizō."
 
 msgid "FOLLOW"
 msgstr "FULGANĄ"
 
 msgid "Feature lines"
-msgstr "Līnōz"
+msgstr "Markalīnōz"
+
+msgid "Pull seams onto valleys and ridges of the surface (curvature feature lines), e.g. where a belt meets the body. OzoneUV seams."
+msgstr "Tiuhaną saumanz ana dalanz jah hrugjanz ufarlīkas (bugjungōmarkalīnōz), swē þarei gurdilą līką gamōtiþ. Saumōz OzoneUV."
+
+msgid "0 = off, 1 = seams follow feature lines strongly."
+msgstr "0 = ni, 1 = saumōz fulgand markalīnōm harduba."
+
+msgid "Pull seams onto colour edges of the model's own texture (where one colour region meets another), sampled with the file's UVs."
+msgstr "Tiuhaną saumanz ana farwōekkōz webas līkas sīnas (þarei aina farwalandą anþarą gamōtiþ), mid UV bōkōs."
+
+msgid "Pull seams onto colour edges of the model's own texture. Needs OzoneUV seams and a model with a base colour texture and its own UVs."
+msgstr "Tiuhaną saumanz ana farwōekkōz webas līkas sīnas. Þarf saumanz OzoneUV jah līką mid grunþfarwōwebai jah sīnaim UV."
+
+msgid "Texture edges"
+msgstr "Webaekkōz"
 
 msgid "Cross field"
-msgstr "Krūkijō"
+msgstr "Krūkaakraz"
+
+msgid "Seams follow the cross field (View > Field): along and around the shape, like the seams of a sewing pattern - a limb becomes one piece with a lengthwise seam, cut off by a ring. 0 = off. Takes a few seconds more on large models."
+msgstr "Saumōz fulgand krūkaakrai (Sihtiz > Akraz): bi jah umbi skapą, swē saumōz snīþafurabiliþas - liþuz wairþiþ ainą stukką mid langaim saumai, afskarnaz mid hringai. 0 = ni. Taujiþ fawōz sekundōz maiz ana mikilaim līkōm."
+
+msgid "0 = off, 1 = seams follow the field strongly."
+msgstr "0 = ni, 1 = saumōz fulgand akrai harduba."
 
 msgid "Parts"
 msgstr "Dailiz"
 
+msgid "Cut the model into the parts an artist textures on their own first (a belt, gloves, boots), found from the texture's colour regions, feature lines and materials. Each part gets charts of its own."
+msgstr "Skeraną līką fruma in dailinz þanzei smiþaz sundrō webiþ (gurdilą, handuskōhōz, skōhōz), funþanai fram farwalandōm webas, markalīnōm jah timbrōm. Hwarjaz dailiz nimiþ stukkanz sīnanz."
+
+msgid "No parts: the cutter decides alone."
+msgstr "Nis dailiz: skeraną dōmiþ ainaz."
+
+msgid "Main parts only (at least 1% of the surface): clothes, limbs, boots."
+msgstr "Ainōn haubudadailiz (minnist 1% ufarlīkas): wastjōz, liþuz, skōhōz."
+
+msgid "Every accessory, down to buttons and belt loops (repeated ones can stack)."
+msgstr "Hwarją skatt, und knappanz jah gurdilahringanz (aftragangandai magun stakkjan)."
+
 msgid "Stack"
 msgstr "Stakkaz"
 
+msgid "Charts of the same shape share texture space: Copies, mirrored Halves, and whether copies are Offset by one UV unit."
+msgstr "Stukkōz samōs skapas dailjand webarūmą: Twinnōz, spiglaþōz Halbōz, jah hwaþer twinnōz wairþand Farjanai bi ainą UV-mētą."
+
 msgid "Copies"
-msgstr "Anþarai"
+msgstr "Twinnōz"
+
+msgid "Identical pieces (buttons, rivets, copies) and charts of the same outline (a letter's top and bottom) are laid on top of each other, so they are textured once."
+msgstr "Samai stukkōz (knappōz, nagljōz, twinnōz) jah stukkōz samas umbiwrihtas (ufanō jah botmaz rūnōs) wairþand lagidai ana sis, swa ainōn ainą sinþą webanai."
+
+msgid "needs Copies"
+msgstr "þarf Twinnōz"
 
 msgid "Halves"
 msgstr "Halbōz"
 
+msgid "Also split mirror-symmetric pieces at their plane, so both halves stack. Their texture is mirrored too: lettering reads backwards on one side."
+msgstr "Skaidaną ok spiglasamaz stukkanz at sīnai flatai, swa baþōz halbōz stakkjand. Webą izō ist ok spiglaþą: rūnōz lisand aftanwardai ana ainai sīþōn."
+
+msgid "Offset"
+msgstr "Farjanai"
+
+msgid "Off (default): copies lie exactly on their original, inside the square. On: stacked copies are moved one UV unit (right or up: the choice next to it), outside the square; same texels when the texture repeats, and bakers see only one."
+msgstr "Ni (sidu): twinnōz ligjand sundrō ana frumistai, inna fiurhurnai. Jā: stakkidai twinnōz wairþand farjidai bi ainą UV-mētą (tehswō aiþþau upp: kuzungō nēhw), ūta fiurhurnai; samai webakurnō sunsē webą aftragangiþ, jah bakandz sihwiþ ainōn ainą."
+
+msgid "Copies one tile to the right, past the last tile column in use (default)."
+msgstr "Twinnōz ainą tigulą tehswō, ufar aftumistōn tigulasūlōn in brūkai (sidu)."
+
+msgid "Copies one tile up, above the last tile row in use."
+msgstr "Twinnōz ainą tigulą upp, ufar aftumistōn tigularōwōn in brūkai."
+
 msgid "Hidden faces"
 msgstr "Hulidō andwlitjō"
 
+msgid "Faces nobody can see because they lie against another surface (the bottom of a letter on a dial)."
+msgstr "Andwlitjō þōz ainshun sehwan ni maht, unte ligjand ana anþarai ufarlīkai (botmaz rūnōs ana tīdamēlai)."
+
+msgid "Hidden faces are unwrapped like all others."
+msgstr "Hulidō andwlitjō wairþand unwundanō swē allō anþarō."
+
+msgid "Hidden faces get charts of their own, packed at a tenth of their size (1% of the space)."
+msgstr "Hulidō andwlitjō nimand stukkanz sīnanz, fullidai in tehundōn mikilīz sīnaizōs (1% rūmas)."
+
+msgid "Hidden faces stack onto a visible chart of the same outline; shrunk if there is none."
+msgstr "Hulidō andwlitjō stakkjand ana sehwanlīkamma stukkai samas umbiwrihtas; minnizō jabai nis ainshun."
+
 msgid "VIEW"
-msgstr "SEHWANĄ"
+msgstr "SIHTIZ"
 
 msgid "Show"
 msgstr "Augijaną"
 
+msgid "What the model and the UV square are coloured with (C: next)."
+msgstr "Hwē līką jah UV-fiurhurnō farwidai sind (C: anþar)."
+
+msgid "A checker in which every cell is different: stretched, flipped or turned charts are easy to spot."
+msgstr "Taflą þarei hwarjō hulką anþarō ist: strakkidai, umbikērjidai aiþþau hwerbidai stukkōz sind lēht sehwan."
+
+msgid "A texture you dropped in (on the whole model, or on single charts)."
+msgstr "Webą þatei þu inn werpes (ana allą līką, aiþþau ana ainaim stukkōm)."
+
+msgid "Stretch per triangle: blue = squashed, white = even, red = stretched."
+msgstr "Strakkiþō hwarjamma þrihurnai: blēwaz = þrungan, hwītaz = ebnaz, rauþaz = strakkidaz."
+
+msgid "Every chart in its own colour."
+msgstr "Hwarjaz stukką in farwai sīnai."
+
+msgid "How visible each place is: dark = occluded or facing down, where seams are cheap."
+msgstr "Hwē sehwanlīkaz hwarjaz stadiz ist: dimmaz = hulidaz aiþþau niþ sehwandz, þarei saumōz wailafailai sind."
+
+msgid "Green: valleys and ridges of the surface (feature lines). Cyan: colour edges of the model's texture."
+msgstr "Grōni: dalōz jah hrugjōz ufarlīkas (markalīnōz). Himinablēwaz: farwōekkōz webas līkas."
+
+msgid "The cross field that pattern-making seams will follow: along and around the shape where it clearly bends one way (brighter), smooth elsewhere, square to open borders."
+msgstr "Krūkaakraz þammei saumōz snīþafurabiliþas fulgand: bi jah umbi skapą þarei ita ainą wegą bugiþ (berhtizō), slaiþaz anþarhwar, wiþra upanaim rēmōm."
+
+msgid "only for the Checker and Texture views"
+msgstr "ainōn fur Taflą- jah Webasihtiz"
+
+msgid "Tiles"
+msgstr "Tigulōz"
+
+msgid "How often the checker or texture repeats across the UV square."
+msgstr "Hwē ufta taflą aiþþau webą aftragangiþ ufar UV-fiurhurnō."
+
+msgid "How often the checker or texture repeats."
+msgstr "Hwē ufta taflą aiþþau webą aftragangiþ."
+
+msgid "Overlay"
+msgstr "Ufarlagą"
+
+msgid "Lines drawn over the views."
+msgstr "Līnōz ufar sihtim tugunōz."
+
 msgid "Wireframe"
-msgstr "Wīrą"
+msgstr "Wīranetją"
+
+msgid "Show the triangles (W)."
+msgstr "Augijaną þrihurnanz (W)."
 
 msgid "Seams"
 msgstr "Saumōz"
 
+msgid "Show the seams on the model (orange)."
+msgstr "Augijaną saumanz ana līkai (raudagulþaz)."
+
+msgid "Brush"
+msgstr "Burstiz"
+
+msgid "Paint on the model: seams where you want them, areas that must not be cut. The next unwrap follows them. Right-drag orbits while a brush is on."
+msgstr "Farwijaną ana līkai: saumanz þarei þu wilt, landō þō skarnō wairþan ni skulun. Anþar unwindungō fulgiþ izai. Tehswadragą hwerbiþ sunsē burstiz ist ana."
+
+msgid "No brush: dragging orbits, clicking selects a chart (Esc)."
+msgstr "Nis burstiz: dragą hwerbiþ, knukaz kiusiþ stukką (Esc)."
+
+msgid "Cut (S): drag across the surface to paint a seam; it follows the cheapest edges between the points."
+msgstr "Skeraną (S): dragē ufar ufarlīkai, saumą farwijan; fulgiþ wailafailistaim ekkōm miþ punktum."
+
+msgid "Keep (P): paint areas that must not be cut (tinted blue)."
+msgstr "Haldaną (P): farwijaną landō þō skarnō wairþan ni skulun (blēwai farwidō)."
+
+msgid "Erase (E): remove painted seams and kept areas."
+msgstr "Fargnīdaną (E): nimaną farwidanz saumanz jah haldanō landō."
+
 msgid "MODEL"
-msgstr "BILIÞĄ"
+msgstr "LĪKĄ"
+
+msgid "blue = squashed   white = even   red = stretched"
+msgstr "blēwaz = þrungan   hwītaz = ebnaz   rauþaz = strakkidaz"
+
+msgid "dark = hidden (occluded or facing down): seams are cheap there"
+msgstr "dimmaz = hulidaz (hulidaz aiþþau niþ sehwandz): saumōz sind wailafailai þar"
+
+msgid "green = valleys and ridges   cyan = colour edges of the texture"
+msgstr "grōni = dalōz jah hrugjōz   himinablēwaz = farwōekkōz webas"
+
+msgid "crosses: the field seams will follow   brighter = clearly directional curvature"
+msgstr "krūkōz: akraz þammei saumōz fulgand   berhtizō = skīrō bugjungō"
+
+msgid "drop a texture into the window (onto a chart: that chart only)"
+msgstr "werpe webą in augadurō (ana stukką: ainōn þanā stukką)"
+
+msgid "painted seams waiting: press Unwrap (Space) to apply them"
+msgstr "farwidai saumōz bīdand: þrukkē Unwindaną (Space), izanz brūkjan"
+
+msgid "UV"
+msgstr "UV"
+
+msgid "UV  (the file's own)"
+msgstr "UV  (bōkōs sīnō)"
 
 msgid "Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae, .abc)"
 msgstr "Werpe biliþą hēr (.obj, .gltf, .glb, .fbx, .dae, .abc)"
 
+msgid "drag: paint   right-drag: orbit   Ctrl+wheel or + -: size   Ctrl+Z: undo   Esc: off"
+msgstr "dragą: farwijaną   tehswadragą: hwerbaną   Ctrl+hwehwlą aiþþau + -: mikilī   Ctrl+Z: undōn   Esc: ni"
+
+msgid "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset"
+msgstr "knukaz: kiusaną   dragą: hwerbaną   tehswadragą: skiuban   hwehwlą: nēhwjan   F: aftra"
+
+msgid "Ctrl+click: add   G move   R rotate   T scale   Q 90°   L pin   Ctrl+arrows: tile   Ctrl+Z undo"
+msgstr "Ctrl+knukaz: aukan   G farjan   R hwerban   T mētan   Q 90°   L naglijan   Ctrl+strēlōz: tigulaz   Ctrl+Z undōn"
+
+msgid "click: select   Ctrl+click: add   drag: pan   wheel: zoom"
+msgstr "knukaz: kiusaną   Ctrl+knukaz: aukan   dragą: skiuban   hwehwlą: nēhwjan"
+
 msgid "Unwrapping..."
 msgstr "Unwindandz..."
 
-msgid "Game asset"
-msgstr "Spilą"
+msgid "%s"
+msgstr "%s"
+
+msgid "Normal"
+msgstr "Sidulīkaz"
+
+msgid "Shrink"
+msgstr "Minnizōn"
+
+msgid "PNG"
+msgstr "PNG"
+
+msgid "TIFF 16"
+msgstr "TIFF 16"
+
+msgid "EXR"
+msgstr "EXR"
+
+msgid "Turned %d chart%s"
+msgstr "%[0]d stukkō hwerbidō"
 
 msgid "All layers"
 msgstr "Allai lagōz"
+
+msgid "Layer %d of %d: %d charts (%d triangles) in front, the others dark"
+msgstr "Lagą %d af %d: %d stukkōz (%d þrihurnōz) fram, anþarai dimmai"
 
 msgid "LAYERS"
 msgstr "LAGŌZ"
 
 msgid "All"
 msgstr "Alla"
+
+msgid "Layers: charts that overlap in UV space (stacked copies, mirrored halves, materials in their own squares) lie on different layers. Pick one to draw it in front and the others dark, in the UV view and on the model; All shows everything. Drag, click or use the mouse wheel."
+msgstr "Lagōz: stukkōz þai ufarligjand in UV-rūmai (stakkidai twinnōz, spiglaþōz halbōz, timbrō in sīnaim fiurhurnōm) ligjand ana anþaraim lagōm. Kiusē ainą, ina fram tiuhan jah anþarō dimmō, in UV-sihtai jah ana līkai; Alla augijiþ allą. Dragē, knukē aiþþau brūkē hwehwlą mūsais."
 
 msgid "Quit"
 msgstr "Lētaną"
@@ -170,8 +861,59 @@ msgstr "Dimmaz"
 msgid "Light"
 msgstr "Liuhtaz"
 
+msgid "File (theme.ini)"
+msgstr "Bōkō (theme.ini)"
+
+msgid "Load theme file..."
+msgstr "Ladōn farwōbōkō..."
+
+msgid "Open themes folder"
+msgstr "Upanōną farwōbōkōfatą"
+
+msgid "Panel background image..."
+msgstr "Bredabiliþą..."
+
+msgid "No background image"
+msgstr "Nis bredabiliþą"
+
+msgid "English"
+msgstr "English"
+
 msgid "Add a language..."
 msgstr "Tungǭ aukaną..."
+
+msgid "Mirror layout: automatic (by language)"
+msgstr "Spiglaną lagą: silbō (bi tungōn)"
+
+msgid "Left to right"
+msgstr "Winstrō und tehswō"
+
+msgid "Right to left (mirrored)"
+msgstr "Tehswō und winstrō (spiglaþą)"
+
+msgid "Move settings panel left"
+msgstr "Farjaną satjungōbredą winstrō"
+
+msgid "Move settings panel right"
+msgstr "Farjaną satjungōbredą tehswō"
+
+msgid "Move model view left"
+msgstr "Farjaną līkasihtiz winstrō"
+
+msgid "Move model view right"
+msgstr "Farjaną līkasihtiz tehswō"
+
+msgid "Move UV view left"
+msgstr "Farjaną UV-sihtiz winstrō"
+
+msgid "Move UV view right"
+msgstr "Farjaną UV-sihtiz tehswō"
+
+msgid "Default pane order"
+msgstr "Sidulīkō bredaraþjō"
+
+msgid "Hide movement arrows"
+msgstr "Hūdijaną farjungōstrēlanz"
 
 msgid "File"
 msgstr "Bōkō"
@@ -185,18 +927,222 @@ msgstr "Tungǭ"
 msgid "Layout"
 msgstr "Lagą"
 
+msgid "Themes folder: %s. Each .ini there shows in the Theme menu; my_theme.ini is the Dark theme with every key, to copy and change."
+msgstr "Farwōbōkōfatą: %s. Hwarjō .ini þar augijiþ sik in Farwō-kuzungōi; my_theme.ini ist Dimmaz farwō mid hwarjammē slutilai, kopōn jah wandjan."
+
+msgid "Couldn't make the themes folder in the settings folder."
+msgstr "Ni maht farwōbōkōfatą in satjungōfatai taujan."
+
+msgid "Panel background: %s (a theme's panel_image_dim sets how faint it is)"
+msgstr "Bredabiliþą: %s (panel_image_dim farwōs satjiþ, hwē dimmą ita ist)"
+
+msgid "A new language: %s is opened. Rename it to <code>.po (pt_BR.po...), fill in its name and translations; it then shows in this menu. docs/translating.md has the details."
+msgstr "Niuja tungǭ: %s ist upanaþ. Namnē ina <code>.po (pt_BR.po...), fullē namō jah wandijungōz ina; þan augijiþ sik in þesai kuzungōi. docs/translating.md habaiþ allą."
+
+msgid "Couldn't make a language file in the settings folder."
+msgstr "Ni maht tungōbōkō in satjungōfatai taujan."
+
+msgid "Shared"
+msgstr "Gadailidaz"
+
+msgid "Own square"
+msgstr "Fiurhurnaz sīnaz"
+
+msgid "UDIM"
+msgstr "UDIM"
+
+msgid "U + 1"
+msgstr "U + 1"
+
+msgid "V + 1"
+msgstr "V + 1"
+
+msgid "OzoneUV"
+msgstr "OzoneUV"
+
+msgid "xatlas"
+msgstr "xatlas"
+
+msgid "Can't load the panel background image %s"
+msgstr "Ni maht bredabiliþą %s ladōn"
+
+msgid "Settings panel"
+msgstr "Satjungōbredą"
+
+msgid "Model view"
+msgstr "Līkasihtiz"
+
+msgid "UV view"
+msgstr "UV-sihtiz"
+
+msgid "Move this view one place to the left (Layout menu: any pane, also the settings panel)."
+msgstr "Farjaną þesą sihtiz ainą stadą winstrō (Lagą-kuzungō: hwarjanōh bredą, ok satjungōbredą)."
+
+msgid "Move this view one place to the right (Layout menu: any pane, also the settings panel)."
+msgstr "Farjaną þesą sihtiz ainą stadą tehswō (Lagą-kuzungō: hwarjanōh bredą, ok satjungōbredą)."
+
+msgid "Main"
+msgstr "Haubudą"
+
 msgid "RESULT"
 msgstr "ENDŌ"
+
+msgid "FILE'S UVS"
+msgstr "UV BŌKŌS"
+
+msgid "Charts (UV islands): the pieces the surface was cut into. Fewer charts mean fewer seams; more charts can lie flatter."
+msgstr "Stukkōz (UV-awjōz): dailiz, in þanzei ufarlīką skarnō warþ. Fawizō stukkōz merkjand fawizanz saumanz; maizōz stukkōz magun flatizōz ligjan."
+
+msgid "The total length of all seams, in model units (metres in a metre-scale file). Every seam can show in the texture, so shorter is better at the same stretch."
+msgstr "Allō langiþō allaizō saumō, in līkamētōm (mētrōs in bōkōn mētramēlas). Hwarjaz saumaz maþ in webai sehwanaz wairþan, swa skurzizō batizō ist mid samōn strakkiþōi."
+
+msgid "Average stretch over the surface, weighted by area: 1.000 is none. Above about 1.05 a checker shows visibly uneven squares."
+msgstr "Midjō strakkiþō ufar ufarlīkai, wagidō bi rūmai: 1.000 ist ni ainshun. Ufar 1.05 taflą augijiþ ungaebnaz hulkanz."
+
+msgid "Over 10%"
+msgstr "Ufar 10%"
+
+msgid "How much of the surface is stretched or squashed by more than 10% (View > Stretch shows where: red stretched, blue squashed)."
+msgstr "Hwē managą ufarlīkas strakkidą aiþþau þrunganą ist ufar 10% (Sihtiz > Strakkiþō augijiþ hwar: rauþaz strakkidaz, blēwaz þrungan)."
 
 msgid "Worst"
 msgstr "Wirsistaz"
 
+msgid "The most stretched triangle: 1.50 means its texture is drawn 50% larger in one direction than elsewhere."
+msgstr "Strakkidistaz þrihurnaz: 1.50 merkiþ þat webą izas 50% mikilizō ist in ainai wegai þan anþarhwar."
+
 msgid "Packed"
-msgstr "Fullaz"
+msgstr "Fullidaz"
+
+msgid "How much of the texture square the charts cover (of all squares in use with UDIM or one square per material). The rest is padding and gaps: wasted texels."
+msgstr "Hwē managą webafiurhurnōs stukkōz þakjand (allaizō fiurhurnō in brūkai mid UDIM aiþþau ainai fiurhurnai hwarjamma timbra). Anþarą ist rūmą jah gapōz: fargabanai webakurnō."
+
+msgid "Texel density: texels per model unit at the chosen Size. Models unwrapped at the same density show their textures at the same sharpness."
+msgstr "Webakurnaþikkiþō: webakurnō hwarjamma līkamētą in kuzanai Mikilī. Līkō unwundanō mid samōn þikkiþōn augijand webanz mid samōn skarpiþōn."
+
+msgid "Lowered"
+msgstr "Lagidaz"
+
+msgid "Game asset with a fixed density: at the density asked for (this number) the charts don't fit the one square, so they got the largest density that fits (Density). A larger Size or a lower density keeps it."
+msgstr "Spilaskattaz mid fastōn þikkiþōn: in þikkiþōn bidanōn (þesai talai) stukkōz ni passōnd ainai fiurhurnai, swa nēmun mikilistō þikkiþō þō passōþ (Þikkiþō). Mikilizō Mikilī aiþþau minnizō þikkiþō haldiþ ita."
+
+msgid "Texture squares in use: UDIM tiles (1001 to the right, rows upwards)."
+msgstr "Webafiurhurnōz in brūkai: UDIM-tigulōz (1001 tehswō, rōwōz upp)."
+
+msgid "Shrunk"
+msgstr "Minnizōn"
+
+msgid "Charts larger than one texture tile at this density, each scaled down to fill a tile of its own: their density is lower than the rest. A larger Size, a lower density, or a seam across them keeps the density."
+msgstr "Stukkōz mikilizōz þan ainaz webatigulaz in þesai þikkiþōn, hwarjaz minnizō gamētidaz, ainą tigulą fullijan: þikkiþō izō ist minnizō þan anþaraizō. Mikilizō Mikilī, minnizō þikkiþō, aiþþau saumaz þwerhaz haldiþ þikkiþō."
+
+msgid "Fits in"
+msgstr "Passōþ in"
+
+msgid "At this density all charts fit a texture of this size, so most of this one stays empty. Click to set Size to it: the same density, fewer empty texels."
+msgstr "In þesai þikkiþōn allai stukkōz passōnd webai þizōs mikilīn, swa managą þizōs bilībiþ tumą. Knukē, Mikilī ana ita satjan: samō þikkiþō, fawizō tumai webakurnō."
+
+msgid "Texture squares in use: UDIM tiles (1001 to the right, rows upwards), or one square per material."
+msgstr "Webafiurhurnōz in brūkai: UDIM-tigulōz (1001 tehswō, rōwōz upp), aiþþau ainō fiurhurnō hwarjamma timbra."
+
+msgid "Extra cuts made so the charts pack tighter (Pack cuts: Few / More). Each adds a seam."
+msgstr "Anþarai skurdiz taujanai, swa stukkōz þrangwis fullijand (Fatskurdiz: Fawai / Maizō). Hwarjaz aukiþ saumą."
+
+msgid "Stacked"
+msgstr "Stakkidaz"
+
+msgid "Charts placed on top of an identical original (Stack: Copies / Halves): they share its texels. The Layers slider in the UV view shows them one layer at a time."
+msgstr "Stukkōz lagidai ana samamma frumistai (Stakkaz: Twinnōz / Halbōz): dailjand webakurnanz izas. Skalkaz Lagōz in UV-sihtai augijiþ izanz ainą lagą sinþai."
+
+msgid "Charts of faces nobody sees (lying against another surface), shrunk or stacked as Hidden faces says."
+msgstr "Stukkōz andwlitjō þōz ainshun ni sihwiþ (ligjandō ana anþarai ufarlīkai), minnizōdai aiþþau stakkidai swē Hulidō andwlitjō sagēþ."
+
+msgid "Plates"
+msgstr "Blaþō"
+
+msgid "Thin flat pieces cut into front, back and edge charts (Thin plates)."
+msgstr "Þunnai flatai stukkōz skarnai in fram-, aftan- jah ekkōstukkanz (Þunnō blaþō)."
+
+msgid "Straight"
+msgstr "Rihtaz"
+
+msgid "Strips laid out straight, as rectangles (Strips: Straighten)."
+msgstr "Rēmōz rihtai lagidai, swē fiurhurnōz (Rēmōz: Rihtijaną)."
+
+msgid "From file"
+msgstr "Ūt bōkōs"
+
+msgid "Seam edges taken from the file: its own UV seams and its hard edges (From the file)."
+msgstr "Saumaekkōz numanai ūt bōkōs: UV-saumōz izōs sīnai jah harduz ekkōz (Ūt bōkōs)."
+
+msgid "Flat-shaded"
+msgstr "Flatskadwidaz"
+
+msgid "The file is flat-shaded (every edge is hard), so its hard edges were not used as seams."
+msgstr "Bōkō ist flatskadwidō (hwarjō ekkō hardu ist), swa harduz ekkōz izōs ni wēsun brūkidai swē saumōz."
+
+msgid "Forced cuts"
+msgstr "Nauþiskurdiz"
+
+msgid "Pieces that needed a seam nobody painted to lie flat at all (closed shapes, rings, handles), with Only my seams on."
+msgstr "Stukkōz þai saumą þarbēdun þanzei ainshun ni farwidē, flat ligjan (lukanai skapōz, hringōz, handuz), mid Ainōn mīnai saumōz ana."
+
+msgid "Kept"
+msgstr "Haldanaz"
+
+msgid "Charts that kept their place from the last layout (only the packing ran again)."
+msgstr "Stukkōz þai stadą sīnanō haldun fram aftumistai lagai (ainōn fullijungō gangida aftra)."
+
+msgid "Repacked"
+msgstr "Afturfullidaz"
+
+msgid "Only the packing ran again: the seams are the same as before."
+msgstr "Ainōn fullijungō gangida aftra: saumōz sind samai swē fruma."
 
 msgid "Time"
 msgstr "Tīdiz"
 
+msgid "How long the unwrap took."
+msgstr "Hwē lang unwindungō taujida."
+
+msgid "Game asset"
+msgstr "Spilaskattaz"
+
+msgid "UDIM (VFX)"
+msgstr "UDIM (VFX)"
+
+msgid "Target: %s, its last result (nothing else changed)%s"
+msgstr "Markō: %s, endą izas aftumistą (ni hwat anþar wandjidą)%s"
+
+msgid "Target: game asset. One UV map at %.6g px/unit (lowered if the charts don't fit the square)"
+msgstr "Markō: spilaskattaz. Ainą UV-kartō in %.6g px/līkamētą (lagidō jabai stukkōz ni passōnd fiurhurnai)"
+
+msgid "Target: game asset. One UV map: every chart in the 0-1 square, as large as fits"
+msgstr "Markō: spilaskattaz. Ainą UV-kartō: hwarjaz stukką in 0-1 fiurhurnai, swē mikilaz swē passōþ"
+
+msgid "Target: UDIM tiles at %.6g px/unit (Density sets how many tiles: higher, more texels and tiles)"
+msgstr "Markō: UDIM-tigulōz in %.6g px/līkamētą (Þikkiþō satjiþ hwē managai tigulōz: hauhizō, maizō webakurnō jah tigulōz)"
+
 msgid "Click the number to type one."
-msgstr "Knussijaną talą, wrītaną."
+msgstr "Knukē talą, ainą wrītan."
+
+msgid "Language: %s"
+msgstr "Tungǭ: %s"
+
+msgid "UDIM tile: click to select all charts on it (shown on the model too). Ctrl+arrow keys move a selection to the next tile."
+msgstr "UDIM-tigulaz: knukē, allanz stukkanz ana imma kiusan (augidai ana līkai ok). Ctrl+strēlōz farjand kuzunþ ana anþarą tigulą."
+
+msgid "Tile %d holds no charts"
+msgstr "Tigulaz %d habaiþ ni stukkanz"
+
+msgid "Tile %d: %d chart%s selected  -  Ctrl+arrow keys move them to another tile"
+msgstr "Tigulaz %[0]d: %[1]d stukkōz kuzanai  -  Ctrl+strēlōz farjand izanz ana anþarą tigulą"
+
+msgid "xatlas fast"
+msgstr "xatlas sniumaz"
+
+msgid "LSCM"
+msgstr "LSCM"
+
+msgid "SLIM"
+msgstr "SLIM"
 
