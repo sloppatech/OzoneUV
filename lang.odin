@@ -20,9 +20,9 @@ package ozone
 //                                     known by the code: ar, he, fa, ur...)
 // Without a font of its own, a language whose letters the interface font
 // lacks (Chinese, Japanese, Korean, Devanagari...) gets a system font that
-// has them (lang_fonts). raylib draws each letter on its own: scripts that
-// join or reorder letters (Devanagari conjuncts, Arabic) show unjoined, and
-// right-to-left text runs left to right.
+// has them (lang_fonts). raylib draws each letter on its own: Devanagari is
+// shaped by shape.odin and drawn from its font; Arabic letter forms and
+// right-to-left runs are handled by bidi.odin.
 
 import "core:fmt"
 import "core:os"
@@ -53,17 +53,49 @@ tr :: proc(english: string) -> string {
 	return english
 }
 
+// The folder the program lives in (not the folder it was started from; any
+// letters in the path).
+exe_dir :: proc(allocator := context.temp_allocator) -> string {
+	if d, err := os.get_executable_directory(allocator); err == nil && d != "" do return d
+	a := utf8_args()
+	return filepath.dir(len(a) > 0 ? a[0] : os.args[0])
+}
+
+// The languages that come with OzoneUV are built into the program, so they
+// work without a lang folder. A file with the same code in a lang folder wins.
+@(private = "file") BUILTIN_PO := #load_directory("lang")
+BUILTIN_PREFIX :: "builtin:"
+
+// The folder for languages the user adds: lang/ in the settings folder (writable everywhere).
+lang_user_dir :: proc(allocator := context.temp_allocator) -> string {
+	dir, err := os.user_config_dir(allocator)
+	if err != nil || dir == "" do return ""
+	p, _ := filepath.join({dir, "OzoneUV", "lang"}, allocator)
+	return p
+}
+
 // Where language files are looked for: lang/ next to the program, then in the settings folder.
 lang_dirs :: proc(allocator := context.temp_allocator) -> []string {
 	out := make([dynamic]string, allocator)
-	if p, _ := filepath.join({filepath.dir(os.args[0]), "lang"}, allocator); os.exists(p) do append(&out, p)
-	if dir, err := os.user_config_dir(allocator); err == nil && dir != "" {
-		if p, _ := filepath.join({dir, "OzoneUV", "lang"}, allocator); os.exists(p) do append(&out, p)
-	}
+	if p, _ := filepath.join({exe_dir(allocator), "lang"}, allocator); os.exists(p) do append(&out, p)
+	if p := lang_user_dir(allocator); p != "" && os.exists(p) do append(&out, p)
 	return out[:]
 }
 
-// Finds the language files (by code; the first folder wins), sorted by code.
+@(private = "file")
+lang_add_found :: proc(name, data, path: string) {
+	if !strings.has_suffix(strings.to_lower(name, context.temp_allocator), ".po") do return
+	h := po_header(data)
+	code := h.code != "" ? h.code : strings.trim_suffix(name, filepath.ext(name))
+	if code == "en" || code == "" do return
+	for l in langs do if l.code == code do return
+	// The name as written (put into display order when drawn: bidi.odin).
+	append(&langs, Lang_Info{strings.clone(code), strings.clone(h.name != "" ? h.name : code), strings.clone(path)})
+}
+
+// Finds the language files (by code; the first folder wins, then the built-in
+// ones), sorted by code. Runs again whenever the Language menu opens, so a
+// file added meanwhile shows up.
 lang_scan :: proc() {
 	for l in langs { delete(l.code); delete(l.name); delete(l.path) }
 	clear(&langs)
@@ -73,17 +105,56 @@ lang_scan :: proc() {
 		for f in files {
 			if !strings.has_suffix(strings.to_lower(f.name, context.temp_allocator), ".po") do continue
 			data, rerr := os.read_entire_file(f.fullpath, context.temp_allocator)
-			if rerr != nil do continue
-			h := po_header(string(data))
-			code := h.code != "" ? h.code : strings.trim_suffix(f.name, filepath.ext(f.name))
-			dup := false
-			for l in langs do if l.code == code do dup = true
-			if dup || code == "en" do continue
-			// The name as written (put into display order when drawn: bidi.odin).
-			append(&langs, Lang_Info{strings.clone(code), strings.clone(h.name != "" ? h.name : code), strings.clone(f.fullpath)})
+			if rerr == nil do lang_add_found(f.name, string(data), f.fullpath)
 		}
 	}
-	slice.sort_by(langs[:], proc(a, b: Lang_Info) -> bool { return a.code < b.code })
+	for f in BUILTIN_PO do lang_add_found(f.name, string(f.data), strings.concatenate({BUILTIN_PREFIX, f.name}, context.temp_allocator))
+	// The menu's order (after English): German, Finnish, the others by code, French last.
+	slice.sort_by(langs[:], proc(a, b: Lang_Info) -> bool {
+		rank :: proc(code: string) -> int {
+			switch code { case "de": return 0; case "fi": return 1; case "fr": return 3 }
+			return 2
+		}
+		ra, rb := rank(a.code), rank(b.code)
+		return ra != rb ? ra < rb : a.code < b.code
+	})
+}
+
+// A language file's text: from disk, or built in.
+@(private = "file")
+lang_read :: proc(path: string) -> (data: string, ok: bool) {
+	if strings.has_prefix(path, BUILTIN_PREFIX) {
+		for f in BUILTIN_PO do if f.name == path[len(BUILTIN_PREFIX):] do return string(f.data), true
+		return "", false
+	}
+	d, err := os.read_entire_file(path, context.temp_allocator)
+	return string(d), err == nil
+}
+
+// Language > Add a language: writes a starter file (every text, untranslated)
+// into the user's lang folder if there is none yet, and opens the folder.
+// Returns the starter file's path ("" if it couldn't be made).
+lang_add_starter :: proc() -> string {
+	dir := lang_user_dir()
+	if dir == "" do return ""
+	_ = os.make_directory_all(dir)
+	path, _ := filepath.join({dir, "new_language.po"}, context.temp_allocator)
+	if !os.exists(path) {
+		pot := ""
+		for f in BUILTIN_PO do if f.name == "ozoneuv.pot" do pot = string(f.data)
+		if os.write_entire_file(path, transmute([]u8)pot) != nil do return ""
+	}
+	open_in_file_manager(dir)
+	return path
+}
+
+// Shows a folder in Explorer / Finder / the Linux file manager (doesn't wait).
+open_in_file_manager :: proc(dir: string) {
+	cmd: []string
+	when ODIN_OS == .Windows do cmd = {"explorer", dir}
+	else when ODIN_OS == .Darwin do cmd = {"open", dir}
+	else do cmd = {"xdg-open", dir}
+	_, _ = os.process_start({command = cmd})
 }
 
 // Switches the interface to a language ("" or "en": English). problem: why
@@ -96,9 +167,9 @@ lang_set :: proc(code: string) -> (problem: string) {
 	for l in langs do if l.code == code do path = l.path
 	if path == "" && strings.has_suffix(strings.to_lower(code, context.temp_allocator), ".po") do path = code // a file named directly (autotests)
 	if path == "" do return fmt.tprintf("no language file for \"%s\" in lang/", code)
-	data, err := os.read_entire_file(path, context.temp_allocator)
-	if err != nil do return fmt.tprintf("can't read %s", path)
-	h, n := lang_load_po(string(data))
+	data, rok := lang_read(path)
+	if !rok do return fmt.tprintf("can't read %s", path)
+	h, n := lang_load_po(data)
 	if n == 0 do return fmt.tprintf("%s has no translations", filepath.base(path))
 	lang_code = strings.clone(h.code != "" ? h.code : code)
 	// Right to left: as the file says (X-OzoneUV-Direction: rtl / ltr), else by the language code.

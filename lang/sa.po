@@ -1,0 +1,208 @@
+# OzoneUV: Sanskrit (a start; most texts are still English). Devanagari is shaped by OzoneUV itself (shape.odin). docs/translating.md says how to add more.
+msgid ""
+msgstr ""
+"Project-Id-Version: OzoneUV\n"
+"Language: sa\n"
+"X-OzoneUV-Name: संस्कृतम्\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Off"
+msgstr "निष्क्रियम्"
+
+msgid "Few"
+msgstr "अल्पानि"
+
+msgid "More"
+msgstr "अधिकानि"
+
+msgid "Checker"
+msgstr "चतुरङ्गम्"
+
+msgid "Texture"
+msgstr "वयनम्"
+
+msgid "Stretch"
+msgstr "विस्तारः"
+
+msgid "Charts"
+msgstr "खण्डाः"
+
+msgid "FILE"
+msgstr "सञ्चिका"
+
+msgid "Unwrap"
+msgstr "प्रसारय"
+
+msgid "Open..."
+msgstr "उद्घाटय..."
+
+msgid "Save"
+msgstr "रक्ष"
+
+msgid "Save as..."
+msgstr "अन्यथा रक्ष..."
+
+msgid "Auto unwrap"
+msgstr "स्वयं प्रसारय"
+
+msgid "Layout image"
+msgstr "विन्यासचित्रम्"
+
+msgid "Images"
+msgstr "चित्राणि"
+
+msgid "UNWRAP"
+msgstr "प्रसारणम्"
+
+msgid "Target"
+msgstr "लक्ष्यम्"
+
+msgid "Size"
+msgstr "परिमाणम्"
+
+msgid "Padding"
+msgstr "अन्तरालम्"
+
+msgid "Empty texels between charts."
+msgstr "खण्डानां मध्ये रिक्तानि बिन्दूनि।"
+
+msgid "Density"
+msgstr "घनत्वम्"
+
+msgid "Fixed"
+msgstr "स्थिरम्"
+
+msgid "Materials"
+msgstr "द्रव्याणि"
+
+msgid "Rotate"
+msgstr "परिवर्तय"
+
+msgid "Upright"
+msgstr "ऊर्ध्वमुखम्"
+
+msgid "Strips"
+msgstr "पट्टिकाः"
+
+msgid "Straighten"
+msgstr "ऋजूकुरु"
+
+msgid "SEAMS"
+msgstr "सन्धयः"
+
+msgid "Cut by"
+msgstr "छेदकः"
+
+msgid "Pack cuts"
+msgstr "सङ्कोचच्छेदाः"
+
+msgid "Hide seams"
+msgstr "सन्धीन् गूहय"
+
+msgid "Up"
+msgstr "उपरि"
+
+msgid "FOLLOW"
+msgstr "अनुसरणम्"
+
+msgid "Feature lines"
+msgstr "लक्षणरेखाः"
+
+msgid "Cross field"
+msgstr "तिर्यक्क्षेत्रम्"
+
+msgid "Parts"
+msgstr "भागाः"
+
+msgid "Stack"
+msgstr "राशिः"
+
+msgid "Copies"
+msgstr "प्रतिलिपयः"
+
+msgid "Halves"
+msgstr "अर्धानि"
+
+msgid "Hidden faces"
+msgstr "गुप्तपृष्ठानि"
+
+msgid "VIEW"
+msgstr "दृश्यम्"
+
+msgid "Show"
+msgstr "दर्शय"
+
+msgid "Wireframe"
+msgstr "तन्तुजालम्"
+
+msgid "Seams"
+msgstr "सन्धयः"
+
+msgid "MODEL"
+msgstr "प्रतिरूपम्"
+
+msgid "Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae, .abc)"
+msgstr "अत्र प्रतिरूपं पातय (.obj, .gltf, .glb, .fbx, .dae, .abc)"
+
+msgid "Unwrapping..."
+msgstr "प्रसार्यते..."
+
+msgid "Game asset"
+msgstr "क्रीडावस्तु"
+
+msgid "All layers"
+msgstr "सर्वे स्तराः"
+
+msgid "LAYERS"
+msgstr "स्तराः"
+
+msgid "All"
+msgstr "सर्वम्"
+
+msgid "Quit"
+msgstr "निर्गच्छ"
+
+msgid "Dark"
+msgstr "कृष्णम्"
+
+msgid "Light"
+msgstr "शुक्लम्"
+
+msgid "Add a language..."
+msgstr "भाषां योजय..."
+
+msgid "File"
+msgstr "सञ्चिका"
+
+msgid "Theme"
+msgstr "वर्णविन्यासः"
+
+msgid "Language"
+msgstr "भाषा"
+
+msgid "Layout"
+msgstr "विन्यासः"
+
+msgid "RESULT"
+msgstr "फलम्"
+
+msgid "Worst"
+msgstr "निकृष्टतमम्"
+
+msgid "Packed"
+msgstr "पूरितम्"
+
+msgid "Time"
+msgstr "कालः"
+
+msgid "Click the number to type one."
+msgstr "सङ्ख्यां लेखितुं तां नुद।"
+
+msgid "Load theme file..."
+msgstr "वर्णविन्याससञ्चिकां आनय..."
+
+msgid "Open themes folder"
+msgstr "वर्णविन्यासकोशम् उद्घाटय"
+

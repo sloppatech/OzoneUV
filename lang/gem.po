@@ -1,0 +1,202 @@
+# OzoneUV: Proto-Germanic, reconstructed (a joke, and a start). docs/translating.md says how to add more.
+msgid ""
+msgstr ""
+"Project-Id-Version: OzoneUV\n"
+"Language: gem\n"
+"X-OzoneUV-Name: *Þiudiskaz\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Off"
+msgstr "Ni"
+
+msgid "Few"
+msgstr "Fawai"
+
+msgid "More"
+msgstr "Maizō"
+
+msgid "Checker"
+msgstr "Taflą"
+
+msgid "Texture"
+msgstr "Webą"
+
+msgid "Stretch"
+msgstr "Strakjaną"
+
+msgid "Charts"
+msgstr "Stukkō"
+
+msgid "FILE"
+msgstr "BŌKŌ"
+
+msgid "Unwrap"
+msgstr "Unwindaną"
+
+msgid "Open..."
+msgstr "Upanōną..."
+
+msgid "Save"
+msgstr "Nazjaną"
+
+msgid "Save as..."
+msgstr "Nazjaną swē..."
+
+msgid "Auto unwrap"
+msgstr "Silbō unwindaną"
+
+msgid "Layout image"
+msgstr "Lagabiliþą"
+
+msgid "Images"
+msgstr "Biliþō"
+
+msgid "UNWRAP"
+msgstr "UNWINDUNGŌ"
+
+msgid "Target"
+msgstr "Markō"
+
+msgid "Size"
+msgstr "Mikilī"
+
+msgid "Padding"
+msgstr "Rūmą"
+
+msgid "Empty texels between charts."
+msgstr "Tumą rūmą miþ stukkōm."
+
+msgid "Density"
+msgstr "Þikkiþō"
+
+msgid "Fixed"
+msgstr "Fastaz"
+
+msgid "Materials"
+msgstr "Timbrą"
+
+msgid "Rotate"
+msgstr "Hwerbaną"
+
+msgid "Upright"
+msgstr "Uprihtaz"
+
+msgid "Strips"
+msgstr "Rēmōz"
+
+msgid "Straighten"
+msgstr "Rihtijaną"
+
+msgid "SEAMS"
+msgstr "SAUMŌZ"
+
+msgid "Cut by"
+msgstr "Skurdiz"
+
+msgid "Pack cuts"
+msgstr "Skurdiz"
+
+msgid "Hide seams"
+msgstr "Hūdijaną saumanz"
+
+msgid "Up"
+msgstr "Upp"
+
+msgid "FOLLOW"
+msgstr "FULGANĄ"
+
+msgid "Feature lines"
+msgstr "Līnōz"
+
+msgid "Cross field"
+msgstr "Krūkijō"
+
+msgid "Parts"
+msgstr "Dailiz"
+
+msgid "Stack"
+msgstr "Stakkaz"
+
+msgid "Copies"
+msgstr "Anþarai"
+
+msgid "Halves"
+msgstr "Halbōz"
+
+msgid "Hidden faces"
+msgstr "Hulidō andwlitjō"
+
+msgid "VIEW"
+msgstr "SEHWANĄ"
+
+msgid "Show"
+msgstr "Augijaną"
+
+msgid "Wireframe"
+msgstr "Wīrą"
+
+msgid "Seams"
+msgstr "Saumōz"
+
+msgid "MODEL"
+msgstr "BILIÞĄ"
+
+msgid "Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae, .abc)"
+msgstr "Werpe biliþą hēr (.obj, .gltf, .glb, .fbx, .dae, .abc)"
+
+msgid "Unwrapping..."
+msgstr "Unwindandz..."
+
+msgid "Game asset"
+msgstr "Spilą"
+
+msgid "All layers"
+msgstr "Allai lagōz"
+
+msgid "LAYERS"
+msgstr "LAGŌZ"
+
+msgid "All"
+msgstr "Alla"
+
+msgid "Quit"
+msgstr "Lētaną"
+
+msgid "Dark"
+msgstr "Dimmaz"
+
+msgid "Light"
+msgstr "Liuhtaz"
+
+msgid "Add a language..."
+msgstr "Tungǭ aukaną..."
+
+msgid "File"
+msgstr "Bōkō"
+
+msgid "Theme"
+msgstr "Farwō"
+
+msgid "Language"
+msgstr "Tungǭ"
+
+msgid "Layout"
+msgstr "Lagą"
+
+msgid "RESULT"
+msgstr "ENDŌ"
+
+msgid "Worst"
+msgstr "Wirsistaz"
+
+msgid "Packed"
+msgstr "Fullaz"
+
+msgid "Time"
+msgstr "Tīdiz"
+
+msgid "Click the number to type one."
+msgstr "Knussijaną talą, wrītaną."
+

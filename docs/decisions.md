@@ -644,7 +644,9 @@ waifu026 (647k triangles): 131 s → 44 s; Lion 19.4 → 9.5 s. Same results.
   raygui's own button labels right too; wrap_text fills right-to-left lines from the
   right. Arabic and Hebrew fonts (Segoe UI, Arial, Tahoma; Geeza Pro / Arial Hebrew on
   macOS; Noto / DejaVu on Linux) are in the fallbacks, and fonts with most scripts come
-  last for any letter still missing (Vietnamese accents). Devanagari is still unshaped;
+  last for any letter still missing (Vietnamese accents). Devanagari is shaped by our
+  own OpenType shaper (shape.odin: GSUB / GPOS, Indic reordering; a port of HarfBuzz
+  was too large) and drawn glyph by glyph from the font, raygui labels included;
   command-line messages stay English.
 - Finnish (lang/fi.po) is complete; a translated status may leave out an argument by
   numbering the others (%[0]d), the fmt note for the unused one is dropped. Starter files

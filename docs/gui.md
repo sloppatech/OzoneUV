@@ -7,14 +7,25 @@ Light are built into the program; their files are `themes/dark.ini` and
 `themes/light.ini` in the repository. the Theme menu switches between them; the
 choice is kept in `gui.ini` (`%LOCALAPPDATA%\OzoneUV`).
 
-Your own theme is a file named `theme.ini`, looked for in this order:
+Your own themes are `.ini` files:
 
-1. next to `OzoneUV.exe`;
-2. in `%LOCALAPPDATA%\OzoneUV\` (the folder of `gui.ini`).
+- every `.ini` in a `themes` folder next to `OzoneUV.exe` or in
+  `%LOCALAPPDATA%\OzoneUV\themes\` is listed by name in the Theme menu
+  (looked for each time the menu opens; `dark.ini` and `light.ini` are left
+  out, they are built in);
+- Theme > Load theme file... uses any `.ini` from anywhere;
+- Theme > Open themes folder makes `%LOCALAPPDATA%\OzoneUV\themes\` with
+  `my_theme.ini` (the Dark theme with every key) and opens it;
+- `theme.ini` next to `OzoneUV.exe`, else in `%LOCALAPPDATA%\OzoneUV\`, is
+  listed as File (theme.ini).
 
-When one is found at start, Theme offers a third choice, File, and File is
-used as long as no other choice was stored. Switching to File re-reads the
-file.
+The theme file picked is remembered in `gui.ini` and re-read when chosen
+again.
+
+A picture behind the settings panel: Theme > Panel background image... (any
+PNG, JPG, BMP or TGA; remembered in `gui.ini`; No background image removes
+it), or a theme's `panel_image` key. It fills the panel, cropped to its shape,
+under the window background colour at `panel_image_dim`.
 
 Format: one `key = value` per line. `#` or `;` start a comment (a colour's
 own `#` right after `=` does not; put a space before a comment after a
@@ -58,6 +69,8 @@ commas).
 | `row_height` | `27` | Height of one settings line (16..80). |
 | `panel_width` | `410` | Default width of the settings panel (330..1200); double-clicking the gap resets to it. |
 | `font` | (empty) | A `.ttf` / `.otf` file. Empty: Cascadia Mono, else Consolas, else raylib's pixel font. |
+| `panel_image` | (empty) | A picture behind the settings panel (PNG, JPG, BMP, TGA); a relative path is relative to the theme file. Theme > Panel background image... overrides it. |
+| `panel_image_dim` | `0.7` | How much the background colour covers that picture, 0..1 (1: not seen). |
 
 The layout PNG written by Save keeps its fixed colours; the theme only
 changes the screen.
@@ -134,6 +147,8 @@ gets no material.
 
 ## Autotest switches (`--autotest OUT.png [MODEL] [TEXTURE]`)
 
+- `OZONE_SPINNER=<seconds>`: the busy overlay over the UV view with the ozone
+  radical (spinner.odin) at that moment of its turn, without an unwrap running.
 - `OZONE_NOUNWRAP=1`: screenshot of the model as loaded, no unwrap.
 - `OZONE_EDITTEST=1`: after the unwrap, selects the two smallest charts with
   Ctrl+click, turns them 90°, re-packs them, pins them (writes the model's

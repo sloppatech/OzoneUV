@@ -47,10 +47,10 @@ col :: proc(c: rl.Color) -> i32 { return i32(rl.ColorToInt(c)) }
 // Makes `t` the current theme (copies its colours and sizes, reloads the
 // font if its file or size changed, sets raygui's style).
 theme_set :: proc(t: Theme) {
-	font := strings.clone(t.font)
-	delete(theme.font)
+	font, image := strings.clone(t.font), strings.clone(t.panel_image)
+	delete(theme.font); delete(theme.panel_image)
 	theme = t
-	theme.font = font
+	theme.font, theme.panel_image = font, image
 	ACCENT, ACCENT_BRIGHT, ACCENT_MID, ACCENT_DIM, ACCENT_DARK = t.text, t.text_bright, t.border, t.text_dim, t.line_dim
 	PANEL, PANEL_HOVER, BLACK, SEAM = t.panel, t.panel_hover, t.background, t.seam
 	FONT_SIZE, ROW_H, SMALL_SIZE = t.font_size, t.row_height, t.small_size
@@ -127,10 +127,12 @@ theme_unload :: proc() {
 // here, when measured or drawn (right-to-left runs, Arabic letter forms:
 // bidi.odin), so file names and filled-in values show right too.
 text_width :: proc(text: string, size: f32 = FONT_SIZE) -> f32 {
+	if needs_shaping(text) do return shape_width(text, size) // Devanagari: shape.odin
 	return rl.MeasureTextEx(ui_font, strings.clone_to_cstring(display_text(text), context.temp_allocator), size, 0).x
 }
 
 draw_text :: proc(text: string, x, y: f32, size: f32 = FONT_SIZE, color := ACCENT) {
+	if needs_shaping(text) { shape_draw(text, x, y, size, color); return }
 	rl.DrawTextEx(ui_font, strings.clone_to_cstring(display_text(text), context.temp_allocator), {x, y}, size, 0, color)
 }
 
@@ -227,10 +229,29 @@ panel_button :: proc(p: ^Panel, english_label: string, tip: string, enabled := t
 	bw := w > 0 ? w : text_width(label) + 28
 	r := panel_place(p, bw)
 	if !enabled do rl.GuiDisable()
-	hit := rl.GuiButton(r, strings.clone_to_cstring(display_text(label), context.temp_allocator))
+	shape := needs_shaping(label) // raygui draws letter by letter: shaped labels are drawn here
+	hit := rl.GuiButton(r, shape ? "" : strings.clone_to_cstring(display_text(label), context.temp_allocator))
 	rl.GuiEnable()
+	if shape do shaped_label(label, r, enabled, false, true)
 	ui_tip(r, tip, enabled)
 	return hit && enabled
+}
+
+// A label raygui can't draw (shape.odin) in a control's rectangle, in the
+// colour raygui would give it: dim when off, dark on a filled (active or
+// pressed) control, bright under the mouse.
+shaped_label :: proc(text: string, r: rl.Rectangle, enabled, active, centre: bool, x: f32 = 0) {
+	m := rl.GetMousePosition()
+	hot := enabled && !ui_mouse_blocked && !rl.GuiIsLocked() && rl.CheckCollisionPointRec(m, r)
+	col := ACCENT
+	switch {
+	case !enabled: col = ACCENT_DIM
+	case active || (hot && rl.IsMouseButtonDown(.LEFT)): col = theme.text_on_text
+	case hot: col = ACCENT_BRIGHT
+	}
+	w := text_width(text)
+	tx := centre ? r.x + (r.width - w) / 2 : x
+	draw_text(text, tx, r.y + (r.height - FONT_SIZE) / 2, FONT_SIZE, col)
 }
 
 // Exclusive choice, each option as wide as its label; returns true when the
@@ -252,7 +273,9 @@ panel_choice :: proc(p: ^Panel, labels: []string, active: ^i32, tips: []string =
 		if p.x + bw > right + 0.5 && p.x > p.col + 0.5 { p.y += ROW_STEP; p.x = p.col }
 		on := active^ == i32(i)
 		b := panel_mirror(p, {p.x, p.y, bw, ROW_H})
-		rl.GuiToggle(b, strings.clone_to_cstring(display_text(l), context.temp_allocator), &on)
+		shape := needs_shaping(l)
+		rl.GuiToggle(b, shape ? "" : strings.clone_to_cstring(display_text(l), context.temp_allocator), &on)
+		if shape do shaped_label(l, b, enabled, on, true)
 		if on && active^ != i32(i) && enabled do active^ = i32(i) // clicking the active one keeps it
 		if i < len(tips) do ui_tip(b, tips[i], enabled)
 		p.x += bw + 3
@@ -271,6 +294,13 @@ panel_check :: proc(p: ^Panel, english_label: string, value: ^bool, tip: string,
 		rl.GuiSetStyle(.CHECKBOX, i32(rl.GuiControlProperty.TEXT_ALIGNMENT), i32(rl.GuiTextAlignment.TEXT_ALIGN_LEFT))
 		rl.GuiCheckBox({r.x + r.width - box, r.y + (ROW_H - box) / 2, box, box}, strings.clone_to_cstring(display_text(label), context.temp_allocator), value)
 		rl.GuiSetStyle(.CHECKBOX, i32(rl.GuiControlProperty.TEXT_ALIGNMENT), i32(rl.GuiTextAlignment.TEXT_ALIGN_RIGHT))
+	} else if needs_shaping(label) {
+		// raygui draws letter by letter: the box without its text, the label
+		// drawn here, and a click on the label toggles as raygui's would.
+		rl.GuiCheckBox({r.x, r.y + (ROW_H - box) / 2, box, box}, "", value)
+		text_r := rl.Rectangle{r.x + box, r.y, r.width - box, ROW_H}
+		if enabled && !ui_mouse_blocked && !rl.GuiIsLocked() && rl.IsMouseButtonReleased(.LEFT) && rl.CheckCollisionPointRec(rl.GetMousePosition(), text_r) do value^ = !value^
+		shaped_label(label, text_r, enabled, false, false, r.x + box + 8)
 	} else {
 		rl.GuiCheckBox({r.x, r.y + (ROW_H - box) / 2, box, box}, strings.clone_to_cstring(display_text(label), context.temp_allocator), value)
 	}
@@ -315,7 +345,7 @@ panel_slider :: proc(p: ^Panel, value: ^f32, lo, hi: f32, value_text: string, ti
 	dragging := slider_drag == id
 	if dragging {
 		if rl.IsMouseButtonDown(.LEFT) {
-			tm := clamp((m.x - track.x) / track.width, 0, 1)
+			tm := clamp((rl.GetMousePosition().x - track.x) / track.width, 0, 1) // the drag goes on outside the panel
 			value^ = slider_from_t(ui_rtl ? 1 - tm : tm, lo, hi, step, log)
 		} else do slider_drag = 0
 	}

@@ -27,13 +27,17 @@ result_items :: proc(app: ^App) -> (items: []Result_Item, title: string) {
 	}
 	result_item :: proc(out: ^[dynamic]Result_Item, label, value, tip: string, warn := false) { append(out, Result_Item{label = label, value = value, tip = tip, warn = warn}) }
 	result_item(&out, "Charts", fmt.tprintf("%d", r.chart_count), "Charts (UV islands): the pieces the surface was cut into. Fewer charts mean fewer seams; more charts can lie flatter.")
-	if app.has_result do result_item(&out, "Seams", fmt.tprintf("%.3g", r.seam_length), "The total length of all seams, in model units (metres in a metre-scale file). Every seam can show in the texture, so shorter is better at the same stretch.")
+	result_item(&out, "Seams", fmt.tprintf("%.3g", r.seam_length), "The total length of all seams, in model units (metres in a metre-scale file). Every seam can show in the texture, so shorter is better at the same stretch.")
 	result_item(&out, "Stretch", fmt.tprintf("%.3f", r.stretch_l2), "Average stretch over the surface, weighted by area: 1.000 is none. Above about 1.05 a checker shows visibly uneven squares.", r.stretch_l2 > 1.05)
 	result_item(&out, "Over 10%", fmt.tprintf("%.0f%%", r.distorted * 100), "How much of the surface is stretched or squashed by more than 10% (View > Stretch shows where: red stretched, blue squashed).", r.distorted > 0.1)
-	if app.has_result do result_item(&out, "Worst", fmt.tprintf("%.2f", r.stretch_max), "The most stretched triangle: 1.50 means its texture is drawn 50% larger in one direction than elsewhere.", r.stretch_max > 2)
+	result_item(&out, "Worst", fmt.tprintf("%.2f", r.stretch_max), "The most stretched triangle: 1.50 means its texture is drawn 50% larger in one direction than elsewhere.", r.stretch_max > 2)
+	result_item(&out, "Packed", fmt.tprintf("%.0f%%", r.utilization * 100), "How much of the texture square the charts cover (of all squares in use with UDIM or one square per material). The rest is padding and gaps: wasted texels.", r.utilization < 0.5)
+	// The file's UVs: their density at a size of 1, times the Size set now.
+	density := app.has_result ? r.texel_density : r.texel_density * f32(app.params.resolution)
+	if density > 0 do result_item(&out, "Density", fmt.tprintf("%.4g px/unit", density), "Texel density: texels per model unit at the chosen Size. Models unwrapped at the same density show their textures at the same sharpness.")
+	if r.density_lowered > 0 do result_item(&out, "Lowered", fmt.tprintf("%.6g px/unit", r.density_lowered), "Game asset with a fixed density: at the density asked for (this number) the charts don't fit the one square, so they got the largest density that fits (Density). A larger Size or a lower density keeps it.", true)
+	if !app.has_result && r.tiles > 1 do result_item(&out, "Tiles", fmt.tprintf("%d (%dx%d)", r.tiles, r.tiles_u, r.tiles_v), "Texture squares in use: UDIM tiles (1001 to the right, rows upwards).")
 	if app.has_result {
-		result_item(&out, "Packed", fmt.tprintf("%.0f%%", r.utilization * 100), "How much of the texture square the charts cover (of all squares in use with UDIM or one square per material). The rest is padding and gaps: wasted texels.", r.utilization < 0.5)
-		if r.texel_density > 0 do result_item(&out, "Density", fmt.tprintf("%.4g px/unit", r.texel_density), "Texel density: texels per model unit at the chosen Size. Models unwrapped at the same density show their textures at the same sharpness.")
 		if r.shrunk > 0 do result_item(&out, "Shrunk", fmt.tprintf("%d", r.shrunk), "Charts larger than one texture tile at this density, each scaled down to fill a tile of its own: their density is lower than the rest. A larger Size, a lower density, or a seam across them keeps the density.", true)
 		if r.fits_size > 0 {
 			result_item(&out, "Fits in", fmt.tprintf("%d px", r.fits_size), "At this density all charts fit a texture of this size, so most of this one stays empty. Click to set Size to it: the same density, fewer empty texels.", true)

@@ -5,8 +5,6 @@ package ozone
 // quick visual check in the CLI.
 
 import "core:math"
-import "core:strings"
-import stbi "vendor:stb/image"
 
 // A distinct, not too saturated colour per chart (golden-ratio hue steps).
 chart_color :: proc(i: i32) -> [4]u8 {
@@ -63,8 +61,7 @@ render_layout :: proc(m: Mesh, r: Unwrap_Result, size: int, allocator := context
 
 save_layout_png :: proc(m: Mesh, r: Unwrap_Result, size: int, path: string) -> bool {
 	px := render_layout(m, r, size, context.temp_allocator)
-	cpath := strings.clone_to_cstring(path, context.temp_allocator)
-	return stbi.write_png(cpath, i32(size), i32(size), 4, raw_data(px), i32(size * 4)) != 0
+	return save_image_rgba(path, px, size, size) // PNG, 16-bit TIFF or EXR by the extension (imagefile.odin)
 }
 
 @(private = "file")

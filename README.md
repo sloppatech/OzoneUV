@@ -19,7 +19,7 @@ seams on the model and the charts in the square, save.
 2. Run `OzoneUV.exe` and drop a model into the window (`.obj`, `.gltf`,
    `.glb`, `.fbx`, `.dae`).
 3. Press **Unwrap** (or Space). Change settings on the left; the unwrap runs
-   again by itself.
+   again by itself (turn **Auto unwrap** off to change several first).
 4. **Save** (Ctrl+S) writes `<name>_uv.<ext>` next to the model, plus
    `<name>_uv_layout.png` if **Layout PNG** is on. **Lightmap UVs** adds a
    second UV set for lightmaps; **Drop copies** leaves stacked copies out.
@@ -36,11 +36,10 @@ Grouped as in the panel. Details are in `docs/`.
 |---|---|---|
 | Size | Texture size the charts are packed for | 2K |
 | Padding | Texels between charts | 4 |
-| Density: Fixed | Texels per model unit instead of the largest that fits, so props match; charts that don't fit spill into UDIM tiles 1002, 1003... | Off |
+| Density: Fixed | Texels per model unit (4 to 65536) instead of the largest that fits, so props match. UDIM: charts that don't fit spill into tiles 1002, 1003...; Game asset: lowered where the charts wouldn't fit the square | Off |
 | Materials | Each material packed on its own: Own square (overlapping 0-1 squares) or UDIM (side by side) | Shared |
 | Seams/stretch | Fewer seams (left) or less stretch (right) | 0.4 |
 | Rotate, Upright | Let the packer turn charts; Upright keeps the model's up pointing up (bricks, wood grain, text) | Rotate on |
-| Pack cuts | Cut charts that waste space (Box Cutter); seams grow by at most 30% (Few) or 50% (More) | Few |
 | Strips: Straighten | Lay long thin charts (walls, bevels, rims, pipes) out as straight rectangles, packed horizontal, where that adds at most the set stretch (5%) | Off |
 
 **Seams**
@@ -49,6 +48,7 @@ Grouped as in the panel. Details are in `docs/`.
 |---|---|---|
 | Cut by | OzoneUV's own cutter, or xatlas for comparison | OzoneUV |
 | Extra seams: None, only mine | Use only your painted seams and the file's seams; nothing is added except the one cut a closed piece needs to lie flat | Off |
+| Pack cuts | Cut charts that waste space (Box Cutter); seams grow by at most 30% (Few) or 50% (More) | Few |
 | Hide seams | Pull seams into occluded and downward-facing places | 0.6 |
 | Up | Which axis points up in the file | Y |
 | Thin plates | Front, back and edge charts for thin pieces (a tab, a blade, a coin); frames of mitred bars cut at their joints | On |
@@ -99,25 +99,34 @@ what Save writes; the next unwrap starts afresh except for pinned charts.
 Painted seams and pins are kept next to the model as `<model>.ozoneuv` and
 come back when it is opened again. Window and pane sizes and the theme are
 remembered. Colours and sizes come from a theme (the Theme menu: Dark, Light,
-or your own `theme.ini`); see `docs/gui.md`. The interface language is chosen
+any `.ini` in a `themes` folder or loaded from anywhere, `theme.ini`; Theme >
+Open themes folder gives an example to copy; Theme > Panel background image...
+puts a picture behind the settings panel); see `docs/gui.md`. The interface language is chosen
 in the Language menu: English is built in, other languages are `.po` files in
-`lang/` (Finnish is complete; 10 more have a start: German, Japanese, Chinese, Vietnamese, Arabic, Hebrew,
-Ukrainian, Russian, French, Spanish; right-to-left and Arabic letters are
+`lang/` (built in, so they need no folder; Finnish is complete; 12 more have a start: German, Japanese, Chinese, Vietnamese, Arabic, Hebrew,
+Ukrainian, Russian, French, Spanish, Sanskrit, and as a joke Proto-Germanic;
+right-to-left, Arabic letters and Devanagari (our own OpenType shaper) are
 handled). `docs/translating.md` says how to
-add or finish one. Every slider has a box with its value: click it to type a
+add or finish one (Language > Add a language... makes a starter file). Every slider has a box with its value: click it to type a
 number (Enter applies it, Esc cancels). Size takes any size from 64 to 16384
 texels in its box (8192, 3000...). When charts overlap in UV space (stacked
 copies, mirrored halves, materials in their own squares), the UV view shows a
 Layers slider on its right: each layer holds charts that don't overlap; the one
 picked is drawn in front and the others dark, also on the model. The
 last unwrap's numbers stay in the result line above the status line; hover one
-for what it means. With UDIM tiles (fixed density, or one tile per material)
+for what it means (a loaded file's own UVs get the same numbers until the first
+unwrap). With UDIM tiles (fixed density, or one tile per material)
 the UV view shows every tile with its number; a click on the number selects
-its charts, Ctrl+arrow keys move a selection to the next tile, and Save writes
+its charts, Ctrl+arrow keys move a selection to the next tile (charts a moved
+selection lands on move out of its way, also after G / R / T; afterwards the
+tiles in use are renumbered 1001, 1002, 1003... without gaps, each with its
+charts), and Save writes
 one layout per tile (`<name>_uv_layout.1001.png`, `.1002` ...). The
 Target buttons at the top of UNWRAP set things up for either use: **Game asset**
-(one UV map, every chart in 0-1) or **UDIM (VFX)** (a fixed density spilling
+(one UV map, every chart in 0-1, also at a fixed density) or **UDIM (VFX)** (a fixed density spilling
 over tiles, each material in its own); `--target game|udim` on the command line.
+Each target keeps its last result: switching back with nothing else changed
+shows it at once.
 The Layout menu sets the panes' order (settings panel, model view, UV view, in
 any order; also the small ← → buttons in each view's title row) and mirrors the
 layout (automatic for right-to-left languages, or on / off for anyone); both
@@ -136,7 +145,7 @@ are remembered.
 ## Command line
 
 ```
-OzoneUV IN OUT [options]
+OzoneUV-cli IN OUT [options]
 ```
 
 Same settings as the GUI. Common options:
@@ -160,17 +169,29 @@ Same settings as the GUI. Common options:
 --drop-stacked-copies  leave stacked copies out of the file
 ```
 
-`OzoneUV --help` lists them all.
+`OzoneUV --help` lists them all. In the Windows release, `OzoneUV.exe` is the
+GUI (no console window) and `OzoneUV-cli.exe` the same program for the
+command line and scripts.
+
+With UDIM tiles or a fixed density, Save and the command line also write
+`<model>.udim.json`: the tiles in use, whether their numbering has gaps, the
+texel density, the file name patterns with `<UDIM>` and each chart's tile, for
+publish validators. `docs/vfx.md` has the keys, and how to keep seams out of
+sight on deforming models.
 
 ## Formats
 
-- **Read:** OBJ, glTF/GLB, FBX, Collada. `.blend` and USD through Blender
-  (see `converters.ini`).
-- **Write:** GLB, glTF, FBX (binary 7.4), OBJ: the source's objects and
+- **Read:** OBJ, glTF/GLB, FBX, Collada, Alembic (Ogawa; the first frame of
+  animated files, through its Xform transforms). `.blend` and USD through
+  Blender (see `converters.ini`).
+- **Write:** GLB, glTF, FBX (binary 7.4), OBJ, Alembic: the source's objects and
   per-face materials, positions, normals and the new UVs; glTF and FBX keep
   each object's transform. A lightmap set is UV1 / `TEXCOORD_1` / FBX UV
   layer 1, and for OBJ a second file `<name>_lightmap.obj`. See
-  `docs/export.md`.
+  `docs/export.md`. Alembic gets one PolyMesh per object in world space, with
+  indexed face-varying `uv` and normals `N` (`docs/vfx.md`).
+- **Images:** UV layouts and baked chart textures as 8-bit PNG, 16-bit TIFF
+  or half-float EXR (FILE: Images; `--layout out.tif` / `.exr`).
 - Not supported: Draco and meshopt compression in glTF; node hierarchies
   (objects are written flat, each with its world transform).
 

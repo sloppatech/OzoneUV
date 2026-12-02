@@ -7,8 +7,8 @@ NEXT:
 - Sliders: undo for settings (Ctrl+Z covers only brush strokes and UV edits), arrow keys / mouse
   wheel to nudge, double-click to reset to the default
 - The lightmap resolution in the GUI (only --lightmap on the command line)
-- HarfBuzz in Odin: port HarfBuzz (MIT) to Odin, then shape Devanagari / Indic scripts with it
-  (conjuncts like क्ष, reph, vowel signs; today their letters show unjoined)
+- Shaping (shape.odin): other Indic scripts (Bengali, Gurmukhi, Tamil...), Arabic through the
+  font's GSUB instead of presentation forms; GPOS cursive attachment
 - Languages:
   plurals (msgid_plural) instead of "chart%s"; tooltips built with fmt.tprintf aren't translated
   yet; command-line messages; finish the 10 starter files (community)
@@ -52,6 +52,8 @@ USABILITY
 - Fixed density / one square per material: no Box Cutter cuts yet; a chart larger than a tile is
   shrunk onto a tile of its own (a seam across it would keep the density)
 - Pins on the command line; editing the file's own UVs (today only the last unwrap's)
+- Alembic: read normals and face sets (materials), write Xform hierarchy and the lightmap UV set
+  (as an arbGeomParam); every frame of animated files
 - Export: node hierarchy (objects are written flat); lightmap on models of many small pieces
   (ju52: 2% of a 128 map used) needs merged charts
 

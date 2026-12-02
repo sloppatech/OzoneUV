@@ -15,9 +15,9 @@ ascii_w :: proc(s: string, allocator := context.temp_allocator) -> []u16 {
 	return out
 }
 
-OPEN_FILTER :: "Meshes and textures\x00*.obj;*.gltf;*.glb;*.fbx;*.dae;*.blend;*.usd;*.usda;*.usdc;*.usdz;*.png;*.jpg;*.jpeg;*.tga;*.bmp\x00Meshes\x00*.obj;*.gltf;*.glb;*.fbx;*.dae;*.blend;*.usd;*.usda;*.usdc;*.usdz\x00Textures (preview)\x00*.png;*.jpg;*.jpeg;*.tga;*.bmp\x00All files\x00*.*\x00"
+OPEN_FILTER :: "Meshes and textures\x00*.obj;*.gltf;*.glb;*.fbx;*.dae;*.abc;*.blend;*.usd;*.usda;*.usdc;*.usdz;*.png;*.jpg;*.jpeg;*.tga;*.bmp\x00Meshes\x00*.obj;*.gltf;*.glb;*.fbx;*.dae;*.abc;*.blend;*.usd;*.usda;*.usdc;*.usdz\x00Textures (preview)\x00*.png;*.jpg;*.jpeg;*.tga;*.bmp\x00All files\x00*.*\x00"
 
-SAVE_FILTER :: "glTF binary (.glb)\x00*.glb\x00glTF (.gltf)\x00*.gltf\x00FBX (.fbx)\x00*.fbx\x00Wavefront OBJ (.obj)\x00*.obj\x00"
+SAVE_FILTER :: "glTF binary (.glb)\x00*.glb\x00glTF (.gltf)\x00*.gltf\x00FBX (.fbx)\x00*.fbx\x00Wavefront OBJ (.obj)\x00*.obj\x00Alembic (.abc)\x00*.abc\x00"
 
 // Lets the user pick one or more files. Returned paths are allocated.
 open_files_dialog :: proc(filter := OPEN_FILTER, title := "Open a mesh (or a texture to preview on it)") -> (paths: [dynamic]string, ok: bool) {
@@ -81,3 +81,21 @@ save_file_dialog :: proc(suggested: string, filter := SAVE_FILTER, defext := "gl
 
 // Why the file dialogs can't open ("" if they can): always available here.
 dialog_unavailable :: proc() -> string { return "" }
+
+// Lets the user pick one file of the given extensions (no dots). Allocated.
+pick_file_dialog :: proc(kind: string, exts: []string, title: string) -> (path: string, ok: bool) {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, kind)
+	strings.write_byte(&b, 0)
+	for e, i in exts {
+		if i > 0 do strings.write_byte(&b, ';')
+		strings.write_string(&b, "*.")
+		strings.write_string(&b, e)
+	}
+	strings.write_string(&b, "\x00All files\x00*.*\x00")
+	paths, got := open_files_dialog(strings.to_string(b), title)
+	if !got do return
+	defer delete(paths)
+	for p in paths[1:] do delete(p)
+	return paths[0], true
+}

@@ -65,12 +65,14 @@ mesh_load :: proc(path: string) -> (m: Mesh, ok: bool) {
 		m, ok = load_fbx(path)
 	case ".dae":
 		m, ok = load_dae(path)
+	case ".abc":
+		m, ok = load_abc(path)
 	case:
 		// Everything else goes through a converter plugin (converters.odin):
 		// .blend and USD via Blender, or whatever converters.ini adds.
 		glb, cerr := convert_to_glb(path)
 		if cerr != "" {
-			mesh_load_error = fmt.tprintf("%s (OzoneUV reads .obj, .gltf, .glb, .fbx, .dae itself)", cerr)
+			mesh_load_error = fmt.tprintf("%s (OzoneUV reads .obj, .gltf, .glb, .fbx, .dae, .abc itself)", cerr)
 			return
 		}
 		m, ok = load_gltf(glb)

@@ -29,6 +29,7 @@ save_mesh :: proc(path: string, m: Mesh, uvs: [][2]f32, uv_index: []u32, opt: Ex
 	case ".gltf": return save_gltf(path, m, uvs, uv_index, binary = false, opt = opt)
 	case ".glb":  return save_gltf(path, m, uvs, uv_index, binary = true, opt = opt)
 	case ".fbx":  return save_fbx(path, m, uvs, uv_index, opt)
+	case ".abc":  return save_abc(path, m, uvs, uv_index, opt)
 	}
 	return save_obj(path, m, uvs, uv_index, opt)
 }
