@@ -1,3 +1,7 @@
+NEXT: 
+- Performance improvements
+- OS and Hardware agnostic bit-by-bit correctness of output (Linux version on a T470 should output the same as Windows version on this machine when same parameters & input)
+
 NEXT:
 - If texel density is set, ensure that UV map is filled appropriately / charts are properly resized. 
 - Density Slider and Size should be linked (e.g. if I set 2048 into density then it shoudl select that size and vice versa)

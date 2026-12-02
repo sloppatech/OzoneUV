@@ -103,8 +103,8 @@ any `.ini` in a `themes` folder or loaded from anywhere, `theme.ini`; Theme >
 Open themes folder gives an example to copy; Theme > Panel background image...
 puts a picture behind the settings panel); see `docs/gui.md`. The interface language is chosen
 in the Language menu: English is built in, other languages are `.po` files in
-`lang/` (built in, so they need no folder; Finnish is complete; 12 more have a start: German, Japanese, Chinese, Vietnamese, Arabic, Hebrew,
-Ukrainian, Russian, French, Spanish, Sanskrit, and as a joke Proto-Germanic;
+`lang/` (built in, so they need no folder; Finnish and, as a joke, Proto-Germanic are complete; 11 more have a start: German, Japanese, Chinese, Vietnamese, Arabic, Hebrew,
+Ukrainian, Russian, French, Spanish, Sanskrit;
 right-to-left, Arabic letters and Devanagari (our own OpenType shaper) are
 handled). `docs/translating.md` says how to
 add or finish one (Language > Add a language... makes a starter file). Every slider has a box with its value: click it to type a
