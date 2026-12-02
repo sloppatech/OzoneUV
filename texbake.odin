@@ -16,7 +16,6 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import rl "vendor:raylib"
-import stbi "vendor:stb/image"
 
 Bake_Image :: struct {
 	w, h: int,
@@ -107,7 +106,10 @@ save_chart_texture :: proc(app: ^App, model_path: string) -> (path: string, bake
 	any := false
 	for x in app.face_tex do if x >= 0 do any = true
 	if !any do return
-	path = strings.concatenate({strings.trim_suffix(model_path, filepath.ext(model_path)), "_texture.png"}, context.temp_allocator)
+	// FILE: Images; glTF materials can only name PNG or JPEG, so glTF keeps PNG.
+	mext := strings.to_lower(filepath.ext(model_path), context.temp_allocator)
+	ext := mext == ".gltf" || mext == ".glb" ? ".png" : IMAGE_FORMAT_EXTS[image_format]
+	path = strings.concatenate({strings.trim_suffix(model_path, filepath.ext(model_path)), "_texture", ext}, context.temp_allocator)
 	baked = true
 	cpu :: proc(tex: rl.Texture2D) -> (b: Bake_Image, img: rl.Image) {
 		img = rl.LoadImageFromTexture(tex)
@@ -181,5 +183,5 @@ texbake_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, arg
 }
 
 save_png_rgba :: proc(path: string, px: []u8, size: int) -> bool {
-	return stbi.write_png(strings.clone_to_cstring(path, context.temp_allocator), i32(size), i32(size), 4, raw_data(px), i32(size * 4)) != 0
+	return save_image_rgba(path, px, size, size)
 }

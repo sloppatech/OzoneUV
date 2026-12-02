@@ -21,6 +21,12 @@ and macOS, but not for Linux. `build_deps.sh` runs Odin's
 missing, which writes into the Odin installation.
 
 Linux also needs the X11 development files for raylib (`libx11-dev`).
+With some Odin versions on Linux (seen with `dev-2026-07` and `dev-2026-12`)
+the `vendor:raylib` library had to be built by hand before OzoneUV linked.
+
+Odin versions differ in the type of `stbi.write_png`'s stride (`c.int` in
+older ones, `c.ptrdiff_t` in newer ones); `layout.odin` and `texbake.odin`
+pass it with `auto_cast`, which builds with both.
 
 ## Continuous integration
 
@@ -51,3 +57,24 @@ Without a font file the built-in raylib font is used. `OZONE_BLENDER` and
 - Linux (amd64, arm64) and macOS (arm64, amd64): `odin check -vet` passes.
   The C libraries, the link and the self-test there are run only by the CI
   workflow.
+
+## Bit identity between machines
+
+`--uv-hash` prints SHA-256 hashes of an unwrap: the UVs' raw float bits
+(`uvs`), the UV index of every corner (`index`), the chart of every triangle
+(`charts`), and all three (`all`). Equal `charts` with different `uvs` means
+the same seams, with the flattening or packing differing in its floats.
+
+`tools/determinism.ps1` (Windows) and `tools/determinism.sh` (Linux, macOS)
+run the cases in `tools/determinism_cases.txt` (two sample models; default,
+stacking, UDIM, fixed density, feature lines, straightening, lightmap, LSCM,
+xatlas; GLB and FBX output) and write `out/determinism/hashes-<label>.txt`:
+the models' hashes, each case's UV hashes and its output file's hash.
+
+    powershell -File tools\determinism.ps1 [-Exe PATH] [-Label NAME] [-NoGpu]
+    sh tools/determinism.sh [EXE] [LABEL]
+    diff hashes-windows.txt hashes-linux.txt
+
+The first lines compare the models: they must be byte-identical copies.
+Checked on Windows (2026-12-02): two runs, and one with `-NoGpu`, gave the same
+72 hashes. Windows against Linux has not been compared yet.

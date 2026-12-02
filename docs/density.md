@@ -31,9 +31,19 @@ without stacked offset copies).
   all at T is reported (`fits_size`). In the GUI a click on "Fits in" sets
   Size to it.
 - **Errors:** more than 100 tiles.
+- **Game asset (one square):** with Target Game asset (`--target game`, then
+  `--density T`; parameter `one_square`) nothing spills into tiles. If every
+  chart fits the 0-1 square at T, T is kept (Fits in as above). If not, the
+  charts are packed as without a fixed density, at the largest scale that
+  fits, and the result reports the density asked for (`density_lowered`, the
+  result line's "Lowered") next to the one used. Turning Fixed on with Game
+  asset takes the power of two below the current density, so it fits.
+- **Switching target:** each target keeps its settings and its last result
+  while the model is loaded; switching back with nothing else changed (other
+  settings, painted seams) shows that result at once, with its chart edits.
 - **GUI:** turning Fixed on takes the current result's density (rounded to
   the nearest power of two; the slider steps through powers of two), so the next prop can be unwrapped at the same density. The
-  slider is logarithmic (0.25 to 65536 px/unit). The status line shows the
+  slider is logarithmic (4 to 65536 px/unit). The status line shows the
   density and the number of tiles.
 - **Not used with it:** cuts to pack tighter (Box Cutter) and the stable
   layout for painted seams.

@@ -11,10 +11,12 @@ package ozone
 // its end, over everything but the tooltips.
 
 import "core:math"
+import "core:os"
+import "core:path/filepath"
 import rl "vendor:raylib"
 
 @(private = "file")
-Menu_Action :: enum { None, Open, Save, Save_As, Quit, Theme, Language, Add_Language, Mirror, Pane_Move, Pane_Reset, Pane_Arrows }
+Menu_Action :: enum { None, Open, Save, Save_As, Quit, Theme, Theme_File, Theme_Load, Theme_Folder, Panel_Image, Panel_Image_None, Language, Add_Language, Mirror, Pane_Move, Pane_Reset, Pane_Arrows }
 
 @(private = "file")
 Menu_Item :: struct {
@@ -47,11 +49,26 @@ menus :: proc(app: ^App) -> []Menu {
 		Menu_Item{separator = true},
 		Menu_Item{label = "Quit", action = .Quit, enabled = true})
 	themes := make([dynamic]Menu_Item, context.temp_allocator)
-	THEME_LABELS := [Theme_Choice]string{.Dark = "Dark", .Light = "Light", .File = "File (theme.ini)"}
-	for c in Theme_Choice {
-		if c == .File && !theme_file_found && theme_choice != .File do continue
-		append(&themes, Menu_Item{label = THEME_LABELS[c], action = .Theme, arg = int(c), enabled = true, radio = true, checked = theme_choice == c})
+	// Dark, Light, theme.ini if there is one, then the theme files of the
+	// themes folders (and one loaded from elsewhere), by name.
+	append(&themes,
+		Menu_Item{label = "Dark", action = .Theme, arg = int(Theme_Choice.Dark), enabled = true, radio = true, checked = theme_choice == .Dark},
+		Menu_Item{label = "Light", action = .Theme, arg = int(Theme_Choice.Light), enabled = true, radio = true, checked = theme_choice == .Light})
+	file_on := theme_choice == .File
+	if theme_ini_path() != "" do append(&themes, Menu_Item{label = "File (theme.ini)", action = .Theme_File, arg = -1, enabled = true, radio = true, checked = file_on && theme_path == ""})
+	listed := false
+	for f, i in theme_files {
+		append(&themes, Menu_Item{label = filepath.stem(f), action = .Theme_File, arg = i, enabled = true, radio = true, checked = file_on && theme_path == f, raw = true})
+		if f == theme_path do listed = true
 	}
+	if theme_path != "" && !listed && os.exists(theme_path) do append(&themes, Menu_Item{label = filepath.stem(theme_path), action = .Theme_File, arg = -2, enabled = true, radio = true, checked = file_on, raw = true})
+	append(&themes,
+		Menu_Item{separator = true},
+		Menu_Item{label = "Load theme file...", action = .Theme_Load, enabled = true},
+		Menu_Item{label = "Open themes folder", action = .Theme_Folder, enabled = true},
+		Menu_Item{separator = true},
+		Menu_Item{label = "Panel background image...", action = .Panel_Image, enabled = true},
+		Menu_Item{label = "No background image", action = .Panel_Image_None, enabled = panel_bg_user != "", check = true, checked = panel_bg_path() == ""})
 	languages := make([dynamic]Menu_Item, context.temp_allocator)
 	append(&languages, Menu_Item{label = "English", action = .Language, arg = 0, enabled = true, radio = true, checked = lang_code == "", raw = true})
 	for l, i in langs do append(&languages, Menu_Item{label = l.name, action = .Language, arg = i + 1, enabled = true, radio = true, checked = lang_code == l.code, raw = true})
@@ -126,7 +143,11 @@ menu_frame :: proc(app: ^App) -> (busy: bool) {
 	if m.y >= 0 && m.y < menu_bar_h() do ui_mouse_blocked = true
 	for r, i in titles {
 		if !rl.CheckCollisionPointRec(m, r) do continue
-		if pressed do menu_open = menu_open == i ? -1 : i
+		if pressed {
+			menu_open = menu_open == i ? -1 : i
+			if menu_open == 2 do lang_scan() // the Language menu: files added meanwhile show up
+			if menu_open == 1 do theme_scan() // the Theme menu: theme files added meanwhile show up
+		}
 		else if menu_open >= 0 do menu_open = i // moving along the bar while a menu is open
 	}
 	if menu_open < 0 {
@@ -154,6 +175,26 @@ menu_frame :: proc(app: ^App) -> (busy: bool) {
 		case .Save_As: gui_save_as(app)
 		case .Quit: menu_quit = true
 		case .Theme: if Theme_Choice(it.arg) != theme_choice do theme_switch(app, Theme_Choice(it.arg))
+		case .Theme_File:
+			path := ""
+			if it.arg >= 0 do path = theme_files[it.arg]
+			else if it.arg == -2 do path = theme_path
+			theme_use_file(app, path)
+		case .Theme_Load:
+			if path, ok := pick_file_dialog("Theme files", {"ini"}, "Load a theme file (.ini; docs/gui.md lists the keys)"); ok {
+				theme_use_file(app, path)
+				delete(path)
+			} else if why := dialog_unavailable(); why != "" do set_status(app, "%s", why)
+		case .Theme_Folder:
+			if dir := theme_open_folder(); dir != "" do set_status(app, "Themes folder: %s. Each .ini there shows in the Theme menu; my_theme.ini is the Dark theme with every key, to copy and change.", dir)
+			else do set_status(app, "Couldn't make the themes folder in the settings folder.")
+		case .Panel_Image:
+			if path, ok := pick_file_dialog("Images", {"png", "jpg", "jpeg", "bmp", "tga"}, "A picture for behind the settings panel"); ok {
+				panel_bg_set(path)
+				set_status(app, "Panel background: %s (a theme's panel_image_dim sets how faint it is)", path)
+				delete(path)
+			} else if why := dialog_unavailable(); why != "" do set_status(app, "%s", why)
+		case .Panel_Image_None: panel_bg_set("")
 		case .Language:
 			code := it.arg == 0 ? "" : langs[it.arg - 1].code
 			if code != lang_code do lang_switch(app, code)
@@ -162,7 +203,8 @@ menu_frame :: proc(app: ^App) -> (busy: bool) {
 		case .Pane_Reset: pane_order = DEFAULT_PANES
 		case .Pane_Arrows: pane_arrows_hidden = !pane_arrows_hidden
 		case .Add_Language:
-			set_status(app, "%s", tr("A new language: copy lang/ozoneuv.pot to lang/<code>.po next to OzoneUV.exe, translate it, restart. docs/translating.md has the details."))
+			if path := lang_add_starter(); path != "" do set_status(app, "A new language: %s is opened. Rename it to <code>.po (pt_BR.po...), fill in its name and translations; it then shows in this menu. docs/translating.md has the details.", path)
+			else do set_status(app, "Couldn't make a language file in the settings folder.")
 		}
 		break
 	}

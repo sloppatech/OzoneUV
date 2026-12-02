@@ -6,19 +6,25 @@ file does not translate stays English.
 
 ## Where language files go
 
-- `lang/<code>.po` next to `OzoneUV.exe` (shipped with the release).
+- The languages that come with OzoneUV (`lang/*.po` in the repository) are
+  built into the program, so they work without a `lang` folder.
+- `lang/<code>.po` next to `OzoneUV.exe` (shipped with the release) is read
+  too, and wins over the built-in file of the same language.
 - Also read: the `lang` folder in the settings folder
   (`%LOCALAPPDATA%\OzoneUV\lang` on Windows, `~/.config/OzoneUV/lang` on
   Linux, `~/Library/Application Support/OzoneUV/lang` on macOS). There you
   can add a language without touching the program's folder. When both
   folders have the same language, the one next to the program wins.
-- OzoneUV finds the files at start. The Language menu lists them, and the
-  choice is remembered.
+- OzoneUV looks for the files at start and each time the Language menu opens,
+  so a file added meanwhile shows up without a restart. The choice is
+  remembered.
 
 ## Starting a language
 
-1. Copy `lang/ozoneuv.pot` to `lang/<code>.po`. The code is the language's
-   code, such as `ru`, `zh_CN` or `ko`.
+1. Language > Add a language... writes `new_language.po` (every text,
+   untranslated) into the settings folder's `lang` folder and opens that
+   folder. Rename it to `<code>.po`; the code is the language's code, such as
+   `ru`, `zh_CN` or `ko`. (Or copy `lang/ozoneuv.pot` to `lang/<code>.po`.)
 2. Fill in the header:
    - `Language: ru`
    - `X-OzoneUV-Name: Русский`: the name in the Language menu, in the
@@ -27,7 +33,7 @@ file does not translate stays English.
      letters. See Fonts below.
 3. Write each translation into its `msgstr ""`. Any .po editor works
    (Poedit, Weblate, Lokalize, a text editor). Save the file as UTF-8.
-4. Restart OzoneUV and choose the language in the Language menu.
+4. Open the Language menu and choose the language.
 
 ## Rules
 
@@ -96,10 +102,14 @@ anywhere else needs `tr(...)` where it is drawn.
   (ar, he, fa, ur, yi, ps...), or set with `X-OzoneUV-Direction: rtl` (or
   `ltr`) in the header. Layout > Mirror layout overrides it for anyone
   (Automatic, Left to right, Right to left).
-- Scripts that need more than that are not shaped: Devanagari (Sanskrit,
-  Hindi) conjuncts and vowel signs, and other Indic scripts, show their
-  letters unjoined.
-- Complete: Finnish (`lang/fi.po`). Started (the main labels): German, Japanese, Chinese (simplified),
-  Vietnamese, Arabic, Hebrew, Ukrainian, Russian, French, Spanish.
+- Devanagari (Sanskrit, Hindi, Marathi, Nepali) is shaped by OzoneUV's own
+  OpenType shaper (`shape.odin`, no HarfBuzz): conjuncts, half forms, reph and
+  rakar, the i-sign before its consonant, vowel signs and marks placed by the
+  font's GPOS anchors, drawn from the system's Devanagari font (Nirmala UI,
+  Kohinoor, Noto Sans Devanagari). Other Indic scripts (Bengali, Tamil...) are
+  not shaped yet.
+- Complete: Finnish (`lang/fi.po`). Started (the main labels): German, Japanese, Chinese (simplified), Sanskrit,
+  Vietnamese, Arabic, Hebrew, Ukrainian, Russian, French, Spanish, and as a
+  joke reconstructed Proto-Germanic (`gem`, *Þiudiskaz).
 - Command-line messages (`OzoneUV --help`, errors in a terminal) stay
   English.

@@ -1,0 +1,18 @@
+# Cases for tools/determinism.ps1 (Windows) and tools/determinism.sh (Linux,
+# macOS): one per line, "name | model | output extension | options".
+# Each case is unwrapped with --uv-hash; the hashes and the output file's
+# SHA-256 go into one list per machine. Compare two lists with a diff.
+default         | samples/gazebo.obj | glb |
+default-fbx     | samples/gazebo.obj | fbx |
+sphere          | samples/sphere.obj | glb |
+sphere-fbx      | samples/sphere.obj | fbx |
+stack-mirror    | samples/gazebo.obj | fbx | --stack --mirror
+udim            | samples/gazebo.obj | fbx | --target udim --density 512
+game-density    | samples/gazebo.obj | glb | --target game --density 256
+quality-1k      | samples/gazebo.obj | glb | --quality 0.8 --res 1024 --padding 8
+features        | samples/gazebo.obj | glb | --feature-lines 1 --cross-field 1 --sym-seams
+straighten      | samples/gazebo.obj | glb | --straighten --pack-cuts more
+lightmap-fbx    | samples/gazebo.obj | fbx | --lightmap
+lscm            | samples/gazebo.obj | glb | --flatten lscm
+xatlas          | samples/gazebo.obj | glb | --seams standard --flatten xatlas --pack xatlas
+xatlas-ozone    | samples/sphere.obj | fbx | --seams fast --pack ozoneuv

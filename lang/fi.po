@@ -389,16 +389,12 @@ msgstr "Levitä UV *"
 msgid "Unwrap"
 msgstr "Levitä UV"
 
-#: gui.odin:1380
-msgid "Unwrap the model with the settings below (Space or Enter). Once there is a result, changing a setting unwraps again by itself; brush strokes wait for this button (marked *), so you can paint several first."
-msgstr "Levitä malli alla olevilla asetuksilla (välilyönti tai Enter). Kun tulos on olemassa, asetuksen muuttaminen levittää uudelleen itsestään; siveltimen vedot odottavat tätä painiketta (merkitty *), joten voit maalata ensin useita."
-
 #: gui.odin:1381 menubar.odin:44
 msgid "Open..."
 msgstr "Avaa..."
 
 #: gui.odin:1381
-msgid "Open a mesh (.obj, .gltf, .glb, .fbx, .dae) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window."
+msgid "Open a mesh (.obj, .gltf, .glb, .fbx, .dae, .abc) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window."
 msgstr "Avaa malli (.obj, .gltf, .glb, .fbx, .dae) tai tekstuuri (.png, .jpg, .tga, .bmp). Voit myös pudottaa tiedostoja ikkunaan."
 
 #: gui.odin:1382 menubar.odin:45
@@ -418,12 +414,11 @@ msgid "Choose where to save the mesh with its new UVs; the layout PNG goes next 
 msgstr "Valitse, minne malli uusine UV:ineen tallennetaan; asettelu-PNG tulee sen viereen."
 
 #: gui.odin:1385
-msgid "Layout PNG"
-msgstr "Asettelu-PNG"
+msgid "Layout image"
+msgstr "Asettelukuva"
 
-#: gui.odin:1385
-msgid "Save also writes the UV layout as an image next to the model (<name>_uv_layout.png). Off: only the model file (FBX, OBJ, glTF)."
-msgstr "Tallennus kirjoittaa myös UV-asettelun kuvana mallin viereen (<nimi>_uv_layout.png). Pois: vain mallitiedosto (FBX, OBJ, glTF)."
+msgid "Save also writes the UV layout as an image next to the model (<name>_uv_layout.png, or .tif / .exr as Images says; one per UDIM tile). Off: only the model file (FBX, OBJ, glTF)."
+msgstr "Tallennus kirjoittaa myös UV-asettelun kuvana mallin viereen (<nimi>_uv_layout.png, tai .tif / .exr Kuvat-valinnan mukaan; yksi kutakin UDIM-ruutua kohden). Pois: vain mallitiedosto (FBX, OBJ, glTF)."
 
 #: gui.odin:1386
 msgid "Lightmap UVs"
@@ -457,10 +452,6 @@ msgstr "Kohde"
 msgid "What the UVs are for. Game asset: one UV map, every chart in the 0-1 square (one texture set; what game engines expect). UDIM (VFX): a fixed texel density, so the charts spill over tiles 1001, 1002... for more texels where needed; each material in its own tiles. The settings below stay editable."
 msgstr "Mihin UV:t tulevat. Pelisisältö: yksi UV-kartta, jokainen saareke 0-1-neliössä (yksi tekstuurisarja; sitä pelimoottorit odottavat). UDIM (VFX): kiinteä tekselitiheys, jolloin saarekkeet levittäytyvät ruutuihin 1001, 1002... lisätekseleitä varten siellä, missä niitä tarvitaan; jokainen materiaali omissa ruuduissaan. Alla olevia asetuksia voi yhä muokata."
 
-#: gui.odin:1396
-msgid "One UV map: all charts in the 0-1 square, as large as fits (no fixed density, materials share the square, stacked copies stay inside)."
-msgstr "Yksi UV-kartta: kaikki saarekkeet 0-1-neliössä niin suurina kuin mahtuu (ei kiinteää tiheyttä, materiaalit jakavat neliön, pinotut kopiot pysyvät sisällä)."
-
 #: gui.odin:1397
 msgid "UDIM tiles for VFX: a fixed texel density (twice the current one, a power of two, unless one is set), charts spill into 1002, 1003...; each material in its own tiles."
 msgstr "UDIM-ruudut VFX:ää varten: kiinteä tekselitiheys (kaksinkertainen nykyiseen nähden, kahden potenssi, ellei sitä ole asetettu), saarekkeet levittäytyvät ruutuihin 1002, 1003...; jokainen materiaali omissa ruuduissaan."
@@ -492,10 +483,6 @@ msgstr "Tyhjiä tekseleitä saarekkeiden välissä."
 #: gui.odin:1419 resultbar.odin:36
 msgid "Density"
 msgstr "Tiheys"
-
-#: gui.odin:1419
-msgid "Fixed texel density: texels per model unit at this size, instead of the largest that fits. Props unwrapped separately then match; charts that don't fit spill into UDIM tiles to the right (1002, 1003...). Turning it on takes the current result's density, rounded to a power of two."
-msgstr "Kiinteä tekselitiheys: tekseleitä mallin yksikköä kohden tässä koossa, suurimman mahtuvan sijaan. Erikseen levitetyt esineet täsmäävät silloin; saarekkeet, jotka eivät mahdu, levittäytyvät UDIM-ruutuihin oikealle (1002, 1003...). Päälle kytkettäessä otetaan nykyisen tuloksen tiheys pyöristettynä kahden potenssiin."
 
 #: gui.odin:1423
 msgid "Fixed"
@@ -1055,7 +1042,7 @@ msgid "UV  (the file's own)"
 msgstr "UV  (tiedoston omat)"
 
 #: gui.odin:1657
-msgid "Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae)"
+msgid "Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae, .abc)"
 msgstr "Pudota malli tähän (.obj, .gltf, .glb, .fbx, .dae)"
 
 #: gui.odin:1659
@@ -1212,10 +1199,6 @@ msgstr "Kieli"
 #: menubar.odin:76
 msgid "Layout"
 msgstr "Asettelu"
-
-#: menubar.odin:165
-msgid "A new language: copy lang/ozoneuv.pot to lang/<code>.po next to OzoneUV.exe, translate it, restart. docs/translating.md has the details."
-msgstr "Uusi kieli: kopioi lang/ozoneuv.pot tiedostoksi lang/<koodi>.po OzoneUV.exen viereen, käännä se ja käynnistä uudelleen. Tiedostossa docs/translating.md on yksityiskohdat."
 
 #: pack.odin:58
 msgid "Shared"
@@ -1454,3 +1437,96 @@ msgstr "LSCM"
 #: unwrap.odin:74
 msgid "SLIM"
 msgstr "SLIM"
+
+msgid "Unwrap the model with the settings below (Space or Enter). With Auto unwrap on, changing a setting unwraps again by itself; brush strokes always wait for this button (marked * when something is waiting), so you can paint several first."
+msgstr "Levitä malli alla olevilla asetuksilla (välilyönti tai Enter). Kun Automaattinen levitys on päällä, asetuksen muuttaminen levittää uudelleen itsestään; siveltimen vedot odottavat aina tätä painiketta (merkitty *, kun jokin odottaa), joten voit maalata ensin useita."
+
+msgid "Auto unwrap"
+msgstr "Automaattinen levitys"
+
+msgid "On (default): a changed setting unwraps again by itself. Off: changes wait for Unwrap (Space), for large models or to change several settings first."
+msgstr "Päällä (oletus): muutettu asetus levittää uudelleen itsestään. Pois: muutokset odottavat Levitä-painiketta (välilyönti), suurille malleille tai kun haluat muuttaa ensin useita asetuksia."
+
+msgid "One UV map: all charts in the 0-1 square (materials share it, stacked copies stay inside). As large as fits, or a fixed density (Density) that is lowered only where the charts wouldn't fit."
+msgstr "Yksi UV-kartta: kaikki saarekkeet 0-1-neliössä (materiaalit jakavat sen, pinotut kopiot pysyvät sisällä). Niin suurina kuin mahtuu, tai kiinteällä tiheydellä (Tiheys), jota lasketaan vain, jos saarekkeet eivät muuten mahtuisi."
+
+msgid "Fixed texel density: texels per model unit at this size, instead of the largest that fits. Props unwrapped separately then match. Target UDIM: charts that don't fit spill into tiles to the right (1002, 1003...); Game asset: everything stays in the square, at a lower density where it wouldn't fit (the result line says so). From 4 to 65536. Turning it on takes the current result's density, rounded to a power of two."
+msgstr "Kiinteä tekselitiheys: tekseleitä mallin yksikköä kohden tässä koossa, suurimman mahtuvan sijaan. Erikseen levitetyt esineet täsmäävät silloin. Kohde UDIM: saarekkeet, jotka eivät mahdu, levittäytyvät ruutuihin oikealle (1002, 1003...); Pelisisältö: kaikki pysyy neliössä, pienemmällä tiheydellä, jos se ei muuten mahtuisi (tulosrivi kertoo sen). 4:stä 65536:een. Päälle kytkettäessä otetaan nykyisen tuloksen tiheys pyöristettynä kahden potenssiin."
+
+msgid "Lowered"
+msgstr "Laskettu"
+
+msgid "Game asset with a fixed density: at the density asked for (this number) the charts don't fit the one square, so they got the largest density that fits (Density). A larger Size or a lower density keeps it."
+msgstr "Pelisisältö kiinteällä tiheydellä: pyydetyllä tiheydellä (tämä luku) saarekkeet eivät mahdu yhteen neliöön, joten ne saivat suurimman mahtuvan tiheyden (Tiheys). Suurempi koko tai pienempi tiheys säilyttää sen."
+
+msgid "Texture squares in use: UDIM tiles (1001 to the right, rows upwards)."
+msgstr "Käytössä olevat tekstuurineliöt: UDIM-ruudut (1001 oikealle, rivit ylöspäin)."
+
+msgid "Target: %s, its last result (nothing else changed)%s"
+msgstr "Kohde: %s, sen edellinen tulos (mikään muu ei muuttunut)%s"
+
+msgid "Target: game asset. One UV map at %.6g px/unit (lowered if the charts don't fit the square)"
+msgstr "Kohde: pelisisältö. Yksi UV-kartta tiheydellä %.6g px/yksikkö (lasketaan, jos saarekkeet eivät mahdu neliöön)"
+
+msgid "%s: %d chart%s; %d other chart%s moved out of the way  -  Ctrl+Z undoes it"
+msgstr "%[0]s: %[1]d saareketta; %[3]d muuta saareketta siirtyi tieltä  -  Ctrl+Z kumoaa"
+
+msgid "%s: %d chart%s; they overlap %d other chart%s (no free space for them in this tile or the ones to its right)  -  Ctrl+Z undoes it"
+msgstr "%[0]s: %[1]d saareketta; ne ovat %[3]d muun saarekkeen päällä (niille ei ole vapaata tilaa tässä ruudussa eikä sen oikealla puolella olevissa)  -  Ctrl+Z kumoaa"
+
+msgid "Moved %d chart%s to tile %d; %d chart%s there moved out of the way  -  Ctrl+Z undoes it"
+msgstr "%[0]d saareketta siirretty ruutuun %[2]d; %[3]d siellä ollutta saareketta siirtyi tieltä  -  Ctrl+Z kumoaa"
+
+msgid "A new language: %s is opened. Rename it to <code>.po (pt_BR.po...), fill in its name and translations; it then shows in this menu. docs/translating.md has the details."
+msgstr "Uusi kieli: %s on avattu. Nimeä se muotoon <koodi>.po (pt_BR.po...), täytä sen nimi ja käännökset; se näkyy sitten tässä valikossa. Tiedostossa docs/translating.md on yksityiskohdat."
+
+msgid "Couldn't make a language file in the settings folder."
+msgstr "Kielitiedostoa ei voitu tehdä asetuskansioon."
+
+msgid "Load theme file..."
+msgstr "Lataa teematiedosto..."
+
+msgid "Open themes folder"
+msgstr "Avaa teemakansio"
+
+msgid "Panel background image..."
+msgstr "Paneelin taustakuva..."
+
+msgid "No background image"
+msgstr "Ei taustakuvaa"
+
+msgid "Panel background: %s (a theme's panel_image_dim sets how faint it is)"
+msgstr "Paneelin tausta: %s (teeman panel_image_dim määrää, kuinka himmeä se on)"
+
+msgid "Can't load the panel background image %s"
+msgstr "Paneelin taustakuvaa %s ei voi ladata"
+
+msgid "Themes folder: %s. Each .ini there shows in the Theme menu; my_theme.ini is the Dark theme with every key, to copy and change."
+msgstr "Teemakansio: %s. Jokainen siellä oleva .ini näkyy Teema-valikossa; my_theme.ini on Tumma teema kaikkine avaimineen kopioitavaksi ja muutettavaksi."
+
+msgid "Couldn't make the themes folder in the settings folder."
+msgstr "Teemakansiota ei voitu tehdä asetuskansioon."
+
+msgid "Images"
+msgstr "Kuvat"
+
+msgid "PNG"
+msgstr "PNG"
+
+msgid "TIFF 16"
+msgstr "TIFF 16"
+
+msgid "EXR"
+msgstr "EXR"
+
+msgid "8-bit PNG (default)."
+msgstr "8-bittinen PNG (oletus)."
+
+msgid "16-bit RGBA TIFF, uncompressed."
+msgstr "16-bittinen RGBA-TIFF, pakkaamaton."
+
+msgid "OpenEXR, half float RGBA, uncompressed, linear colour."
+msgstr "OpenEXR, puolitarkka liukuluku RGBA, pakkaamaton, lineaarinen väri."
+
+msgid "The format of the images Save writes (UV layouts, baked chart textures): PNG (8 bit), TIFF with 16 bits per channel, or OpenEXR (half float, linear colour), as many studio publish checks want. Baked textures for glTF stay PNG (glTF materials name only PNG and JPEG)."
+msgstr "Tallennuksen kirjoittamien kuvien muoto (UV-asettelut, paistetut saarekekuvat): PNG (8 bittiä), TIFF 16 bitillä kanavaa kohden tai OpenEXR (puolitarkka liukuluku, lineaarinen väri), kuten monet studioiden julkaisutarkistukset vaativat. glTF:n paistetut tekstuurit pysyvät PNG:nä (glTF-materiaalit nimeävät vain PNG:n ja JPEG:n)."

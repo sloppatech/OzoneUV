@@ -64,6 +64,8 @@ App :: struct {
 	last_params:   Unwrap_Params,
 	job:           ^Job,
 	rerun:         bool,
+	auto_unwrap:   bool, // a changed setting unwraps again by itself (FILE: Auto unwrap)
+	target_mem:    [Target]Target_Memory, // each target's last settings and result (targets.odin)
 	pending_drop:  []string, // meshes dropped while a job was running
 	view:          View,
 	tiles:         f32,
@@ -256,9 +258,13 @@ build_gpu :: proc(app: ^App) {
 	m := &app.mesh
 	r, has_uv := displayed(app)
 	// Layers: charts that don't overlap each other share one (layers.odin).
-	delete(app.layer_of)
-	app.layer_of, app.layer_count = nil, 0
-	if has_uv do app.layer_of, app.layer_count = chart_layers(m^, r^)
+	// Not while charts are being moved (G / R / T): every frame would redo it (the
+	// layers stay as they were); the build when the edit ends does.
+	if app.edit.mode == .None {
+		delete(app.layer_of)
+		app.layer_of, app.layer_count = nil, 0
+		if has_uv do app.layer_of, app.layer_count = chart_layers(m^, r^)
+	}
 	if app.layer_count >= 2 && app.layer >= i32(app.layer_count) do app.layer = -1 // kept while there are no layers (unwrapping), so it survives a re-unwrap
 	if app.view == .Hidden && (app.vis == nil || app.vis_up != app.params.up) {
 		delete(app.vis)
@@ -625,6 +631,7 @@ load_mesh :: proc(app: ^App, path: string) {
 	chart_edit_destroy(&app.edit) // selection, UV edits and pins (chartedit.odin)
 	if app.has_result do unwrap_result_destroy(&app.result)
 	if app.has_original do unwrap_result_destroy(&app.original)
+	target_memory_clear(app) // the targets' results were of the old model
 	app.has_result = false
 	app.mesh = m
 	app.has_mesh = true
@@ -717,14 +724,14 @@ poll_job :: proc(app: ^App) {
 	// The numbers stay in the result line (resultbar.odin); the status line says it's done.
 	set_status(app, "Unwrapped in %.2fs%s  -  the line above has the numbers (hover one for what it means)  -  Ctrl+S: save", app.result.ms / 1000, pinned)
 	// Settings changed meanwhile: run again. Brush strokes wait for Unwrap (the artist paints several first).
-	if app.rerun || app.params != app.last_params do start_job(app)
+	if app.rerun || (app.auto_unwrap && app.params != app.last_params) do start_job(app)
 }
 
 // <name>_uv in the format that was loaded when OzoneUV can write it, else GLB.
 default_out_path :: proc(mesh_path: string) -> string {
 	dir, stem := filepath.dir(mesh_path), filepath.stem(mesh_path)
 	ext := strings.to_lower(filepath.ext(mesh_path), context.temp_allocator)
-	if ext != ".obj" && ext != ".gltf" && ext != ".glb" && ext != ".fbx" do ext = ".glb"
+	if ext != ".obj" && ext != ".gltf" && ext != ".glb" && ext != ".fbx" && ext != ".abc" do ext = ".glb"
 	p, _ := filepath.join({dir, strings.concatenate({stem, "_uv", ext}, context.temp_allocator)}, context.temp_allocator)
 	return p
 }
@@ -732,7 +739,7 @@ default_out_path :: proc(mesh_path: string) -> string {
 // Writes the mesh with its new UVs, and (if wanted) the layout PNG next to it.
 save_output :: proc(app: ^App, path: string) {
 	if !app.has_result do return
-	layout := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), "_layout.png"}, context.temp_allocator)
+	layout := strings.concatenate({strings.trim_suffix(path, filepath.ext(path)), "_layout", IMAGE_FORMAT_EXTS[image_format]}, context.temp_allocator) // FILE: Images (imagefile.odin)
 	// Textures dropped on charts: baked into <name>_uv_texture.png, which the model's material uses (texbake.odin).
 	tex_path, baked, ok_tex := save_chart_texture(app, path)
 	opt: Export_Options
@@ -751,6 +758,11 @@ save_output :: proc(app: ^App, path: string) {
 	// The painted marks go with the saved model too (opening it later brings them back).
 	if ok && (app.marks.version > 0 || len(app.edit.pins) > 0) do _ = save_marks_and_pins(app, path)
 	tex_note := baked ? (ok_tex ? fmt.tprintf(", %s", filepath.base(tex_path)) : fmt.tprintf("  (FAILED to write %s)", filepath.base(tex_path))) : ""
+	// UDIM tiles or a fixed density: a report for pipelines (<model>.udim.json, udimreport.odin).
+	if ok && udim_report_wanted(app.result, app.last_params) {
+		rep := write_udim_report(&app.result, app.last_params, app.mesh_path, path, app.save_png ? layout : "")
+		tex_note = rep != "" ? fmt.tprintf("%s, %s", tex_note, filepath.base(rep)) : fmt.tprintf("%s  (FAILED to write the UDIM report)", tex_note)
+	}
 	if !app.save_png {
 		if ok do set_status(app, "Saved %s%s", filepath.base(path), tex_note)
 		else do set_status(app, "FAILED to save %s", path)
@@ -956,7 +968,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	defer delete(theme_problems)
 	defer theme_unload()
 
-	app := App{params = DEFAULT_UNWRAP, layer = -1, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true, straighten_limit = STRAIGHTEN_LIMIT}
+	app := App{params = DEFAULT_UNWRAP, layer = -1, tiles = 1, show_seams = true, brush = {radius = 0.03}, sel_face = -1, save_png = true, straighten_limit = STRAIGHTEN_LIMIT, auto_unwrap = true}
 	frame_model(&app)
 	app.checker = make_checker()
 	// The logo: window icon, and drawn in the empty model view and the status bar.
@@ -982,6 +994,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 	if autotest_texture != "" do load_paths(&app, {autotest_texture}) // autotest: preview this texture
 
 	autotest := autotest_out != ""
+	spinner_test := autotest && os.get_env("OZONE_SPINNER", context.temp_allocator) != ""
 	autotest_stem := strings.trim_suffix(autotest_out, ".png")
 	// The layout of the last session (not in autotests: their pictures stay the same).
 	if !autotest {
@@ -996,6 +1009,8 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			if prefs.split > 0 && prefs.split < 1 do pane_split = prefs.split
 			if prefs.mirror >= 1 && prefs.mirror <= 3 do mirror_mode = Mirror_Mode(int(prefs.mirror) - 1)
 			if prefs.arrows >= 1 do pane_arrows_hidden = prefs.arrows >= 2
+			if prefs.auto_unwrap >= 1 do app.auto_unwrap = prefs.auto_unwrap < 2
+			if prefs.images >= 1 && prefs.images <= 3 do image_format = Image_Format(int(prefs.images) - 1)
 			// The panes' order: each pane once.
 			if prefs.panes[0] >= 1 {
 				o: [3]Pane
@@ -1011,7 +1026,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			}
 		}
 	}
-	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split, theme = f32(theme_choice) + 1, language = lang_code, mirror = f32(mirror_mode) + 1, panes = {f32(pane_order[0]) + 1, f32(pane_order[1]) + 1, f32(pane_order[2]) + 1}, arrows = pane_arrows_hidden ? 2 : 1})
+	defer if !autotest do gui_prefs_save({window = {f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, panel_w = pane_panel_w, split = pane_split, theme = f32(theme_choice) + 1, language = lang_code, mirror = f32(mirror_mode) + 1, panes = {f32(pane_order[0]) + 1, f32(pane_order[1]) + 1, f32(pane_order[2]) + 1}, arrows = pane_arrows_hidden ? 2 : 1, auto_unwrap = app.auto_unwrap ? 1 : 2, images = f32(image_format) + 1, theme_file = theme_path, background = panel_bg_user})
 	frame, phase := 0, 0
 
 	for !rl.WindowShouldClose() {
@@ -1251,7 +1266,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		// Re-run automatically once a control is released.
 		// Brush strokes don't count: they wait for Unwrap (Space), so several can be painted first.
 		changed := app.params != app.last_params
-		if app.has_result && app.job == nil && changed && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
+		if app.auto_unwrap && app.has_result && app.job == nil && changed && !rl.IsMouseButtonDown(.LEFT) do start_job(&app)
 
 		sw, sh := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 		pane_panel_w = clamp(pane_panel_w, 330, max(sw - 14 - 18 - 12 - 12 - 2 * 260, 330)) // the window may have shrunk
@@ -1355,7 +1370,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if wheel != 0 && in_uv {
 			// Zoom about the point under the cursor.
 			before := screen_to_uv(&app, area_uv, mouse)
-			app.uv_zoom = clamp(app.uv_zoom * math.pow(f32(1.15), wheel), 0.25, 200)
+			app.uv_zoom = clamp(app.uv_zoom * math.pow(f32(1.15), wheel), 0.25 / f32(max(app.uv_extent.x, app.uv_extent.y, 1)), 200) // out far enough for every UDIM tile
 			after := screen_to_uv(&app, area_uv, mouse)
 			app.uv_pan += before - after
 		}
@@ -1373,7 +1388,9 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.panel_scroll = 0
 		}
 		rl.BeginScissorMode(i32(area_p.x), i32(area_p.y), i32(area_p.width), i32(area_p.height))
-		if !rl.CheckCollisionPointRec(mouse, area_p) do rl.GuiLock() // parts scrolled out of sight
+		panel_blocked_before := ui_mouse_blocked
+		panel_bg_draw(&app, area_p) // a picture behind the panel (Theme menu, or the theme's panel_image)
+		if !rl.CheckCollisionPointRec(mouse, area_p) { rl.GuiLock(); ui_mouse_blocked = true } // parts scrolled out of sight (under the result line too): no hover, no tooltips
 		p := panel_begin(area_p.x, area_p.y - app.panel_scroll, area_p.width)
 		ozone := app.params.mode == .Ozone
 		free := ozone && !app.params.only_my_seams // automatic seams allowed
@@ -1383,14 +1400,24 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		ui_why = "load a mesh first"
 		panel_section(&p, "FILE")
 		strokes_waiting := app.has_mesh && app.marks.version != app.last_marks
-		if panel_button(&p, strokes_waiting ? "Unwrap *" : "Unwrap", "Unwrap the model with the settings below (Space or Enter). Once there is a result, changing a setting unwraps again by itself; brush strokes wait for this button (marked *), so you can paint several first.", app.has_mesh) do start_job(&app)
-		if panel_button(&p, "Open...", "Open a mesh (.obj, .gltf, .glb, .fbx, .dae) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window.") do gui_open(&app)
+		settings_waiting := app.has_result && !app.auto_unwrap && app.params != app.last_params
+		if panel_button(&p, strokes_waiting || settings_waiting ? "Unwrap *" : "Unwrap", "Unwrap the model with the settings below (Space or Enter). With Auto unwrap on, changing a setting unwraps again by itself; brush strokes always wait for this button (marked * when something is waiting), so you can paint several first.", app.has_mesh) do start_job(&app)
+		if panel_button(&p, "Open...", "Open a mesh (.obj, .gltf, .glb, .fbx, .dae, .abc) or a texture (.png, .jpg, .tga, .bmp). You can also drop files into the window.") do gui_open(&app)
 		if panel_button(&p, "Save", "Save the mesh with its new UVs next to the original, as <name>_uv in the same format (GLB for formats OzoneUV can't write), and, with Layout PNG on, the UV layout as <name>_uv_layout.png (Ctrl+S).", app.has_result) do save_output(&app, default_out_path(app.mesh_path))
 		if panel_button(&p, "Save as...", "Choose where to save the mesh with its new UVs; the layout PNG goes next to it.", app.has_result) do gui_save_as(&app)
-
-		panel_check(&p, "Layout PNG", &app.save_png, "Save also writes the UV layout as an image next to the model (<name>_uv_layout.png). Off: only the model file (FBX, OBJ, glTF).")
+		// The Save options in two columns under the buttons, Auto unwrap first.
+		panel_newline(&p)
+		p.x = p.col
+		panel_check(&p, "Auto unwrap", &app.auto_unwrap, "On (default): a changed setting unwraps again by itself. Off: changes wait for Unwrap (Space), for large models or to change several settings first.")
+		panel_check(&p, "Layout image", &app.save_png, "Save also writes the UV layout as an image next to the model (<name>_uv_layout.png, or .tif / .exr as Images says; one per UDIM tile). Off: only the model file (FBX, OBJ, glTF).")
 		panel_check(&p, "Lightmap UVs", &app.save_lightmap, "Save also writes a second UV set for lightmaps: no overlaps (no stacking), packed for 128 texels with 2 texels between charts. FBX: UV layer 1, glTF: TEXCOORD_1; OBJ holds one set, so it goes into <name>_lightmap.obj. Saving takes as long as one more unwrap.")
 		panel_check(&p, "Drop copies", &app.drop_copies, "Save leaves out the faces of stacked copies (Copies, hidden faces stacked), e.g. for a bake mesh where only the originals should be baked.", app.has_result && app.result.face_stacked != nil)
+		panel_field(&p, "Images", "The format of the images Save writes (UV layouts, baked chart textures): PNG (8 bit), TIFF with 16 bits per channel, or OpenEXR (half float, linear colour), as many studio publish checks want. Baked textures for glTF stay PNG (glTF materials name only PNG and JPEG).")
+		{
+			f := i32(image_format)
+			panel_choice(&p, IMAGE_FORMAT_NAMES, &f, {"8-bit PNG (default).", "16-bit RGBA TIFF, uncompressed.", "OpenEXR, half float RGBA, uncompressed, linear colour."})
+			image_format = Image_Format(f)
+		}
 		panel_section(&p, "UNWRAP")
 		ui_why = "needs OzoneUV seams and packer"
 		own_packer := ozone && app.params.packer == .Ozone
@@ -1399,7 +1426,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		{
 			t := i32(target_of(app.params))
 			if panel_choice(&p, TARGET_NAMES, &t, {
-				"One UV map: all charts in the 0-1 square, as large as fits (no fixed density, materials share the square, stacked copies stay inside).",
+				"One UV map: all charts in the 0-1 square (materials share it, stacked copies stay inside). As large as fits, or a fixed density (Density) that is lowered only where the charts wouldn't fit.",
 				"UDIM tiles for VFX: a fixed texel density (twice the current one, a power of two, unless one is set), charts spill into 1002, 1003...; each material in its own tiles.",
 			}, own_packer) {
 				apply_target(&app, Target(t))
@@ -1422,18 +1449,22 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			app.params.padding = int(math.round(pad))
 		}
 		ui_why = "needs OzoneUV seams and packer"
-		panel_field(&p, "Density", "Fixed texel density: texels per model unit at this size, instead of the largest that fits. Props unwrapped separately then match; charts that don't fit spill into UDIM tiles to the right (1002, 1003...). Turning it on takes the current result's density, rounded to a power of two.", own_packer)
+		panel_field(&p, "Density", "Fixed texel density: texels per model unit at this size, instead of the largest that fits. Props unwrapped separately then match. Target UDIM: charts that don't fit spill into tiles to the right (1002, 1003...); Game asset: everything stays in the square, at a lower density where it wouldn't fit (the result line says so). From 4 to 65536. Turning it on takes the current result's density, rounded to a power of two.", own_packer)
 		{
 			fixed := app.params.density > 0
 			was := fixed
 			panel_check(&p, "Fixed", &fixed, "Off (default): charts are as large as fits one square. On: this many texels per model unit (per metre in a metre-scale file).", own_packer)
 			if fixed && !was {
 				d := app.has_result && app.result.texel_density > 0 ? app.result.texel_density : 512
-				app.params.density = math.pow(2, math.round(math.log2(d))) // the nearest power of two
+				if target_of(app.params) == .Game {
+					// A game asset stays in its square: the power of two below the density that fills it.
+					app.params.one_square = true
+					app.params.density = max(math.pow(2, math.floor(math.log2(d))), 4)
+				} else do app.params.density = max(math.pow(2, math.round(math.log2(d))), 4) // the nearest power of two
 			}
 			if !fixed do app.params.density = 0
 			if fixed {
-				panel_slider(&p, &app.params.density, 0.25, 65536, fmt.tprintf("%.6g px/unit", app.params.density), "Texels per model unit at this size. The slider steps through powers of two (32, 64, 128...); a typed number is kept as it is.", own_packer, widest = "65536 px/unit", step = 1, log = true)
+				panel_slider(&p, &app.params.density, 4, 65536, fmt.tprintf("%.6g px/unit", app.params.density), "Texels per model unit at this size. The slider steps through powers of two (32, 64, 128...); a typed number is kept as it is.", own_packer, widest = "65536 px/unit", step = 1, log = true)
 			}
 		}
 		ui_why = "the model has fewer than two materials"
@@ -1456,17 +1487,6 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		panel_check(&p, "Rotate", &app.params.rotate, "Let the packer turn charts (any angle that packs tighter). Off: every chart keeps the direction it was flattened in.")
 		ui_why = "needs Rotate"
 		panel_check(&p, "Upright", &app.params.upright, "Turn charts so the model's up points up in the UV map: for bricks, wood grain, text. Charts lying flat (tops, bottoms) still turn freely.", app.params.rotate)
-		ui_why = why_free
-		panel_field(&p, "Pack cuts", "Cut charts that hold the packing back (Box Cutter, Limper et al. 2018): long or L-shaped charts are split where it packs tighter. OzoneUV seams only.", free)
-		{
-			pc := i32(app.params.pack_cuts)
-			panel_choice(&p, PACK_CUT_NAMES, &pc, {
-				"No extra cuts.",
-				"Cuts that pack tighter, adding at most 30% seam length (default).",
-				"More cuts, adding at most 50% seam length.",
-			}, free)
-			app.params.pack_cuts = Pack_Cuts(pc)
-		}
 		ui_why = "needs OzoneUV seams (SEAMS, Cut by)"
 		panel_field(&p, "Strips", "Long thin charts (walls, bevels, rims cut open, pipes) are laid out straight, as rectangles, and packed horizontal, for trim sheets and tiling textures. Only where it adds little stretch: a strip from a leaning wall unrolls as an arc. OzoneUV seams.", ozone)
 		{
@@ -1495,6 +1515,17 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			none := app.params.only_my_seams
 			panel_check(&p, "None, only mine", &none, "Unwrap with exactly the seams you placed: painted ones, and the file's (From the file). No seams for stretch, packing, parts, plates or halves. A piece that can't lie flat at all (closed like a ball, a ring with two open ends, a handle) still gets the one cut it needs; the status bar counts them.", ozone)
 			app.params.only_my_seams = none
+		}
+		ui_why = why_free
+		panel_field(&p, "Pack cuts", "Cut charts that hold the packing back (Box Cutter, Limper et al. 2018): long or L-shaped charts are split where it packs tighter. OzoneUV seams only.", free)
+		{
+			pc := i32(app.params.pack_cuts)
+			panel_choice(&p, PACK_CUT_NAMES, &pc, {
+				"No extra cuts.",
+				"Cuts that pack tighter, adding at most 30% seam length (default).",
+				"More cuts, adding at most 50% seam length.",
+			}, free)
+			app.params.pack_cuts = Pack_Cuts(pc)
 		}
 		ui_why = why_free
 		panel_field(&p, "Hide seams", "How hard seams are pulled into places that are rarely seen: occluded, facing down, in creases. 0 = ignore visibility.", free)
@@ -1623,7 +1654,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 
 		app.panel_h = panel_end(&p) - (area_p.y - app.panel_scroll)
 		ui_why = ""
-		rl.GuiUnlock()
+		rl.GuiUnlock(); ui_mouse_blocked = panel_blocked_before
 		rl.EndScissorMode()
 		if app.panel_h > area_p.height {
 			// Scroll bar.
@@ -1660,7 +1691,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 		if !app.has_mesh {
 			ls := min(f32(220), area3.width * 0.4)
 			rl.DrawTexturePro(app.logo, {0, 0, f32(app.logo.width), f32(app.logo.height)}, {area3.x + area3.width / 2 - ls / 2, area3.y + area3.height / 2 - ls - 30, ls, ls}, {}, 0, rl.WHITE)
-			draw_text_centred(tr("Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae)"), area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
+			draw_text_centred(tr("Drop a mesh here (.obj, .gltf, .glb, .fbx, .dae, .abc)"), area3.x + area3.width / 2, area3.y + area3.height / 2, 20, ACCENT_MID)
 		} else {
 			hint := tr(brushing ? "drag: paint   right-drag: orbit   Ctrl+wheel or + -: size   Ctrl+Z: undo   Esc: off" : "click: select   drag: orbit   right-drag: pan   wheel: zoom   F: reset")
 			// Each hint stays inside its own view.
@@ -1672,7 +1703,7 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			draw_text(uv_hint, area_uv.x + 10, area_uv.y + area_uv.height - 24, SMALL_SIZE, ACCENT_DIM)
 			rl.EndScissorMode()
 		}
-		if app.job != nil {
+		if app.job != nil || spinner_test { // spinner_test: autotest OZONE_SPINNER=1 shows this overlay
 			rl.DrawRectangleRec(area_uv, {0, 0, 0, 190})
 			cx, cy := area_uv.x + area_uv.width / 2, area_uv.y + area_uv.height / 2
 			draw_text_centred(tr("Unwrapping..."), cx, cy - 30, 24, ACCENT)
@@ -1680,6 +1711,10 @@ gui :: proc(initial_file := "", autotest_out := "", autotest_texture := "") {
 			bw: f32 = 320
 			rl.DrawRectangleLinesEx({cx - bw / 2, cy, bw, 18}, 1, ACCENT_MID)
 			rl.DrawRectangleRec({cx - bw / 2 + 3, cy + 3, (bw - 6) * clamp(p, 0, 1), 12}, ACCENT)
+			// The ozone radical turns beside the bar while the unwrap runs (spinner.odin).
+			spin_t := rl.GetTime()
+			if spinner_test do if v, vok := strconv.parse_f64(os.get_env("OZONE_SPINNER", context.temp_allocator)); vok do spin_t = v // a fixed moment
+			ozone_spinner_draw(cx, cy - 100, 72, spin_t)
 		}
 
 		// Status bar
@@ -1824,33 +1859,3 @@ in_layer :: proc(app: ^App, r: ^Unwrap_Result, has_uv: bool, t: int) -> bool {
 	return ch >= 0 && int(ch) < len(app.layer_of) && app.layer_of[ch] == app.layer
 }
 
-// The Target buttons: settings for a game asset (one UV map) or for UDIM
-// tiles (VFX). None: the settings match neither (changed by hand).
-Target :: enum i32 { Game, Udim, None }
-TARGET_NAMES := []string{"Game asset", "UDIM (VFX)"}
-
-target_of :: proc(p: Unwrap_Params) -> Target {
-	if p.density == 0 && p.material_squares == .Off && !p.stack_offset do return .Game
-	if p.density > 0 do return .Udim // a fixed density spills into tiles (each material in its own or not)
-	return .None
-}
-
-apply_target :: proc(app: ^App, t: Target) {
-	switch t {
-	case .Game:
-		app.params.density = 0
-		app.params.material_squares = .Off
-		app.params.stack_offset = false
-		set_status(app, "%s", tr("Target: game asset. One UV map: every chart in the 0-1 square, as large as fits"))
-	case .Udim:
-		// Twice the density that fills one square now (a power of two): about four tiles.
-		if app.params.density <= 0 {
-			d: f32 = 512
-			if app.has_result && app.result.texel_density > 0 do d = app.result.texel_density * 2
-			app.params.density = math.pow(2, math.round(math.log2(d)))
-		}
-		app.params.material_squares = .Udim
-		set_status(app, "Target: UDIM tiles at %.6g px/unit (Density sets how many tiles: higher, more texels and tiles)", app.params.density)
-	case .None:
-	}
-}

@@ -54,6 +54,7 @@ Unwrap_Params :: struct {
 	density:    f32,              // texels per model unit at `resolution`; 0 = the largest that fits one square
 	material_weight: [MAX_MATERIAL_WEIGHTS]f32, // per material: texel area factor (0 = 1, normal)
 	material_squares: Material_Squares, // each material packed on its own: own 0-1 square, or UDIM tiles side by side
+	one_square: bool,             // with a fixed density: everything in the 0-1 square (Target: Game asset); charts that don't fit at the density get the largest one that fits instead of spilling into tiles
 	stack_tile: Stack_Tile,       // with stack_offset: where copies go (U + 1, V + 1)
 	straighten: f32,         // > 0: strips (walls, bevels, rims cut open) laid straight if that adds at most this much stretch (0.05 = 5%) (straighten.odin)
 	darts: bool,             // a dart (slit) instead of a split where that is enough and cheaper (cut.odin)
@@ -176,6 +177,7 @@ Unwrap_Result :: struct {
 	straightened: int,  // strips laid straight (straighten.odin)
 	shrunk:       int,  // fixed density: charts larger than a tile, scaled down to fit one (packer.odin)
 	fits_size:    int,  // fixed density, one tile: the smallest power-of-two size the charts span (0: not measured)
+	density_lowered: f32, // one_square: the fixed density asked for, which didn't fit the square (texel_density is the one used); 0: not lowered
 	lscm_failed:  int,  // charts LSCM could not flatten (kept xatlas's shape)
 	slim_iterations: int, // total SLIM iterations over all charts
 	slim_tutte:      int, // charts where SLIM had to start from Tutte (LSCM had flips)
@@ -631,7 +633,33 @@ result_from_mesh_uvs :: proc(m: Mesh) -> (r: Unwrap_Result, ok: bool) {
 		unwrap_result_destroy(&r)
 		return {}, false
 	}
-	r.utilization = min(r.uv_area, 1) // overlapping charts count twice: only a rough figure
+	// The same numbers as after an unwrap (the result line): seams are mesh
+	// edges whose two triangles have different UVs on them; tiles are the UDIM
+	// squares the charts lie in (by each chart's lower corner).
+	Edge_Uv :: struct { a, b: u32 } // the UV ids at the edge's lower and higher vertex
+	seen := make(map[[2]u32]Edge_Uv, len(m.indices), context.temp_allocator)
+	for t in 0 ..< triangle_count(m) do for k in 0 ..< 3 {
+		c0, c1 := 3 * t + k, 3 * t + (k + 1) % 3
+		v0, v1 := m.indices[c0], m.indices[c1]
+		u0, u1 := r.uv_index[c0], r.uv_index[c1]
+		if v0 > v1 { v0, v1 = v1, v0; u0, u1 = u1, u0 }
+		key := [2]u32{v0, v1}
+		if e, found := seen[key]; found {
+			if r.uvs[e.a] != r.uvs[u0] || r.uvs[e.b] != r.uvs[u1] do r.seam_length += linalg.length(m.positions[v1] - m.positions[v0])
+		} else do seen[key] = {u0, u1}
+	}
+	lo := make([][2]f32, r.chart_count, context.temp_allocator)
+	for &l in lo do l = {1e30, 1e30}
+	for ch, t in r.face_chart do for k in 0 ..< 3 do lo[ch] = linalg.min(lo[ch], r.uvs[r.uv_index[3 * t + k]])
+	tiles := make(map[[2]i32]bool, 16, context.temp_allocator)
+	for l in lo do tiles[{i32(math.floor(l.x + 1e-4)), i32(math.floor(l.y + 1e-4))}] = true
+	r.tiles = max(len(tiles), 1)
+	tu, tv: [2]i32 = {1 << 30, -(1 << 30)}, {1 << 30, -(1 << 30)}
+	for k in tiles { tu = {min(tu[0], k.x), max(tu[1], k.x)}; tv = {min(tv[0], k.y), max(tv[1], k.y)} }
+	r.tiles_u, r.tiles_v = int(tu[1] - tu[0] + 1), int(tv[1] - tv[0] + 1)
+	r.utilization = r.uv_area / f32(r.tiles) // overlapping charts count twice: only a rough figure
+	// Texel density at a texture size of 1 (the result line multiplies by Size).
+	r.texel_density = r.surface_area > 0 ? math.sqrt(r.uv_area / r.surface_area) : 0
 	return r, true
 }
 

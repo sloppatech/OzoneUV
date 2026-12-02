@@ -10,7 +10,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 
-OPEN_EXTS :: []string{"obj", "gltf", "glb", "fbx", "dae", "blend", "usd", "usda", "usdc", "usdz", "png", "jpg", "jpeg", "tga", "bmp"}
+OPEN_EXTS :: []string{"obj", "gltf", "glb", "fbx", "dae", "abc", "blend", "usd", "usda", "usdc", "usdz", "png", "jpg", "jpeg", "tga", "bmp"}
 
 @(private = "file")
 dialog_tool_state: enum { Unknown, Zenity, Kdialog, Osascript, None }
@@ -128,4 +128,30 @@ save_file_dialog :: proc(suggested: string, defext := "glb", title := "Save unwr
 	if !ok do return
 	if filepath.ext(out) == "" do return strings.concatenate({out, ".", defext}), true
 	return strings.clone(out), true
+}
+
+// Lets the user pick one file of the given extensions (no dots). Allocated.
+pick_file_dialog :: proc(kind: string, exts: []string, title: string) -> (path: string, ok: bool) {
+	patterns := strings.builder_make(context.temp_allocator)
+	for e, i in exts {
+		if i > 0 do strings.write_byte(&patterns, ' ')
+		strings.write_string(&patterns, "*.")
+		strings.write_string(&patterns, e)
+	}
+	out: string
+	switch dialog_tool() {
+	case .Zenity:
+		out, ok = run_dialog({"zenity", "--file-selection", strings.concatenate({"--title=", title}, context.temp_allocator),
+			strings.concatenate({"--file-filter=", kind, " | ", strings.to_string(patterns)}, context.temp_allocator), "--file-filter=All files | *"})
+	case .Kdialog:
+		out, ok = run_dialog({"kdialog", "--title", title, "--getopenfilename", ".", strings.concatenate({strings.to_string(patterns), "|", kind}, context.temp_allocator)})
+	case .Osascript:
+		out, ok = run_dialog({"osascript", "-e", strings.concatenate({"return POSIX path of (choose file with prompt ", applescript_quote(title), ")"}, context.temp_allocator)})
+	case .Unknown, .None:
+		return
+	}
+	if !ok do return
+	p := strings.trim_space(out)
+	if p == "" do return "", false
+	return strings.clone(p), true
 }

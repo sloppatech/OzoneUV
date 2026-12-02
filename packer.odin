@@ -524,6 +524,20 @@ pack_ozone :: proc(m: Mesh, c: Uv_Charts, params: Unwrap_Params, r: ^Unwrap_Resu
 	// A fixed texel density, or one square per material: packed tile by tile
 	// (no cuts for packing, no stable layout).
 	tiled := params.density > 0 || (params.material_squares != .Off && len(m.face_material) == len(c.face_chart))
+	if tiled && params.one_square && params.density > 0 && params.material_squares == .Off {
+		// Game asset with a fixed density: kept where every chart fits the
+		// square at it; else the largest density that fits (density_lowered).
+		err := pack_tiled(m, c, params, r, layout)
+		if err == "" && r.tiles <= 1 && r.shrunk == 0 do return ""
+		delete(r.uvs); delete(r.uv_index); delete(r.face_chart)
+		r.uvs, r.uv_index, r.face_chart = nil, nil, nil
+		r.shrunk, r.fits_size = 0, 0
+		largest := params
+		largest.density = 0
+		err = pack_ozone(m, c, largest, r, layout, stable)
+		if err == "" do r.density_lowered = params.density
+		return err
+	}
 	if tiled do return pack_tiled(m, c, params, r, layout)
 	if params.pack_cuts != .Off && !params.only_my_seams && !stable { // only my seams: no cuts for packing either
 		refined, n_cuts, seam_ratio := box_cut(m, c, params)

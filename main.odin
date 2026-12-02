@@ -27,8 +27,8 @@ main :: proc() {
 
 USAGE :: `OzoneUV [FILE]                  open the GUI (optionally with a mesh or texture)
 OzoneUV IN OUT [options]        unwrap IN and write OUT
-    IN:  .obj .gltf .glb .fbx .dae (others through converters.ini, e.g. .blend)
-    OUT: .glb .gltf .fbx .obj (by extension)
+    IN:  .obj .gltf .glb .fbx .dae .abc (others through converters.ini, e.g. .blend)
+    OUT: .glb .gltf .fbx .obj .abc (by extension)
 OzoneUV --selftest              run the built-in tests
 OzoneUV --describe FILE         list a model's objects and materials
 OzoneUV --make-test OUT.obj [cube|sphere] [N]   write a test mesh
@@ -41,10 +41,11 @@ Packing
   --pack-cuts C        off | few (default) | more: cut charts that hold the
                        packing back; seams grow by at most 30% / 50%
   --layout PNG         also write the UV layout as an image
-  --target game|udim   game: one UV map, all charts in 0-1 (no fixed density,
-                       materials share the square); udim: VFX tiles, a fixed
-                       density (512 unless --density says) and each material
-                       in its own UDIM tiles
+  --target game|udim   game: one UV map, all charts in 0-1 (materials share the
+                       square; with --density after it, that density where
+                       the charts fit the square, else the largest that fits);
+                       udim: VFX tiles, a fixed density (512 unless --density
+                       says) and each material in its own UDIM tiles
   --density T          fixed texel density: T texels per model unit at --res
                        (e.g. 1024 for 10.24 px/cm in a metre-scale file);
                        charts that don't fit spill into UDIM tiles 1002, 1003...
@@ -60,6 +61,8 @@ Export
   --lightmap-padding P texels between lightmap charts (default 2, at least 2)
   --drop-stacked-copies  leave the faces of stacked copies out of the file
                        (e.g. for a bake mesh)
+  --uv-hash            print SHA-256 hashes of the UVs, UV indices and charts
+                       (to compare builds and machines bit for bit)
 
 Seams
   --quality Q          0 = fewest seams .. 1 = least stretch (default 0.4)
@@ -136,6 +139,7 @@ cli :: proc(args: []string) -> int {
 	// unwrap options are parsed.
 	lightmap_res, lightmap_pad := 0, LIGHTMAP_PADDING // 0: no lightmap UVs
 	drop_copies := false
+	uv_hash := false
 	rest := make([dynamic]string, 0, len(args), context.temp_allocator)
 	for i := 2; i < len(args); i += 1 {
 		switch args[i] {
@@ -147,6 +151,7 @@ cli :: proc(args: []string) -> int {
 		case "--lightmap-padding":
 			if i + 1 < len(args) { lightmap_pad, _ = strconv.parse_int(args[i + 1]); i += 1 }
 		case "--drop-stacked-copies": drop_copies = true
+		case "--uv-hash": uv_hash = true // SHA-256 of the UVs (uvhash.odin)
 		case: append(&rest, args[i])
 		}
 	}
@@ -205,9 +210,11 @@ cli :: proc(args: []string) -> int {
 	defer unwrap_result_destroy(&r)
 	r.ms = time.duration_milliseconds(time.tick_since(t0))
 	fmt.println(describe_result(r))
+	if uv_hash do fmt.println(uv_hash_lines(r))
 	if r.tiles > 1 || params.density > 0 || params.material_squares != .Off {
 		fmt.printfln("texel density %.4g texels per unit at %d; %d texture square(s), UDIM tiles 1001..%d (%d x %d)", r.texel_density, params.resolution, r.tiles, udim_number((r.tiles_v - 1) * 10 + r.tiles_u - 1), r.tiles_u, r.tiles_v)
 		if r.shrunk > 0 do fmt.printfln("%d chart(s) larger than one tile at this density, each scaled down to fill a tile of its own (lower density there)", r.shrunk)
+		if r.density_lowered > 0 do fmt.printfln("--target game: at %.6g texels per unit the charts don't fit one square; %.4g used (the largest that fits)", r.density_lowered, r.texel_density)
 		if r.fits_size > 0 do fmt.printfln("at this density the charts fit a %d texel texture: --res %d leaves fewer texels empty", r.fits_size, r.fits_size)
 	}
 	if os.get_env("OZONE_TILECHECK", context.temp_allocator) != "" {
@@ -276,6 +283,11 @@ cli :: proc(args: []string) -> int {
 		if !wrote_ok { fmt.eprintln("cannot write", layout); return 1 }
 		if n_png > 1 do fmt.printfln("wrote %d UDIM tile layouts as %s (each tile in use: its number in place of 1001)", n_png, filepath.base(udim_path(layout, 1001)))
 		else do fmt.println("wrote", layout)
+	}
+	if udim_report_wanted(r, params) {
+		rep := write_udim_report(&r, params, in_path, out_path, layout)
+		if rep == "" { fmt.eprintln("cannot write", udim_report_path(out_path)); return 1 }
+		fmt.println("wrote", rep)
 	}
 	return 0
 }
@@ -387,9 +399,10 @@ parse_unwrap_options :: proc(args: []string) -> (params: Unwrap_Params, layout: 
 		case "--target":
 			// As the GUI's Target buttons; options after it can change single settings.
 			switch next(args, &i) {
-			case "game": params.density, params.material_squares, params.stack_offset = 0, .Off, false
+			case "game": params.density, params.material_squares, params.stack_offset, params.one_square = 0, .Off, false, true
 			case "udim":
 				params.material_squares = .Udim
+				params.one_square = false
 				if params.density <= 0 do params.density = 512
 			case: return params, layout, "--target takes game or udim", false, weights
 			}
@@ -543,6 +556,11 @@ selftest :: proc() -> int {
 	layers_selftest(check, &failures)
 	target_selftest(check, &failures)
 	panes_selftest(check, &failures)
+	udim_close_selftest(check, &failures)
+	udim_report_selftest(check, &failures)
+	imagefile_selftest(check, &failures)
+	alembic_selftest(check, &failures)
+	shape_selftest(check, &failures)
 	weld_cracks_selftest(check, &failures)
 	gpu_selftest(check, &failures)
 	hidden_selftest(check, &failures)

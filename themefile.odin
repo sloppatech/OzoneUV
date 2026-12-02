@@ -50,6 +50,8 @@ Theme :: struct {
 	row_height:  f32, // one settings line
 	panel_width: f32, // the settings panel's default width
 	font:        string, // a .ttf/.otf file; empty: Cascadia Mono, Consolas, else the pixel font
+	panel_image: string, // a picture behind the settings panel (a path; relative: to the theme file); empty: none
+	panel_image_dim: f32, // how much the panel's background colour covers it, 0..1 (text stays readable)
 }
 
 THEME_DARK :: Theme{
@@ -82,6 +84,7 @@ THEME_DARK :: Theme{
 	small_size = 15,
 	row_height = 27,
 	panel_width = 410,
+	panel_image_dim = 0.7,
 }
 
 THEME_DARK_INI :: #load("themes/dark.ini", string)
@@ -128,6 +131,8 @@ theme_keys := [?]Theme_Key{
 	{"row_height", .Number, offset_of(Theme, row_height), 16, 80},
 	{"panel_width", .Number, offset_of(Theme, panel_width), 330, 1200},
 	{"font", .Text, offset_of(Theme, font), 0, 0},
+	{"panel_image", .Text, offset_of(Theme, panel_image), 0, 0},
+	{"panel_image_dim", .Number, offset_of(Theme, panel_image_dim), 0, 1},
 }
 
 // A colour: #RRGGBB, #RRGGBBAA, or 3 or 4 numbers 0..255 (spaces or commas).
@@ -217,14 +222,70 @@ strip_theme_comment :: proc(line: string) -> string {
 	return strings.trim_space(line)
 }
 
-// The theme file in use: theme.ini next to the program, else in the settings folder. "" when none.
-theme_file_path :: proc(allocator := context.temp_allocator) -> string {
-	exe_dir := filepath.dir(os.args[0])
-	if p, _ := filepath.join({exe_dir, "theme.ini"}, allocator); os.exists(p) do return p
+// A theme file picked in the Theme menu (one of theme_files, or loaded from
+// anywhere); "" = theme.ini as found by theme_ini_path. Owned; remembered in gui.ini.
+theme_path: string
+// The theme files in the themes folders (next to the program and in the
+// settings folder), found when the Theme menu opens. Owned.
+theme_files: [dynamic]string
+
+// theme.ini next to the program, else in the settings folder. "" when none.
+theme_ini_path :: proc(allocator := context.temp_allocator) -> string {
+	if p, _ := filepath.join({exe_dir(), "theme.ini"}, allocator); os.exists(p) do return p
 	if dir, err := os.user_config_dir(context.temp_allocator); err == nil && dir != "" {
 		if p, _ := filepath.join({dir, "OzoneUV", "theme.ini"}, allocator); os.exists(p) do return p
 	}
 	return ""
+}
+
+// The theme file in use: the one picked, else theme.ini. "" when none.
+theme_file_path :: proc(allocator := context.temp_allocator) -> string {
+	if theme_path != "" && os.exists(theme_path) do return theme_path
+	return theme_ini_path(allocator)
+}
+
+// The folder for the user's theme files: themes/ in the settings folder.
+theme_user_dir :: proc(allocator := context.temp_allocator) -> string {
+	dir, err := os.user_config_dir(allocator)
+	if err != nil || dir == "" do return ""
+	p, _ := filepath.join({dir, "OzoneUV", "themes"}, allocator)
+	return p
+}
+
+// Finds the .ini files in themes/ next to the program and in the settings
+// folder (dark.ini and light.ini are built in and left out).
+theme_scan :: proc() {
+	for f in theme_files do delete(f)
+	clear(&theme_files)
+	dirs: [2]string
+	dirs[0], _ = filepath.join({exe_dir(), "themes"}, context.temp_allocator)
+	dirs[1] = theme_user_dir()
+	for dir in dirs {
+		if dir == "" || !os.exists(dir) do continue
+		files, err := os.read_all_directory_by_path(dir, context.temp_allocator)
+		if err != nil do continue
+		for f in files {
+			name := strings.to_lower(f.name, context.temp_allocator)
+			if !strings.has_suffix(name, ".ini") || name == "dark.ini" || name == "light.ini" do continue
+			append(&theme_files, strings.clone(f.fullpath))
+		}
+	}
+}
+
+// Theme > Open themes folder: makes the user's themes folder with an example
+// to copy (my_theme.ini, the Dark theme with every key) and opens it.
+theme_open_folder :: proc() -> string {
+	dir := theme_user_dir()
+	if dir == "" do return ""
+	_ = os.make_directory_all(dir)
+	example, _ := filepath.join({dir, "my_theme.ini"}, context.temp_allocator)
+	has_ini := false
+	if files, err := os.read_all_directory_by_path(dir, context.temp_allocator); err == nil {
+		for f in files do if strings.has_suffix(strings.to_lower(f.name, context.temp_allocator), ".ini") do has_ini = true
+	}
+	if !has_ini do _ = os.write_entire_file(example, transmute([]u8)string(THEME_DARK_INI))
+	open_in_file_manager(dir)
+	return dir
 }
 
 // The theme for a choice: built-in Dark or Light, or the theme file (Dark if
@@ -236,10 +297,12 @@ theme_for :: proc(choice: Theme_Choice) -> (t: Theme, problems: string) {
 	case .Light: _ = theme_parse(&t, THEME_LIGHT_INI, "light.ini")
 	case .File:
 		path := theme_file_path()
-		if path == "" do return t, "no theme.ini found (next to the program or in the settings folder)"
+		if path == "" do return t, "no theme file found (theme.ini next to the program or in the settings folder, or Theme > Load theme file)"
 		data, err := os.read_entire_file(path, context.temp_allocator)
 		if err != nil do return t, fmt.tprintf("cannot read %s", path)
 		problems = theme_parse(&t, string(data), filepath.base(path))
+		// A picture named relative to the theme file.
+		if t.panel_image != "" && !filepath.is_abs(t.panel_image) do t.panel_image, _ = filepath.join({filepath.dir(path), t.panel_image}, context.temp_allocator)
 	}
 	return
 }
@@ -298,7 +361,6 @@ theme_file_found: bool
 // The GUI's theme at start. Autotests: Dark, or OZONE_THEME=light|file.
 // Returns what was wrong in a theme file ("" if nothing).
 gui_theme_start :: proc(autotest: bool) -> string {
-	theme_file_found = theme_file_path() != ""
 	choice := Theme_Choice.Dark
 	if autotest {
 		switch os.get_env("OZONE_THEME", context.temp_allocator) {
@@ -307,8 +369,11 @@ gui_theme_start :: proc(autotest: bool) -> string {
 		}
 	} else {
 		prefs, _ := gui_prefs_load()
+		if prefs.theme_file != "" do theme_path = strings.clone(prefs.theme_file)
+		if prefs.background != "" do panel_bg_set(prefs.background)
 		choice = theme_startup_choice(prefs.theme)
 	}
+	theme_file_found = theme_file_path() != ""
 	// The language first: the theme's font is loaded with its letters.
 	lang_scan()
 	prefs, _ := gui_prefs_load()
@@ -329,6 +394,7 @@ theme_switch :: proc(app: ^App, choice: Theme_Choice) {
 	app.checker = make_checker()
 	build_gpu(app)
 	if problems != "" do set_status(app, "Theme: %s", problems)
+	else if choice == .File do set_status(app, "Theme: %s", filepath.base(theme_file_path()))
 	else do set_status(app, "Theme: %s", tr(THEME_NAMES[choice]))
 }
 
@@ -340,4 +406,12 @@ lang_switch :: proc(app: ^App, code: string) {
 	theme_apply() // the font, with the language's letters
 	if problem != "" do set_status(app, "Language: %s", problem)
 	else do set_status(app, "Language: %s", lang_name())
+}
+
+// Theme menu: use a theme file ("" = theme.ini), reloaded also when already in use.
+theme_use_file :: proc(app: ^App, path: string) {
+	p := strings.clone(path) // path may be theme_path itself
+	delete(theme_path)
+	theme_path = p
+	theme_switch(app, .File)
 }

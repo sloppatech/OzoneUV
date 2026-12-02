@@ -338,7 +338,9 @@ chart_edit_new_result :: proc(app: ^App) -> string {
 	for u in e.undo do delete(u)
 	clear(&e.undo)
 	for i := len(e.order) - 1; i >= 0; i -= 1 do if e.order[i] == .Edit do ordered_remove(&e.order, i)
-	return pins_apply(app)
+	note := pins_apply(app)
+	if udim_layout(app) do compact_tiles(app) // pinned charts back in far tiles: no gaps
+	return note
 }
 
 // ---------------------------------------------------------------------------
@@ -405,10 +407,25 @@ edit_end :: proc(app: ^App, keep: bool) {
 		set_status(app, "%s cancelled", tr(EDIT_NAMES[mode]))
 		return
 	}
+	// UDIM: charts the selection now lies on make room for it.
+	pushed, push_ok, closed := 0, true, 0
+	if udim_layout(app) {
+		if sel := chart_selection(app); sel != nil {
+			lo, hi := bounds_of(app.result.uvs, e.verts)
+			pushed, push_ok = push_aside(app, sel, tile_of((lo + hi) / 2))
+			closed = compact_tiles(app) // UDIM numbering without gaps
+			_ = closed
+		}
+	}
 	refresh_pins_of_selection(app, false)
 	measure_after_edit(app)
+	build_gpu(app) // also the layers, not rebuilt during the move
 	n, _ := selection_size(app)
-	set_status(app, "%s: %d chart%s  -  Ctrl+Z undoes it; L pins, so the next unwrap keeps them there", tr(EDIT_NAMES[mode]), n, n == 1 ? "" : "s")
+	switch {
+	case pushed > 0 && push_ok: set_status(app, "%s: %d chart%s; %d other chart%s moved out of the way  -  Ctrl+Z undoes it", tr(EDIT_NAMES[mode]), n, n == 1 ? "" : "s", pushed, pushed == 1 ? "" : "s")
+	case pushed > 0: set_status(app, "%s: %d chart%s; they overlap %d other chart%s (no free space for them in this tile or a new one)  -  Ctrl+Z undoes it", tr(EDIT_NAMES[mode]), n, n == 1 ? "" : "s", pushed, pushed == 1 ? "" : "s")
+	case: set_status(app, "%s: %d chart%s  -  Ctrl+Z undoes it; L pins, so the next unwrap keeps them there", tr(EDIT_NAMES[mode]), n, n == 1 ? "" : "s")
+	}
 }
 
 // Turns the selection by a quarter (dir +1: counter-clockwise).
@@ -716,23 +733,150 @@ edit_to_tile :: proc(app: ^App, d: [2]int) {
 	edit_push_undo(app)
 	shift := [2]f32{f32(to.x - from.x), f32(to.y - from.y)}
 	for v in verts do uvs[v] += shift
-	fixed := make([]bool, len(sel), context.temp_allocator)
-	for s, i in sel do fixed[i] = !s
-	hits := charts_overlapping(app.result, fixed, app.params.resolution, app.params.padding, to)
-	overlap := false
-	for h, i in hits do if h && i < len(sel) && sel[i] do overlap = true
-	packed := false
-	if overlap {
+	// The charts there move out of the selection's way (push_aside); where they
+	// find no room, the selection goes into the tile's free space instead.
+	pushed, push_ok := push_aside(app, sel, to)
+	overlap := pushed > 0
+	packed := push_ok
+	if overlap && !push_ok {
 		_, ok := pack_into_free_space(&app.result, sel, app.params.resolution, app.params.padding, app.params.rotate, to)
 		packed = ok
 	}
+	// UDIM numbering without gaps: a tile left empty, or one far off, closes up.
+	compact_tiles(app)
+	lo2, hi2 := bounds_of(uvs, verts)
+	to = tile_of((lo2 + hi2) / 2) // where the selection is now
 	refresh_pins_of_selection(app, false)
 	measure_after_edit(app)
 	build_gpu(app)
 	n, _ := selection_size(app)
 	switch {
 	case !overlap: set_status(app, "Moved %d chart%s to tile %d  -  Ctrl+Z undoes it", n, n == 1 ? "" : "s", tile_udim(to))
+	case push_ok: set_status(app, "Moved %d chart%s to tile %d; %d chart%s there moved out of the way  -  Ctrl+Z undoes it", n, n == 1 ? "" : "s", tile_udim(to), pushed, pushed == 1 ? "" : "s")
 	case packed: set_status(app, "Moved %d chart%s to tile %d, into its free space  -  Ctrl+Z undoes it", n, n == 1 ? "" : "s", tile_udim(to))
 	case: set_status(app, "Moved %d chart%s to tile %d: they overlap charts there (no free space big enough; T scales them down)  -  Ctrl+Z undoes it", n, n == 1 ? "" : "s", tile_udim(to))
 	}
+}
+
+// A UDIM layout (more than one tile, or Target UDIM): moved charts may land
+// on others.
+udim_layout :: proc(app: ^App) -> bool { return app.has_result && (app.result.tiles > 1 || target_of(app.params) == .Udim) }
+
+// The charts of `tile` that the selection now lies on move out of its way:
+// into that tile's free space, else into the next tile to the right with room
+// (UDIMs grow right). Stacked copies stay where they are (they share texels on
+// purpose). pushed: how many had to move; ok: false when they found no room
+// (then nothing moved).
+push_aside :: proc(app: ^App, sel: []bool, tile: [2]int) -> (pushed: int, ok: bool) {
+	r := &app.result
+	n := len(sel)
+	stacked := make([]bool, n, context.temp_allocator)
+	if r.face_stacked != nil do for ch, t in r.face_chart do if ch >= 0 && int(ch) < n && t < len(r.face_stacked) && r.face_stacked[t] do stacked[ch] = true
+	// Quick test first (rasterising every chart at the texture size takes long):
+	// only charts whose bounding box, grown by the padding, meets the
+	// selection's can be in its way.
+	lo := make([][2]f32, n, context.temp_allocator)
+	hi := make([][2]f32, n, context.temp_allocator)
+	for i in 0 ..< n { lo[i] = {max(f32), max(f32)}; hi[i] = {-max(f32), -max(f32)} }
+	for ch, t in r.face_chart do if ch >= 0 && int(ch) < n do for k in 0 ..< 3 {
+		uv := r.uvs[r.uv_index[3 * t + k]]
+		lo[ch] = linalg.min(lo[ch], uv); hi[ch] = linalg.max(hi[ch], uv)
+	}
+	slo, shi := [2]f32{max(f32), max(f32)}, [2]f32{-max(f32), -max(f32)}
+	for s, i in sel do if s && lo[i].x <= hi[i].x { slo = linalg.min(slo, lo[i]); shi = linalg.max(shi, hi[i]) }
+	grow := f32(app.params.padding + 1) / f32(max(app.params.resolution, 16))
+	near := false
+	for i in 0 ..< n {
+		if sel[i] || stacked[i] || lo[i].x > hi[i].x do continue
+		if lo[i].x <= shi.x + grow && hi[i].x >= slo.x - grow && lo[i].y <= shi.y + grow && hi[i].y >= slo.y - grow { near = true; break }
+	}
+	if !near do return 0, true
+	hits := charts_overlapping(r^, sel, app.params.resolution, app.params.padding, tile)
+	moving := make([]bool, n, context.temp_allocator)
+	for h, i in hits do if h && i < n && !sel[i] && !stacked[i] { moving[i] = true; pushed += 1 }
+	if pushed == 0 do return 0, true
+	// This tile's free space, else a fresh tile after the last one in use.
+	if _, placed := pack_into_free_space(r, moving, app.params.resolution, app.params.padding, app.params.rotate, tile); placed do return pushed, true
+	_, used := chart_tiles(r)
+	last := 0
+	for t in used do last = max(last, tile_udim(t) - 1001)
+	if last + 1 >= 100 do return pushed, false
+	fresh := [2]int{(last + 1) % 10, (last + 1) / 10}
+	if _, placed := pack_into_free_space(r, moving, app.params.resolution, app.params.padding, app.params.rotate, fresh); placed do return pushed, true
+	return pushed, false
+}
+
+// UDIM numbering without gaps: the tiles holding charts are renumbered in
+// UDIM order as 1001, 1002, 1003... (ten per row), each chart moved with its
+// tile. Run after every chart edit in a UDIM layout, so a tile emptied by a
+// move (or a selection sent to a far tile) leaves no hole. Stacked copies are
+// left where they are (moved by U + 1 / V + 1 on purpose, outside the tiles in
+// use). Returns how many tiles moved.
+compact_tiles :: proc(app: ^App) -> (moved: int) {
+	r := &app.result
+	n := 0
+	for ch in r.face_chart do n = max(n, int(ch) + 1)
+	if n == 0 do return 0
+	verts := make([][dynamic]u32, n, context.temp_allocator)
+	stacked := make([]bool, n, context.temp_allocator)
+	seen := make([]bool, len(r.uvs), context.temp_allocator)
+	for ch, t in r.face_chart do if ch >= 0 {
+		if r.face_stacked != nil && t < len(r.face_stacked) && r.face_stacked[t] do stacked[ch] = true
+		for k in 0 ..< 3 {
+			v := r.uv_index[3 * t + k]
+			if seen[v] do continue
+			seen[v] = true
+			if verts[ch] == nil do verts[ch] = make([dynamic]u32, context.temp_allocator)
+			append(&verts[ch], v)
+		}
+	}
+	tile := make([][2]int, n, context.temp_allocator)
+	used: [100]bool
+	for vs, ch in verts {
+		if len(vs) == 0 || stacked[ch] do continue
+		lo, hi := bounds_of(r.uvs, vs[:])
+		tile[ch] = tile_of((lo + hi) / 2)
+		used[tile[ch].y * 10 + tile[ch].x] = true
+	}
+	// Old tile (by UDIM order) -> its place in the gapless sequence.
+	to: [100][2]int
+	k := 0
+	for i in 0 ..< 100 do if used[i] {
+		to[i] = {k % 10, k / 10}
+		if to[i] != {i % 10, i / 10} do moved += 1
+		k += 1
+	}
+	if moved == 0 do return 0
+	for vs, ch in verts {
+		if len(vs) == 0 || stacked[ch] do continue
+		old := tile[ch]
+		nt := to[old.y * 10 + old.x]
+		d := [2]f32{f32(nt.x - old.x), f32(nt.y - old.y)}
+		if d != {} do for v in vs do r.uvs[v] += d
+	}
+	return
+}
+
+
+udim_close_selftest :: proc(check: proc(failures: ^int, ok: bool, what: string, args: ..any), failures: ^int) {
+	fmt.println("UDIM tiles close up")
+	// Three one-triangle charts in 1001, 1002, 1003; the one in 1002 is moved up to 1012.
+	app: App
+	r := &app.result
+	r.uvs = make([][2]f32, 9, context.temp_allocator)
+	r.uv_index = make([]u32, 9, context.temp_allocator)
+	r.face_chart = make([]i32, 3, context.temp_allocator)
+	for c in 0 ..< 3 {
+		r.face_chart[c] = i32(c)
+		for k in 0 ..< 3 {
+			r.uv_index[3 * c + k] = u32(3 * c + k)
+			r.uvs[3 * c + k] = {f32(c) + 0.2 + 0.3 * f32(k % 2), 0.2 + 0.3 * f32(k / 2)}
+		}
+	}
+	for k in 3 ..< 6 do r.uvs[k].y += 1
+	closed := compact_tiles(&app)
+	t2 := tile_of(r.uvs[6])
+	t1 := tile_of(r.uvs[3])
+	// 1001, 1003, 1012 in use: renumbered 1001, 1002, 1003.
+	check(failures, closed == 2 && t2 == {1, 0} && t1 == {2, 0}, "gapless numbering: 1003 becomes 1002 (%v), 1012 becomes 1003 (%v); %d tiles moved", t2, t1, closed)
 }
