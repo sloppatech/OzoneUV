@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Building from source
+    url: https://github.com/sloppatech/OzoneUV/blob/main/BUILD_INSTRUCTIONS.md
+    about: Build problems on Linux or macOS? Check the instructions first.

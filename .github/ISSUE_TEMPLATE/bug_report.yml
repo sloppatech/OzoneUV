@@ -1,0 +1,66 @@
+name: Bug report
+description: Something goes wrong, crashes, or gives bad UVs.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A model that shows the problem helps most: attach it
+        (zip it if GitHub refuses the file type) or link to it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead. Screenshots of the UV view help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: The model, the settings (or the command line you ran), and the steps.
+      placeholder: |
+        1. Open gazebo.glb
+        2. Target: UDIM (VFX), Size 4096
+        3. Unwrap
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release you downloaded, as named on the GitHub Releases page (e.g. v0.0.04a). If you built it yourself, the commit (`git rev-parse --short HEAD`).
+      placeholder: v0.0.04a
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - Windows
+        - Linux (X11)
+        - Linux (Wayland, through XWayland)
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: osdetail
+    attributes:
+      label: System details
+      description: Windows version, Linux distribution, or macOS version; and the graphics card if it's about drawing or speed.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - GUI (OzoneUV)
+        - Command line (OzoneUV-cli)
+        - Library (ozoneuv.dll)
+  - type: textarea
+    id: log
+    attributes:
+      label: Output
+      description: Anything OzoneUV printed (run OzoneUV-cli to see it), and the output of `OzoneUV-cli --selftest` if something seems broken in general.
+      render: text
