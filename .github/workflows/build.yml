@@ -55,6 +55,12 @@ jobs:
       - name: Odin version
         run: odin version
 
+      # Before the vet: on Linux, vendor:stb panics at compile time until its
+      # libraries are built (build_deps.sh does that, plus our own C libraries).
+      - name: Dependencies (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh ./build_deps.sh
+
       - name: Vet (as the release builds do)
         run: odin check . -vet
 
