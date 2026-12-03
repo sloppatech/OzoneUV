@@ -77,8 +77,20 @@ texture_path_near_model :: proc(model_path, name: string) -> (path: string, foun
 // is when no relative path exists (another drive).
 relative_to :: proc(dir, target: string, allocator := context.temp_allocator) -> string {
 	if target == "" do return ""
-	abs_t, _ := filepath.abs(target, context.temp_allocator)
-	abs_d, _ := filepath.abs(dir, context.temp_allocator)
+	// On Linux filepath.abs opens the file, so it fails for one not written
+	// yet (a texture baked after the model): then work on the text alone.
+	lexical_abs :: proc(p: string) -> string {
+		if a, err := filepath.abs(p, context.temp_allocator); err == nil do return a
+		if filepath.is_abs(p) {
+			c, _ := filepath.clean(p, context.temp_allocator)
+			return c
+		}
+		cwd, _ := os.get_working_directory(context.temp_allocator)
+		j, _ := filepath.join({cwd, p}, context.temp_allocator)
+		return j
+	}
+	abs_t := lexical_abs(target)
+	abs_d := lexical_abs(dir)
 	rel, err := filepath.rel(abs_d, abs_t, context.temp_allocator)
 	out := err == nil ? rel : target
 	s, _ := strings.replace_all(out, "\\", "/", allocator)
