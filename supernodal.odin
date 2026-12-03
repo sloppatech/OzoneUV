@@ -31,7 +31,8 @@ import "core:slice"
 import "core:strconv"
 import "core:sync"
 import "core:thread"
-import sysinfo "core:sys/info"
+// Only used on amd64 (AVX detection); @(require) keeps -vet quiet on arm64.
+@(require) import sysinfo "core:sys/info"
 
 // Systems with at least this many unknowns use the supernodal factorization.
 SUPERNODAL_MIN :: 4000
