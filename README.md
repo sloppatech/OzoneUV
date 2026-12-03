@@ -98,43 +98,61 @@ brush.
 | Brush | S: Cut (paint a seam), P: Keep (no seams here), E: Erase, Esc: off. Ctrl + wheel or `+` `-`: size. Strokes apply on the next Unwrap |
 | Textures | Drop an image on the model to preview it; dropped on a chart, it goes on the selected charts only. Del removes the selected charts' textures. Save bakes chart textures into `<name>_uv_texture.png` |
 
-Chart edits change the last unwrap's UVs, stay inside the square, and are
-what Save writes; the next unwrap starts afresh except for pinned charts.
-Painted seams and pins are kept next to the model as `<model>.ozoneuv` and
-come back when it is opened again. Window and pane sizes and the theme are
-remembered. Colours and sizes come from a theme (the Theme menu: Dark, Light,
-any `.ini` in a `themes` folder or loaded from anywhere, `theme.ini`; Theme >
-Open themes folder gives an example to copy; Theme > Panel background image...
-puts a picture behind the settings panel); see `docs/gui.md`. The interface language is chosen
-in the Language menu: English is built in, other languages are `.po` files in
-`lang/` (built in, so they need no folder; Finnish and, as a joke, Proto-Germanic are complete; 11 more have a start: German, Japanese, Chinese, Vietnamese, Arabic, Hebrew,
-Ukrainian, Russian, French, Spanish, Sanskrit;
-right-to-left, Arabic letters and Devanagari (our own OpenType shaper) are
-handled). `docs/translating.md` says how to
-add or finish one (Language > Add a language... makes a starter file). Every slider has a box with its value: click it to type a
-number (Enter applies it, Esc cancels). Size takes any size from 64 to 16384
-texels in its box (8192, 3000...). When charts overlap in UV space (stacked
-copies, mirrored halves, materials in their own squares), the UV view shows a
-Layers slider on its right: each layer holds charts that don't overlap; the one
-picked is drawn in front and the others dark, also on the model. The
-last unwrap's numbers stay in the result line above the status line; hover one
-for what it means (a loaded file's own UVs get the same numbers until the first
-unwrap). With UDIM tiles (fixed density, or one tile per material)
-the UV view shows every tile with its number; a click on the number selects
-its charts, Ctrl+arrow keys move a selection to the next tile (charts a moved
-selection lands on move out of its way, also after G / R / T; afterwards the
-tiles in use are renumbered 1001, 1002, 1003... without gaps, each with its
-charts), and Save writes
-one layout per tile (`<name>_uv_layout.1001.png`, `.1002` ...). The
-Target buttons at the top of UNWRAP set things up for either use: **Game asset**
-(one UV map, every chart in 0-1, also at a fixed density) or **UDIM (VFX)** (a fixed density spilling
-over tiles, each material in its own); `--target game|udim` on the command line.
+### Editing charts
+
+- Chart edits change the last unwrap's UVs, stay inside the square, and are
+  what Save writes. The next unwrap starts afresh, except for pinned charts.
+- Painted seams and pins are kept next to the model as `<model>.ozoneuv` and
+  come back when it is opened again.
+- Every slider has a box with its value: click it to type a number (Enter
+  applies it, Esc cancels). Size takes any size from 64 to 16384 texels
+  (8192, 3000...).
+- When charts overlap in UV space (stacked copies, mirrored halves, materials
+  in their own squares), the UV view shows a **Layers** slider on its right.
+  Each layer holds charts that don't overlap; the one picked is drawn in front
+  and the others dark, also on the model.
+- The last unwrap's numbers stay in the result line above the status line;
+  hover one for what it means. A loaded file's own UVs get the same numbers
+  until the first unwrap.
+
+### Targets and UDIM tiles
+
+The **Target** buttons at the top of UNWRAP set things up for either use
+(`--target game|udim` on the command line):
+
+- **Game asset:** one UV map, every chart in 0-1, also at a fixed density.
+- **UDIM (VFX):** a fixed density spilling over tiles, each material in its
+  own.
+
 Each target keeps its last result: switching back with nothing else changed
 shows it at once.
-The Layout menu sets the panes' order (settings panel, model view, UV view, in
-any order; also the small ← → buttons in each view's title row) and mirrors the
-layout (automatic for right-to-left languages, or on / off for anyone); both
-are remembered.
+
+With UDIM tiles (fixed density, or one tile per material) the UV view shows
+every tile with its number:
+
+- Click a tile's number to select its charts.
+- Ctrl+arrow keys move a selection to the next tile. Charts the selection
+  lands on move out of its way (also after G / R / T); afterwards the tiles in
+  use are renumbered 1001, 1002, 1003... without gaps.
+- Save writes one layout per tile (`<name>_uv_layout.1001.png`, `.1002`...).
+
+### Appearance and language
+
+- **Theme menu:** Dark, Light, any `.ini` in a `themes` folder or loaded from
+  anywhere, or `theme.ini`. Theme > Open themes folder gives an example to
+  copy; Theme > Panel background image... puts a picture behind the settings
+  panel. See `docs/gui.md`.
+- **Language menu:** English is built in; the others are `.po` files in
+  `lang/`, also built in. Finnish and, as a joke, Proto-Germanic are
+  complete; German, Japanese, Chinese, Vietnamese, Arabic, Hebrew, Ukrainian,
+  Russian, French, Spanish and Sanskrit have a start. Right-to-left, Arabic
+  letters and Devanagari (our own OpenType shaper) are handled. Language >
+  Add a language... makes a starter file; `docs/translating.md` says how to
+  add or finish one.
+- **Layout menu:** the panes' order (settings panel, model view, UV view, in
+  any order; also the small ← → buttons in each view's title row), and
+  mirroring (automatic for right-to-left languages, or on / off for anyone).
+- Window and pane sizes, the theme and the layout are remembered.
 
 ## The status line
 
@@ -218,33 +236,9 @@ command line's options as a string. Header: `include/ozoneuv.h`; examples:
 
 ## Building
 
-Needs a recent Odin compiler. The C libraries (`lib\xatlas.lib`,
-`lib\ufbx.lib`, `lib\ozone_image.lib`) are prebuilt in the repository.
-
-```
-odin build . -out:OzoneUV.exe -o:speed -resource:assets/OzoneUV.rc
-```
-
-`build_release.bat` makes the release build in `release\`.
-`build_deps.bat` rebuilds the C libraries (needs Visual Studio's C++ tools).
-`tools\make_logo.ps1` redraws the icon from `OzoneUV_Logo.svg`.
-
-### Building on Linux and macOS
-
-Needs the Odin compiler, a C and C++ compiler (`cc`, `c++`) and, on Linux,
-the X11 development files (`libx11-dev` on Debian and Ubuntu).
-
-```
-./build_deps.sh     # lib/xatlas.a, lib/ufbx.a, lib/ozone_image.a
-./build.sh          # out/OzoneUV  (./build.sh release: release/OzoneUV)
-./out/OzoneUV --selftest
-```
-
-On Linux `build_deps.sh` also builds Odin's `vendor:stb` libraries when they
-are missing, which writes into the Odin installation. The file dialogs use
-zenity or kdialog on Linux and osascript on macOS. Differences from Windows:
-[docs/platforms.md](docs/platforms.md). `.github/workflows/build.yml` builds
-and runs the self-test on Windows, Linux and macOS.
+Windows, Linux and macOS: see [BUILD_INSTRUCTIONS.md](BUILD_INSTRUCTIONS.md).
+On Linux, build from source (a few minutes); the instructions have the
+package commands for the common distributions.
 
 ## Licence
 
