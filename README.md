@@ -13,7 +13,7 @@ seams on the model and the charts in the square, save.
   texel density for every chart.
 - Keeps quads whole, stacks identical and mirrored pieces, reads the seams
   already in a file.
-- One executable for Windows, written in [Odin](https://odin-lang.org).
+- One executable for Windows/Linux/macOS, written in [Odin](https://odin-lang.org).
   Results are deterministic: the same file and settings give the same UVs
   every time, with or without a GPU.
 
