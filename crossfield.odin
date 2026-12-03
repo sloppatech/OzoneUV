@@ -29,6 +29,7 @@ import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:time"
 
@@ -115,9 +116,18 @@ cross_field :: proc(m: Mesh) -> (field: Cross_Field) {
 		}
 	}
 	// Edges left in `first` have one face: open borders. Pull those faces
-	// along the border edge, fully.
-	for _, cn in first {
+	// along the border edge, fully. In corner order, and a face with several
+	// border edges follows its first: a map's iteration order depends on its
+	// address, so iterating `first` itself made the field (and so the seams)
+	// differ from run to run on models with such faces.
+	border := make([dynamic]int, 0, len(first), context.temp_allocator)
+	for _, cn in first do append(&border, cn)
+	slice.sort(border[:])
+	pulled := make([]bool, nf, context.temp_allocator)
+	for cn in border {
 		f := cn / 3
+		if pulled[f] do continue // already pulled along an earlier border edge
+		pulled[f] = true
 		va, vb := m.indices[cn], m.indices[cn - cn % 3 + (cn + 1) % 3]
 		e := linalg.array_cast(m.positions[vb] - m.positions[va], f64)
 		alpha := angle_in(e1[f], e2[f], e)

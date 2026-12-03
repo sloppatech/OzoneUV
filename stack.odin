@@ -143,11 +143,13 @@ find_copies :: proc(m: Mesh, unit: []i32, count: int, allow_touching := false, r
 		s.unit = i32(u)
 		s.faces = len(faces[u])
 		seen := make(map[u32]bool, 64, context.temp_allocator)
+		order := make([dynamic]u32, 0, 64, context.temp_allocator) // the vertices in face order: sums below run in it (a map iterates in an address-dependent order)
 		lo, hi := [3]f64{max(f64), max(f64), max(f64)}, [3]f64{-max(f64), -max(f64), -max(f64)}
 		for f in faces[u] do for k in 0 ..< 3 {
 			v := m.indices[3 * int(f) + k]
 			if v in seen do continue
 			seen[v] = true
+			append(&order, v)
 			p := linalg.array_cast(m.positions[v], f64)
 			s.centre += p
 			lo = linalg.min(lo, p); hi = linalg.max(hi, p)
@@ -156,7 +158,7 @@ find_copies :: proc(m: Mesh, unit: []i32, count: int, allow_touching := false, r
 		s.centre /= f64(max(s.verts, 1))
 		s.size = linalg.length(hi - lo)
 		C: matrix[3, 3]f64
-		for v, _ in seen {
+		for v in order {
 			d := linalg.array_cast(m.positions[v], f64) - s.centre
 			for r in 0 ..< 3 do for c in 0 ..< 3 do C[r, c] += d[r] * d[c]
 		}

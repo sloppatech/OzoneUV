@@ -26,6 +26,7 @@ package ozone
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:slice"
 import "core:os"
 
 // Closest point on triangle abc to p, as barycentric weights (C. Ericson,
@@ -346,8 +347,13 @@ transfer_mirror_halves :: proc(m: Mesh, c: ^Uv_Charts, side: []i8, plane_of: []i
 		half: f64
 		for f in gr.a { x := area3[c.face_chart[f]]; x[0] += tri_area3(m, f); area3[c.face_chart[f]] = x; half += tri_area3(m, f) }
 		for f in gr.b do if b_chart[f] >= 0 { x := area3[b_chart[f]]; x[1] += tri_area3(m, f); area3[b_chart[f]] = x }
+		// Summed in chart order: a map iterates in an order that depends on its
+		// address, and a float sum's last bits on the order.
+		charts_seen := make([dynamic]i32, 0, len(area3), context.temp_allocator)
+		for ch in area3 do append(&charts_seen, ch)
+		slice.sort(charts_seen[:])
 		mismatch: f64
-		for _, x in area3 do mismatch += abs(x[0] - x[1])
+		for ch in charts_seen { x := area3[ch]; mismatch += abs(x[0] - x[1]) }
 		ok := half > 0 && mismatch <= 0.1 * half && f64(dbg_off) <= 0.05 * f64(len(gr.b))
 		if os.get_env("OZONE_STACKDEBUG", context.temp_allocator) != "" {
 			fmt.printfln("  plane %d: A %d faces, B %d faces, %d B faces off A, %d re-laid (collapsed or turned), %d kept their own UVs, %d labels by fallback, chart areas differ by %.0f%% of the half: %s",
