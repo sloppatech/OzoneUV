@@ -1,3 +1,7 @@
+[![build](https://github.com/sloppatech/OzoneUV/actions/workflows/build.yml/badge.svg)](https://github.com/sloppatech/OzoneUV/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/sloppatech/OzoneUV?include_prereleases)](https://github.com/sloppatech/OzoneUV/releases)
+[![license](https://img.shields.io/github/license/sloppatech/OzoneUV)](LICENSE)
+
 # OzoneUV
 
 A UV unwrapper for game assets. Drop a mesh in, press **Unwrap**, check the
