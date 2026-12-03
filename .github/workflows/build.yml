@@ -1,8 +1,7 @@
 name: build
 
+# Manual only: Actions -> build -> Run workflow (pick the branch there).
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 env:
