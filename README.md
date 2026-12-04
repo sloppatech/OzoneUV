@@ -2,6 +2,8 @@
 [![release](https://img.shields.io/github/v/release/sloppatech/OzoneUV?include_prereleases)](https://github.com/sloppatech/OzoneUV/releases)
 [![license](https://img.shields.io/github/license/sloppatech/OzoneUV)](LICENSE)
 
+> **Moved.** OzoneUV is now developed in [LaguzEntertainment/Aftermath](https://github.com/LaguzEntertainment/Aftermath), together with its sister tool and the library they share (folder `Ozone/`). This repository is archived; its releases stay available here.
+
 # OzoneUV
 
 A UV unwrapper for game assets. Drop a mesh in, press **Unwrap**, check the
